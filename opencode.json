@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "plan": {
+      "disabled": true
+    },
+    "build": {
+      "model": "opencode-go/hy4-flash"
+    },
+    "explore": {
+      "model": "opencode-go/deepseek-v4.1-flash#low"
+    },
+    "implement-task": {
+      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "mode": "subagent"
+    },
+    "ui-design-task": {
+      "model": "opencode-go/deepseek-v4.1-flash#max",
+      "mode": "subagent"
+    },
+    "title": {
+      "model": "opencode-go/deepseek-v4.1-flash"
+    }
+  },
+  "default_agent": "build",
+  "model": "opencode-go/glm-5.3-flash"
+}

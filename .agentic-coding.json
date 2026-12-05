@@ -1,0 +1,300 @@
+{
+  "configuration": {
+    "contributions": {
+      "opencode:config": {
+        "sourceHash": "493d84810a5bff9832ec7f53a9790cbee5edbfbdbb7dee5350cd9f05f1e9e6c5",
+        "values": {
+          "$schema": "https://opencode.ai/config.json",
+          "agents": {
+            "build": {
+              "model": "opencode-go/glm-5.3-flash"
+            },
+            "explore": {
+              "model": "opencode-go/deepseek-v4.1-flash#low"
+            },
+            "implement-task": {
+              "mode": "subagent",
+              "model": "opencode-go/deepseek-v4.1-flash#max"
+            },
+            "plan": {
+              "disabled": true
+            },
+            "title": {
+              "model": "opencode-go/deepseek-v4.1-flash"
+            },
+            "ui-design-task": {
+              "mode": "subagent",
+              "model": "opencode-go/glm-5.3-flash"
+            }
+          },
+          "default_agent": "build",
+          "model": "opencode-go/glm-5.3-flash"
+        }
+      }
+    },
+    "opencodeModelProfile": "opencode-go"
+  },
+  "harnesses": [
+    "claude-code",
+    "opencode",
+    "codex"
+  ],
+  "managedAssets": [
+    {
+      "assetId": "authored-skill:brainstorm",
+      "harness": "all",
+      "releaseHash": "6336dcf5b91065db7fbaaf652ad37436c00cb13208caced076bca111189e70a5",
+      "scope": "project",
+      "target": ".agents/skills/brainstorm"
+    },
+    {
+      "assetId": "authored-skill:bugfix",
+      "harness": "all",
+      "releaseHash": "d5ad1deb00ebf6525640a2a0c8689aaa7a3c2e8e359b51cf4b1ccbf42b5dac88",
+      "scope": "project",
+      "target": ".agents/skills/bugfix"
+    },
+    {
+      "assetId": "authored-skill:feature-documentation",
+      "harness": "all",
+      "releaseHash": "bc66f2ba99da0d407cb036c50bcd06f55260e182322e0631312c4161708642dd",
+      "scope": "project",
+      "target": ".agents/skills/feature-documentation"
+    },
+    {
+      "assetId": "authored-skill:finish",
+      "harness": "all",
+      "releaseHash": "9cc956deb9311bdf87295333f1218be39c4e7535e362339a2d4990914a0c1751",
+      "scope": "project",
+      "target": ".agents/skills/finish"
+    },
+    {
+      "assetId": "authored-skill:git-publish",
+      "harness": "all",
+      "releaseHash": "6db61f44bb2b09ce04275aad014bd829944a651ad11ff87ed54e600ced5d00d6",
+      "scope": "project",
+      "target": ".agents/skills/git-publish"
+    },
+    {
+      "assetId": "authored-skill:github-pr-comments",
+      "harness": "all",
+      "releaseHash": "cc5f7d625839a3423e62c087851817da18513572f90de86594d0e041e56e26b8",
+      "scope": "project",
+      "target": ".agents/skills/github-pr-comments"
+    },
+    {
+      "assetId": "authored-skill:grill-with-docs",
+      "harness": "all",
+      "releaseHash": "8889831a1f938b9427c5e94b0ebc3ea27c2b7778d39eaa99b56f7572b2a537cc",
+      "scope": "project",
+      "target": ".agents/skills/grill-with-docs"
+    },
+    {
+      "assetId": "authored-skill:idea",
+      "harness": "all",
+      "releaseHash": "06245b1d64682422c0dd42db02c4bba37d76a94c5dab620059b0e2f01387e834",
+      "scope": "project",
+      "target": ".agents/skills/idea"
+    },
+    {
+      "assetId": "authored-skill:implement",
+      "harness": "all",
+      "releaseHash": "c4ca9194abbf5325e71d96948d9aa0ba167b7d316d1df96d12716f78c8685681",
+      "scope": "project",
+      "target": ".agents/skills/implement"
+    },
+    {
+      "assetId": "authored-skill:implement-task",
+      "harness": "all",
+      "releaseHash": "4c3453fd70fd724e58d73b9c07c0ee6b9fda843a808d9e604851536da3e71c8a",
+      "scope": "project",
+      "target": ".agents/skills/implement-task"
+    },
+    {
+      "assetId": "authored-skill:planner",
+      "harness": "all",
+      "releaseHash": "4a102a65eab54b2162b7911c511b188020a9f4efafca0d64511239ae80cbf803",
+      "scope": "project",
+      "target": ".agents/skills/planner"
+    },
+    {
+      "assetId": "authored-skill:planning-structure",
+      "harness": "all",
+      "releaseHash": "eaa75976ee9f750750089bbb22c68a99e7e32441760ad9f1eb4631fe2e77a405",
+      "scope": "project",
+      "target": ".agents/skills/planning-structure"
+    },
+    {
+      "assetId": "authored-skill:review-code",
+      "harness": "all",
+      "releaseHash": "75ad831eba6a0061cd1bae1a1242da2b6f07aa5f982ceb6d4000374775b0f9d4",
+      "scope": "project",
+      "target": ".agents/skills/review-code"
+    },
+    {
+      "assetId": "authored-skill:review-plan",
+      "harness": "all",
+      "releaseHash": "ab9f2fa055df4b0c563e8184a60906a71a546ec5c05038b8e8ca7bbf16106a33",
+      "scope": "project",
+      "target": ".agents/skills/review-plan"
+    },
+    {
+      "assetId": "authored-skill:setup",
+      "harness": "all",
+      "releaseHash": "8e3a7217e560b017cd8194ac8a3caf440eea1198cb26172ed3a201305bffa819",
+      "scope": "project",
+      "target": ".agents/skills/setup"
+    },
+    {
+      "assetId": "authored-skill:ui-design",
+      "harness": "all",
+      "releaseHash": "b6b9a11ab7149a8dcb77f1d95a7ab2334d13d83baab551148e57c2525b125f36",
+      "scope": "project",
+      "target": ".agents/skills/ui-design"
+    },
+    {
+      "assetId": "authored-skill:ui-design-task",
+      "harness": "all",
+      "releaseHash": "e83b352faf2f71114dd7c4db6a1fec62d31d8a74de7e6e752cf3a5a538304820",
+      "scope": "project",
+      "target": ".agents/skills/ui-design-task"
+    },
+    {
+      "assetId": "authored-skill:verification-before-completion",
+      "harness": "all",
+      "releaseHash": "9cdf81628a782978222643f2957b594b24ee9f6838745b2a6506abd342e0708b",
+      "scope": "project",
+      "target": ".agents/skills/verification-before-completion"
+    },
+    {
+      "assetId": "third-party-skill:context7-cli",
+      "harness": "all",
+      "releaseHash": "be05be3db0f2f7e8d64692f67f31e080c169a0f23922786b5142c562580aa28c",
+      "scope": "project",
+      "target": ".agents/skills/context7-cli"
+    },
+    {
+      "assetId": "third-party-skill:domain-modeling",
+      "harness": "all",
+      "releaseHash": "2d8afb403cc79dc694a35dfd0c8dabe5f47b04c7b104e8291cf0dbbb9fe41d2e",
+      "scope": "project",
+      "target": ".agents/skills/domain-modeling"
+    },
+    {
+      "assetId": "third-party-skill:grilling",
+      "harness": "all",
+      "releaseHash": "a3552e13c56293bc348b3091b5d2e82f45f77a1ca47ba3ab77dc03c926a5a03a",
+      "scope": "project",
+      "target": ".agents/skills/grilling"
+    },
+    {
+      "assetId": "third-party-skill:impeccable",
+      "harness": "all",
+      "releaseHash": "516defc35bbc4c1e40d79068c3a3ee1cac895bc4e117d619035bcbdc9064783f",
+      "scope": "project",
+      "target": ".agents/skills/impeccable"
+    },
+    {
+      "assetId": "third-party-skill:writing-skills",
+      "harness": "all",
+      "releaseHash": "7dc779ab084cf05143615e65432d3f2dfb28aef15e5924b0d29c2cb13a202f85",
+      "scope": "project",
+      "target": ".agents/skills/writing-skills"
+    },
+    {
+      "assetId": "third-party-skill:test-driven-development",
+      "harness": "all",
+      "releaseHash": "f581644041610b5a7c9c0d5cdf7142e5a7b724cfdb993b03e0f56c1145c6bfe6",
+      "scope": "project",
+      "target": ".agents/skills/test-driven-development"
+    },
+    {
+      "assetId": "opencode-subagent:implement-task",
+      "harness": "opencode",
+      "releaseHash": "4cf1c1d2b74c993d059d4c435ac218447ee1630ec08760d41e43bf9f84976a4c",
+      "scope": "project",
+      "target": ".opencode/agents/implement-task.md"
+    },
+    {
+      "assetId": "opencode-subagent:ui-design-task",
+      "harness": "opencode",
+      "releaseHash": "91e6f28f206833602c36f3d0e02c0f29dd4365bfd11efacd47fe2917cc9ffea4",
+      "scope": "project",
+      "target": ".opencode/agents/ui-design-task.md"
+    },
+    {
+      "assetId": "claude-subagent:explore",
+      "harness": "claude-code",
+      "releaseHash": "d0c65c4d6388ba0d8f48c90e388d379320f0e0ad510b2204a24df3ac8ee7e478",
+      "scope": "project",
+      "target": ".claude/agents/explore.md"
+    },
+    {
+      "assetId": "claude-subagent:implement-task",
+      "harness": "claude-code",
+      "releaseHash": "044d2b958f5e89f3990a28d3640cb683b96b1a95e740cd76c4d375c2c91d1f58",
+      "scope": "project",
+      "target": ".claude/agents/implement-task.md"
+    },
+    {
+      "assetId": "claude-subagent:ui-design-task",
+      "harness": "claude-code",
+      "releaseHash": "085efe0f7f4cd0d003c1a285f25ebe0461f103602f72d2504689d34fb76ce00c",
+      "scope": "project",
+      "target": ".claude/agents/ui-design-task.md"
+    },
+    {
+      "assetId": "codex-subagent:implement-task",
+      "harness": "codex",
+      "releaseHash": "a07da052809a01101ae60961fd96f50ede53f9241840ce5625836434e296a485",
+      "scope": "project",
+      "target": ".codex/agents/implement-task.toml"
+    },
+    {
+      "assetId": "codex-subagent:ui-design-task",
+      "harness": "codex",
+      "releaseHash": "def46d93ed3cc7f9d5d4800b49ef3f2c1c76fb33c051e77b16787a92d5baba45",
+      "scope": "project",
+      "target": ".codex/agents/ui-design-task.toml"
+    },
+    {
+      "assetId": "opencode-subagent:explore",
+      "harness": "opencode",
+      "releaseHash": "8d9627e3793355f9c50544e08742574760c04144eef1ce0854fb5a17c21af967",
+      "scope": "project",
+      "target": ".opencode/agents/explore.md"
+    },
+    {
+      "assetId": "opencode:config",
+      "harness": "opencode",
+      "releaseHash": "493d84810a5bff9832ec7f53a9790cbee5edbfbdbb7dee5350cd9f05f1e9e6c5",
+      "scope": "project",
+      "target": "opencode.json"
+    }
+  ],
+  "release": {
+    "channel": "stable",
+    "commit": "1d36002f3893123ab235323d99840afb38c26450",
+    "ref": "v4.0.0"
+  },
+  "retained": [],
+  "schemaVersion": 1,
+  "scope": {
+    "nativeAgents": "project",
+    "skills": "project"
+  },
+  "skillDistribution": {
+    "claude-code": {
+      "authored": "vercel-cli",
+      "thirdParty": "vercel-cli"
+    },
+    "codex": {
+      "authored": "vercel-cli",
+      "thirdParty": "vercel-cli"
+    },
+    "opencode": {
+      "authored": "vercel-cli",
+      "thirdParty": "vercel-cli"
+    }
+  }
+}
