@@ -1,13 +1,13 @@
 # First nono-governed OpenCode plugin
 
-Status: Reviewed and finalized on 2026-12-06. Implementation has not started.
+Status: Reviewed and revised on 2026-12-06. Implementation has not started.
 This is a specification, not an implementation plan.
 
 ## Goal
 
 Deliver the first usable nono-paseo plugin: when enabled, it launches Paseo's built-in OpenCode
 agents through nono's official OpenCode pack. Include automated Docker integration tests that
-exercise the actual installed plugin, Paseo daemon, nono, and OpenCode.
+exercise the actual installed plugin, Paseo daemon, nono, and OpenCode through Testcontainers.
 
 The initial filesystem policy is the official pack's effective policy, plus explicit read/write
 access to the workspace directory and all of `/tmp`. It is not a claim that those are the only
@@ -60,8 +60,8 @@ forever.
 
 ### Integration point
 
-Use the supported server-side `agent.open.before` hook and return a launch wrap. Keep the
-built-in OpenCode provider; do not implement a replacement provider or import Paseo internals.
+Use the supported server-side `agent.open.before` hook to apply the profile through Paseo's
+required `wrap` field. Keep the built-in OpenCode provider; do not implement a replacement provider or import Paseo internals.
 The plugin has no client runtime.
 
 Apply the hook to every opening of the built-in `opencode` provider, including creation,
@@ -93,13 +93,14 @@ Automatic upgrades of the tested baseline through GitHub Actions are later work;
 make the plugin an installer or updater on the daemon host.
 
 Discover the installed nono executable through the daemon's `PATH` and resolve it to an
-absolute path, as required by [Paseo's launch-wrap contract](https://paseo.sh/docs/plugins/hooks.md#launch-wraps).
-Users do not need to configure an absolute path. Build the wrap as an argument array, without
+absolute path, as required by [Paseo's launch contract](https://paseo.sh/docs/plugins/hooks.md#launch-wraps).
+Users do not need to configure an absolute path. Build the nono invocation as an argument array, without
 shell interpolation. Pass the workspace scope explicitly to nono because [Paseo starts the OpenCode server in its own `opencode-home` directory](https://paseo.sh/docs/plugins/hooks.md#run-the-harness-behind-a-launch-wrap).
 The launch must be noninteractive and must not accidentally grant that initial directory.
 
 Use `nono run` so the pack's preparation hooks and normal runtime integration remain available.
-The plugin returns the following launch prefix, with `ROOT` denoting the canonical workspace scope:
+The plugin supplies the following executable and launch arguments through Paseo's `wrap` field,
+with `ROOT` denoting the canonical workspace scope:
 
 ```text
 <absolute-nono> run --silent --profile nolabs-ai/opencode
@@ -115,7 +116,7 @@ CWD consent noninteractive: without a covering grant, nono refuses startup. Do n
 bare `--allow-cwd`, which without `--workdir` would grant Paseo's initial launch directory.
 These grant and consent semantics are defined in [nono 0.83.0's sandbox preparation](https://github.com/nolabs-ai/nono/blob/v0.83.0/crates/nono-cli/src/sandbox_prepare.rs#L1889-L1926).
 
-Preserve the wrapped command, argument boundaries, and Paseo-provided non-PTY stream
+Preserve the OpenCode command, argument boundaries, and Paseo-provided non-PTY stream
 configuration. Paseo 0.18.2 starts the OpenCode server with stdin ignored and stdout/stderr
 piped; the hook does not change that configuration. Do not pass nono `--detached`.
 `--silent` suppresses nono banners/status output while retaining the child's streams and fatal startup errors. It also
@@ -144,12 +145,12 @@ workspace-local configuration and instructions.
 
 ### Dedicated OpenCode server
 
-Paseo's launch-wrap path starts a dedicated OpenCode server for the agent, inside the wrap.
+Paseo's supported launch path starts a dedicated OpenCode server for the agent under nono.
 Use that path rather than connecting the agent to an already-running unsandboxed OpenCode
-service. An incompatible external-server configuration must fail, not drop the wrap.
+service. An incompatible external-server configuration must fail, not bypass profile application.
 For the verified Paseo v2 path, Paseo supplies `opencode serve --hostname 127.0.0.1 --port 0`.
 Do not append `--standalone`: that is an interactive-client flag, incompatible with `serve`.
-Containment here comes from wrapping the server process itself.
+Containment comes from running the server process itself under nono.
 
 Paseo remains responsible for OpenCode server cancellation, close, and cleanup. The plugin
 does not create another agent transport or duplicate process-lifecycle machinery.
@@ -159,15 +160,15 @@ Its entrypoint returns cleanup that unregisters its contributions.
 
 The plugin itself is trusted, unsandboxed code on the daemon host.
 
-The nono policy applies to the wrapped OpenCode process and its descendants. It does not
+The nono policy applies to the OpenCode process launched under nono and its descendants. It does not
 give the harness privileged filesystem access that is hidden from the agent's tools.
-Paseo also uses launch wraps for supported stdio MCP children; those are not equivalent to
+Paseo also supports applying launch arguments to stdio MCP children; those are not equivalent to
 tools executed inside the Paseo daemon.
 
 Paseo-native host tools, plugin-defined host operations, remote services, provider probes,
 and draft/catalog discovery can run outside the OpenCode sandbox. In particular, an agent
 can ask Paseo to create a terminal or perform orchestration outside this boundary. V1 does not
-block or wrap those paths and must not advertise whole-workspace containment.
+block or sandbox those paths and must not advertise whole-workspace containment.
 
 The effective official pack includes broader grants such as OpenCode configuration/data/state,
 user caches, toolchains, `~/.claude`, `~/.codex`, and platform-specific paths. Inherited defaults
@@ -195,13 +196,12 @@ test/
 dist/
   paseo-plugin.json
   index.server.ts
-  server/
-    ...
 ```
 
 `dist/` is generated, not the source of truth. It is the plugin directory installed into
-Paseo. The build emits the required runtime entry and any additional modules in Paseo's
-supported runtime layout. Preserve host-provided SDK modules as runtime externals.
+Paseo. Bundle the actual source entry into the runtime entry with esbuild and copy the manifest.
+The initial artifact needs only those two files. Preserve host-provided SDK modules as runtime
+externals; do not generate a separate implementation of the entrypoint.
 
 Only runtime code, required metadata, and user-facing runtime documentation/assets belong in
 the installable artifact. Do not include tests, fixtures, Docker tooling, development
@@ -209,8 +209,10 @@ dependencies, or the source checkout. Integration tests install this built artif
 packaging mistakes are exercised rather than bypassed.
 
 Within profile application, separate Paseo launch handling from nono prerequisite checks
-and invocation construction. Avoid speculative adapter frameworks, empty future-feature
-directories, extra distributable packages, and a monorepo.
+and argument construction. Name the operation **profile application** and use names such as
+`applyProfile` and `buildNonoArguments`. Keep `wrap` and related type names only where Paseo's
+public SDK requires them; do not introduce project-owned wrapper terminology. Avoid speculative
+adapter frameworks, empty future-feature directories, extra distributable packages, and a monorepo.
 
 ## Data flow
 
@@ -220,18 +222,18 @@ directories, extra distributable packages, and a monorepo.
    check the installed prerequisites without downloading or installing anything.
 4. Construct `run --silent --profile nolabs-ai/opencode --workdir ROOT --allow ROOT
    --allow /tmp --` behind the absolute nono executable, using separate arguments. Return
-   that wrap without changing read-only launch fields.
+   those arguments through the SDK field without changing read-only launch fields.
 5. Paseo appends its `opencode serve` command and arguments to the prefix and launches nono.
    nono resolves its policy, runs pack preparation, establishes the sandbox, and starts the
    dedicated OpenCode server inside it.
 6. Paseo drives the normal OpenCode session. Native tools execute under nono; excluded
    host-side paths remain outside that guarantee.
-7. Reopening derives the wrap again. No saved agent flag substitutes for reapplying the hook.
+7. Reopening applies the profile again. No saved agent flag substitutes for reapplying the hook.
 
 ## Errors and lifecycle behavior
 
 - While the plugin is running, a missing nono executable, missing/unusable pack, invalid
-  workspace path, incompatible server configuration, conflicting wrap, or sandbox startup
+  workspace path, incompatible server configuration, conflicting launch arguments, or sandbox startup
   failure prevents the covered launch.
 - Errors identify the failed prerequisite or operation and provide a safe corrective action.
   Do not silently widen access, install software, switch providers, or retry unsandboxed.
@@ -258,11 +260,14 @@ Use the repository's Node test runner and TDD. Cover:
   accidental ancestor or original-launch-directory grant.
 - Missing or unusable prerequisites and contextual errors, without downloads or rejection
   solely for a version differing from the documented tested baseline.
-- Preservation of unrelated request fields and cleanup of hook registration.
+- Preservation of unrelated request fields. Verify registration cleanup through the installed
+  plugin's disable/re-enable lifecycle below rather than a separate entrypoint-forwarding test.
 
 ### Docker integration tests
 
-Docker is the repository's integration runner. No Linux VM fallback.
+Docker is the repository's integration runner, managed through Testcontainers for Node.js.
+Use its image builds, file copying, readiness checks, port mapping, execution, and cleanup
+instead of a custom Docker CLI management layer. No Linux VM fallback.
 
 Build a disposable environment containing a real Paseo daemon, the generated plugin artifact,
 nono, the official OpenCode pack, and OpenCode. Use a deterministic local model endpoint to
@@ -289,22 +294,18 @@ Required observations:
 5. Confirm the OpenCode server is actually launched through nono and does not reuse an
    unsandboxed shared service.
 6. Close/reopen or resume the agent and repeat an enforcement assertion.
-7. A broken prerequisite fails a covered launch without creating an unwrapped replacement.
-8. Disable the plugin without uninstalling it; a subsequent launch no longer receives this
-   plugin's wrap. Re-enable and verify wrapping returns.
-9. Closing an agent and stopping the disposable daemon leave no test-owned server running.
-
-Separately exercise the launch transport directly with the official pack, using a test driver
-that supplies piped stdin/stdout rather than Paseo's server launch: the child working directory
-and `PWD` must be `ROOT`, not Paseo's initial launch directory; stdin/stdout must be non-TTY;
-and a binary payload including NUL and non-ASCII bytes must round-trip unchanged through the
-wrap. Verify the initial launch directory remains ungranted using a fixture outside `/tmp`
-and every upstream grant.
+7. A broken prerequisite fails a covered launch without creating a replacement running without nono.
+8. Disable the plugin without uninstalling it; a subsequent launch no longer has this
+   profile application, demonstrating that its contribution was removed. Re-enable and verify
+   profile application returns.
+9. Closing agents and stopping the disposable daemon leave none of their OpenCode servers running.
 
 Require actual kernel enforcement. Unsupported or unavailable Docker/kernel capability
 is a failed/unavailable integration gate, never a successful skipped sandbox assertion.
-Do not mount the host home, host credentials, or Docker socket into the test environment.
-Do not require privileged containers or disable Docker's seccomp policy for v1's baseline.
+Do not mount the host home, host credentials, or Docker socket into the container running
+Paseo/OpenCode. Testcontainers' separate trusted resource-reaper helper may mount the Docker
+socket for cleanup. Keep it unprivileged; do not require privileged containers or disable
+Docker's seccomp policy for v1's baseline.
 Retain useful failure diagnostics without logging credentials.
 
 ### Verification and evidence
@@ -314,10 +315,9 @@ the build/artifact checks, and Docker integration tests. After installation, run
 `paseo plugin reload nono-paseo` and `paseo plugin ls` against the intended daemon and require
 the exact plugin to be `running`.
 
-Also complete one real local sandboxed OpenCode smoke turn before implementation handoff.
-Do not enable plugins on the user's existing daemon or install software there without the
-required explicit authorization. Missing authorization or prerequisites is a blocker,
-not a passing smoke check. Documentation-only specification changes do not run plugin gates.
+The real sandboxed turn and plugin reload/status checks run against the disposable Docker
+daemon. No separate binary-transport suite or smoke turn on the user's existing daemon is
+required. Documentation-only specification changes do not run plugin gates.
 
 ## Rollout and migration
 
@@ -367,7 +367,7 @@ These are deliberately outside acceptance for this feature:
 - [#7: Narrower upstream pack grants](https://github.com/sflandergan/nono-paseo/issues/7)
 - [#3: Bounded linked-worktree Git metadata access](https://github.com/sflandergan/nono-paseo/issues/3)
 
-## Design validation and remaining questions
+## Design validation
 
 The design was checked against the previously empty architecture/context authorities and the
 current upstream contracts. The glossary now distinguishes workspace, harness, sandbox,
@@ -380,23 +380,16 @@ Docker Desktop's `7.0.14-linuxkit` kernel with all capabilities dropped and
 ungranted home-directory reads/writes were denied, and a sentinel stayed unchanged. This
 validated Docker feasibility only, not the unimplemented plugin-to-OpenCode chain.
 
-Additional source review and disposable-container probes confirmed explicit workdir/grant
-semantics, official-pack preparation under `--silent`, and byte-preserving piped stdio.
-An independent repeat with nono `0.83.0` and the installed official pack `0.4.2` verified
-the exact required prefix, non-TTY streams, workspace and `/tmp` read/write, denied access
-to the original launch directory and an unrelated directory, unchanged denied sentinels,
-and unchanged binary bytes `00 01 02 41 42 43 ff`. No host directories were mounted.
-Those findings are reflected in the required prefix and transport assertions above; they
-still do not substitute for the future full plugin integration tests.
-
 No product or architectural decision remains open for v1. Linux tool acquisition, exact
 build commands, and detailed test implementation are implementation-planning work, not
 permission to change the approved boundaries.
 
 ## References
 
-- [Paseo launch wraps and hooks](https://paseo.sh/docs/plugins/hooks.md)
+- [Paseo launch arguments and hooks](https://paseo.sh/docs/plugins/hooks.md)
 - [Paseo runtime and artifact contracts](https://paseo.sh/docs/plugins/reference.md)
 - [Paseo plugin preparation and publication](https://paseo.sh/docs/plugins/publishing.md)
 - [Official OpenCode pack](https://github.com/nolabs-ai/nono-packs/tree/main/opencode)
 - [nono in Docker](https://nono.sh/docs/cli/operations/containers.md)
+- [Testcontainers for Node.js](https://node.testcontainers.org/)
+- [esbuild build API](https://esbuild.github.io/api/#build)
