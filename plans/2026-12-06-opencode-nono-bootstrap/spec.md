@@ -1,6 +1,6 @@
 # First nono-governed OpenCode plugin
 
-Status: Approved for publication on 2026-12-06. Implementation has not started.
+Status: Reviewed and finalized on 2026-12-06. Implementation has not started.
 This is a specification, not an implementation plan.
 
 ## Goal
@@ -68,44 +68,57 @@ Apply the hook to every opening of the built-in `opencode` provider, including c
 resume, refresh, import, history, and background OpenCode agents. Other providers are unchanged.
 Custom provider IDs are not implicitly classified as OpenCode.
 
-For an agent attached to a workspace, use that workspace's directory as the filesystem scope.
+For an agent attached to a workspace, use that workspace's directory as the filesystem scope:
+a local workspace uses its local project directory; a worktree workspace uses that worktree's
+directory. Select the directory from the attached workspace; do not substitute the source
+checkout for a worktree's directory.
 An agent's requested working directory must resolve inside that scope; reject inconsistent
 requests rather than widening access. For an agent without a workspace, use its requested
 working directory as the scope.
 
 Resolve existing directories to canonical absolute paths. Do not derive a wider permission
 scope from the Git repository root, an ancestor directory, or a linked worktree's external
-`.git` metadata. A symlink within the workspace must not grant access to an otherwise
-ungranted target.
+`.git` metadata. The plugin canonicalizes and validates the scope it grants; nono and the OS
+enforce access through symlinks. A workspace symlink must not grant access to an otherwise
+ungranted target; the plugin does not implement filesystem interception.
 
 ### nono integration
 
 Use the fully qualified official pack `nolabs-ai/opencode`, not a new local copy of its policy.
-The initial supported pack release is `0.4.2`. Changes to that supported baseline require
-deliberate review and updated integration evidence, rather than a runtime auto-update.
+The initial tested pack release is `0.4.2`. Users install and update nono, OpenCode, and the
+pack themselves. Document the versions tested together and pin them in integration tests.
+Check prerequisite availability and whether the installed profile can be used, but do not
+reject an installation solely because its version differs from the tested baseline.
+Automatic upgrades of the tested baseline through GitHub Actions are later work; they do not
+make the plugin an installer or updater on the daemon host.
 
-Resolve the nono executable to an absolute path on the daemon host. Build the wrap as an
-argument array, without shell interpolation. Pass the workspace scope explicitly to nono
-because Paseo can initially launch the OpenCode server from its own `opencode-home` directory.
+Discover the installed nono executable through the daemon's `PATH` and resolve it to an
+absolute path, as required by [Paseo's launch-wrap contract](https://paseo.sh/docs/plugins/hooks.md#launch-wraps).
+Users do not need to configure an absolute path. Build the wrap as an argument array, without
+shell interpolation. Pass the workspace scope explicitly to nono because [Paseo starts the OpenCode server in its own `opencode-home` directory](https://paseo.sh/docs/plugins/hooks.md#run-the-harness-behind-a-launch-wrap).
 The launch must be noninteractive and must not accidentally grant that initial directory.
 
 Use `nono run` so the pack's preparation hooks and normal runtime integration remain available.
-The required launch prefix, with `ROOT` denoting the canonical workspace scope, is:
+The plugin returns the following launch prefix, with `ROOT` denoting the canonical workspace scope:
 
 ```text
 <absolute-nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp -- <Paseo-provided command and arguments>
+  --workdir ROOT --allow ROOT --allow /tmp --
 ```
 
-This is one argument array, not a multiline shell command. `--workdir ROOT` selects the
-effective working directory; `--allow ROOT` explicitly supplies the workspace grant.
+This is one argument array, not a multiline shell command. Paseo appends its OpenCode command
+and arguments and starts nono; nono establishes the sandbox and starts OpenCode inside it.
+`--workdir ROOT` selects the effective working directory; `--allow ROOT` explicitly supplies
+the workspace grant.
 The pack's `workdir.access` setting alone is not a grant. `--silent` alone does not make
 CWD consent noninteractive: without a covering grant, nono refuses startup. Do not substitute
 bare `--allow-cwd`, which without `--workdir` would grant Paseo's initial launch directory.
+These grant and consent semantics are defined in [nono 0.83.0's sandbox preparation](https://github.com/nolabs-ai/nono/blob/v0.83.0/crates/nono-cli/src/sandbox_prepare.rs#L1889-L1926).
 
-Preserve the wrapped command, argument boundaries, and stdio transport. Paseo must launch with
-piped stdin/stdout/stderr, not a PTY; do not use `--detached`. `--silent` suppresses nono
-banners/status output while retaining the child's streams and fatal startup errors. It also
+Preserve the wrapped command, argument boundaries, and Paseo-provided non-PTY stream
+configuration. Paseo 0.18.2 starts the OpenCode server with stdin ignored and stdout/stderr
+piped; the hook does not change that configuration. Do not pass nono `--detached`.
+`--silent` suppresses nono banners/status output while retaining the child's streams and fatal startup errors. It also
 suppresses nono's diagnostic footer, so diagnostics must not depend on that footer. Do not
 log credentials or introduce a PTY that changes machine-readable protocol bytes.
 
@@ -115,6 +128,10 @@ preparation hook warns and continues; it is not a fail-closed prerequisite check
 mandatory installed prerequisites explicitly and surface any resulting sandbox/server
 startup failure. Do not assume a hook executes with `ROOT` as its own working directory;
 `--workdir` changes the sandboxed child's directory, not the nono parent's directory.
+Paseo retains control of the OpenCode session and lifecycle; nono governs the server process
+and descendants. Pack preparation remains trusted host execution outside that boundary.
+See nono 0.83.0's [hook invocation and failure handling](https://github.com/nolabs-ai/nono/blob/v0.83.0/crates/nono-cli/src/execution_runtime.rs#L581-L606)
+and [captured hook streams](https://github.com/nolabs-ai/nono/blob/v0.83.0/crates/nono-cli/src/hook_runtime.rs#L169-L191).
 
 Add recursive read/write access to the workspace scope and `/tmp` itself, not a startup-time
 glob of existing temporary files. Retain the official pack's other grants and environment
@@ -122,7 +139,7 @@ behavior, including its current temporary-directory settings. Do not claim per-a
 isolation: the pack's own temporary path is shared per user, and v1 explicitly permits `/tmp`.
 
 Do not add project-discovery suppression or other compatibility workarounds that obsolete
-OpenCode versions required. Use the supported current OpenCode v2 pack and preserve
+OpenCode versions required. Use the tested OpenCode v2 integration and preserve
 workspace-local configuration and instructions.
 
 ### Dedicated OpenCode server
@@ -204,15 +221,16 @@ directories, extra distributable packages, and a monorepo.
 4. Construct `run --silent --profile nolabs-ai/opencode --workdir ROOT --allow ROOT
    --allow /tmp --` behind the absolute nono executable, using separate arguments. Return
    that wrap without changing read-only launch fields.
-5. Paseo starts the dedicated OpenCode server through the prefix. nono resolves its policy,
-   runs pack preparation, and enforces the sandbox before OpenCode executes.
+5. Paseo appends its `opencode serve` command and arguments to the prefix and launches nono.
+   nono resolves its policy, runs pack preparation, establishes the sandbox, and starts the
+   dedicated OpenCode server inside it.
 6. Paseo drives the normal OpenCode session. Native tools execute under nono; excluded
    host-side paths remain outside that guarantee.
 7. Reopening derives the wrap again. No saved agent flag substitutes for reapplying the hook.
 
 ## Errors and lifecycle behavior
 
-- While the plugin is running, a missing nono executable, missing/unsupported pack, invalid
+- While the plugin is running, a missing nono executable, missing/unusable pack, invalid
   workspace path, incompatible server configuration, conflicting wrap, or sandbox startup
   failure prevents the covered launch.
 - Errors identify the failed prerequisite or operation and provide a safe corrective action.
@@ -234,11 +252,12 @@ directories, extra distributable packages, and a monorepo.
 Use the repository's Node test runner and TDD. Cover:
 
 - Provider selection, including background/history opens and unchanged non-OpenCode requests.
-- Workspace scope selection, standalone-agent scope, canonical paths, and rejection of an
-  agent directory outside its attached workspace.
+- Scope selection for local-project workspaces and worktree workspaces, standalone-agent
+  scope, canonical paths, and rejection of an agent directory outside its attached workspace.
 - Argument boundaries for spaces and shell metacharacters, explicit `/tmp` access, and no
   accidental ancestor or original-launch-directory grant.
-- Missing/unsupported prerequisites and contextual errors, without downloads.
+- Missing or unusable prerequisites and contextual errors, without downloads or rejection
+  solely for a version differing from the documented tested baseline.
 - Preservation of unrelated request fields and cleanup of hook registration.
 
 ### Docker integration tests
@@ -275,7 +294,8 @@ Required observations:
    plugin's wrap. Re-enable and verify wrapping returns.
 9. Closing an agent and stopping the disposable daemon leave no test-owned server running.
 
-Also exercise the launch transport directly with the official pack: the child working directory
+Separately exercise the launch transport directly with the official pack, using a test driver
+that supplies piped stdin/stdout rather than Paseo's server launch: the child working directory
 and `PWD` must be `ROOT`, not Paseo's initial launch directory; stdin/stdout must be non-TTY;
 and a binary payload including NUL and non-ASCII bytes must round-trip unchanged through the
 wrap. Verify the initial launch directory remains ungranted using a fixture outside `/tmp`
@@ -305,7 +325,7 @@ This repository currently has no implemented plugin or saved plugin configuratio
 
 - Provide explicit setup instructions for installing the prerequisites, building the artifact,
   installing that directory, and enabling the plugin using Paseo's existing controls.
-- Document supported/tested versions, Linux Docker requirements, current macOS expectations,
+- Document tested versions, Linux Docker requirements, current macOS expectations,
   effective filesystem access, and the difference between sandboxed harness execution and
   whole-workspace containment.
 - Explain the trust of upstream pack preparation and global plugin/skill wiring before the
@@ -314,6 +334,25 @@ This repository currently has no implemented plugin or saved plugin configuratio
   retroactively sandbox processes already executing.
 - Preserve the current repository verification conventions; do not implement the deferred
   policy or credential features as installation conveniences.
+
+### Required implementation-plan documentation tasks
+
+The implementation plan must include tasks to update `docs/ARCHITECTURE.md` and `README.md`
+before implementation handoff. These updates are part of this feature's acceptance, not
+optional future work:
+
+- Rewrite `docs/ARCHITECTURE.md` as a description of the approved design: the Runtime Security
+  context, component responsibilities, Paseo launching OpenCode through nono with the plugin's
+  prefix, the process enforcement boundary, and source versus installable artifact structure.
+  Remove implementation instructions and retain an accurate implementation status.
+- Rewrite `README.md` to lead with the initial OpenCode-only plugin release, user-installed
+  prerequisites, tested compatibility, setup, effective filesystem grants, and exclusions.
+  Describe Codex, Claude Code, private temporary storage, and credential protection as future
+  work.
+
+The documentation task's completion check is a full read of both files against the implemented
+behavior and this specification, with consistent ownership, launch flow, compatibility, and
+security-boundary descriptions. The plan must name these files and this check explicitly.
 
 ## Follow-up issues
 
