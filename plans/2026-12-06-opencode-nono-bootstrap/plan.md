@@ -1,6 +1,6 @@
 # First nono-governed OpenCode plugin — Implementation Plan
 
-Status: Rewritten after plan review on 2026-12-06. Implementation has not started.
+Status: Reviewed and updated on 2026-12-07. Implementation has not started.
 
 **Goal:** Deliver an OpenCode-only nono-paseo plugin and prove its filesystem enforcement through real Paseo/OpenCode execution in Docker.
 
@@ -24,7 +24,7 @@ Status: Rewritten after plan review on 2026-12-06. Implementation has not starte
 - Preserve unrelated launch settings, the dedicated OpenCode server command, and Paseo's non-PTY stream settings. No nono `--detached`, bare `--allow-cwd`, OpenCode `--standalone`, or retry without nono.
 - Prerequisite/launch failures prevent covered execution while the plugin is active. An absent, disabled, or failed-to-load plugin supplies no enforcement hook. Enable/disable affects reopened runtimes, not a turn already executing.
 - Keep production code in `src/` and matching unit tests in `test/`. Build `dist/` from one source entry; install only its runtime entry and manifest. Host SDK modules remain external.
-- Run integration in Docker through Testcontainers. No privileged mode or disabled seccomp. The Paseo/OpenCode container receives no Docker socket, host home, or credentials. Testcontainers' separate trusted cleanup helper may use the Docker socket. Unsupported kernel enforcement is an unavailable/failed gate.
+- Run integration in Docker through Testcontainers. Keep runtime fixture/worktree creation and disposable daemon state inside the test container. No privileged mode or disabled seccomp. The Paseo/OpenCode container receives no Docker socket, host home, or credentials. Testcontainers' separate trusted cleanup helper may use the Docker socket. Unsupported kernel enforcement is an unavailable/failed gate.
 - No standalone binary-transport suite and no smoke test on the user's existing daemon. The real sandboxed turn and plugin reload/status acceptance run in the disposable container.
 
 ## Docs used
@@ -43,7 +43,7 @@ Official npm registry checks on 2026-12-06 reported pnpm `12.26.0`, TypeScript `
 
 ## Verification ownership and sequence
 
-Tasks 01–02 run `pnpm run typecheck` and `pnpm test`; Task 02 adds `pnpm run build`. Task 03 creates the integration harness and then runs all four commands, including `pnpm test:integration`. It also runs `paseo plugin reload nono-paseo` and `paseo plugin ls` inside the disposable daemon, requires the exact plugin to be `running`, and completes a real sandboxed OpenCode turn. These are controller-owned final runtime gates; they are not prerequisites for creating the harness in earlier tasks. Task 04 is documentation-only and checks complete documents against implemented behavior and recorded results.
+Tasks 01–02 run `pnpm run typecheck` and `pnpm test`; Task 02 adds `pnpm run build`. Task 03 creates the integration harness and then runs all four commands, including `pnpm test:integration`. It also runs `paseo plugin reload nono-paseo` and `paseo plugin ls` inside the disposable daemon, requires the exact plugin to be `running`, and completes a real sandboxed OpenCode turn. These are controller-owned final runtime gates; they are not prerequisites for creating the harness in earlier tasks. Task 04 is documentation-only: it updates architecture, README, and the testing authority against implemented behavior and recorded results.
 
 Use test-first development for plugin behavior, with concrete failures and outcomes at the lowest owning layer. Assert the exact nono arguments once; reserve integration for artifact loading, actual enforcement, and lifecycle composition. Do not prescribe tests of library internals, forwarding-only helpers, or missing infrastructure files. Report unavailable checks explicitly; do not claim implementation completion without the Task 03 runtime evidence.
 
@@ -53,5 +53,5 @@ Use test-first development for plugin behavior, with concrete failures and outco
 |---|---|---|---|---|---|
 | 01 | Apply the nono profile to OpenCode launches | Implement provider selection, scope validation, prerequisites, and launch arguments | `src/index.server.ts`, `src/runtime-security/profile-application/*.ts`, matching unit tests, package/TS config | Focused `node --test`, `pnpm run typecheck`, `pnpm test` | [tasks/01-apply-opencode-profile.md](tasks/01-apply-opencode-profile.md) |
 | 02 | Build the installable plugin | Bundle the actual entry and emit runtime-only metadata | `scripts/build.mjs`, `paseo-plugin.json`, package/ignore files | `pnpm run typecheck`, `pnpm test`, `pnpm run build`; inspect actual output | [tasks/02-build-plugin-artifact.md](tasks/02-build-plugin-artifact.md) |
-| 03 | Verify profile application with Testcontainers | Exercise the installed artifact, real enforcement, reopening, failure, and plugin controls | `test/integration/Dockerfile`, `profile-application.test.ts`, three fixture files, package/TS config | `pnpm run typecheck`, `pnpm test`, `pnpm run build`, `pnpm test:integration`, container-targeted runtime acceptance | [tasks/03-verify-profile-application.md](tasks/03-verify-profile-application.md) |
-| 04 | Document installation and the security boundary | Rewrite architecture and README to describe implemented behavior | `docs/ARCHITECTURE.md`, `README.md` | Full-content comparison against spec, implementation, and runtime evidence | [tasks/04-document-plugin.md](tasks/04-document-plugin.md) |
+| 03 | Verify profile application with Testcontainers | Prove allowed/denied file copies, additional filesystem enforcement, reopening, failure, and plugin controls | `test/integration/Dockerfile`, `profile-application.test.ts`, three fixture files, package/TS config | `pnpm run typecheck`, `pnpm test`, `pnpm run build`, `pnpm test:integration`, container-targeted runtime acceptance | [tasks/03-verify-profile-application.md](tasks/03-verify-profile-application.md) |
+| 04 | Document installation and the security boundary | Describe implemented behavior and synchronize verification guidance | `docs/ARCHITECTURE.md`, `README.md`, `docs/TESTING.md` | Full-content comparison against spec, implementation, and runtime evidence | [tasks/04-document-plugin.md](tasks/04-document-plugin.md) |
