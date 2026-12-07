@@ -1,0 +1,241 @@
+import assert from "node:assert/strict";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { prepareNonoLaunch } from "../../../src/runtime-security/profile-application/nono.ts";
+
+const fixtureParent = join(tmpdir(), "nono-paseo");
+const usableProfileDescription = JSON.stringify({
+  name: "opencode",
+  description: "OpenCode from an installed pack release",
+  extends: null,
+  filesystem: {},
+  network: {},
+  workdir: {},
+});
+
+interface NonoFixture {
+  readonly root: string;
+  readonly binDirectory: string;
+  readonly executable: string;
+  readonly argumentLog: string;
+  cleanup(): Promise<void>;
+}
+
+interface FakeNonoOptions {
+  readonly stdout?: string;
+  readonly stderr?: string;
+  readonly exitCode?: number;
+  readonly sleepMilliseconds?: number;
+}
+
+async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture> {
+  await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
+  await chmod(fixtureParent, 0o700);
+  const root = await mkdtemp(join(fixtureParent, "nono-"));
+  const executableDirectory = join(root, "real");
+  const binDirectory = join(root, "bin");
+  await mkdir(executableDirectory, { recursive: true });
+  await mkdir(binDirectory, { recursive: true });
+  const executable = join(executableDirectory, "nono");
+  const argumentLog = join(root, "arguments.log");
+
+  const lines = [
+    "#!/bin/sh",
+    "PATH=/usr/bin:/bin",
+    `printf '%s\\n' "$@" > '${argumentLog}'`,
+  ];
+  if (options.sleepMilliseconds !== undefined) {
+    lines.push(`sleep ${options.sleepMilliseconds / 1000}`);
+  }
+  if (options.stderr !== undefined) {
+    lines.push(`printf '%s' '${options.stderr}' >&2`);
+  }
+  lines.push(`printf '%s' '${options.stdout ?? ""}'`);
+  lines.push(`exit ${options.exitCode ?? 0}`);
+  await writeFile(executable, lines.join("\n"), { mode: 0o755 });
+  await chmod(executable, 0o755);
+  await symlink(executable, join(binDirectory, "nono"));
+
+  return {
+    root,
+    binDirectory,
+    executable,
+    argumentLog,
+    cleanup: async () => {
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+async function readArgumentLog(path: string): Promise<string[]> {
+  const contents = await readFile(path, "utf8");
+  return contents.trimEnd().split("\n");
+}
+
+async function withDaemonPath<T>(pathValue: string, operation: () => Promise<T>): Promise<T> {
+  const previous = process.env.PATH;
+  process.env.PATH = pathValue;
+  try {
+    return await operation();
+  } finally {
+    if (previous === undefined) {
+      delete process.env.PATH;
+    } else {
+      process.env.PATH = previous;
+    }
+  }
+}
+
+test("discovering nono on the daemon PATH yields its canonical absolute path", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const launch = await withDaemonPath(fixture.binDirectory, () =>
+      prepareNonoLaunch("/tmp"),
+    );
+
+    assert.equal(launch[0], await realpath(fixture.executable));
+    assert.notEqual(launch[0], join(fixture.binDirectory, "nono"));
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("checking the official OpenCode profile runs nono profile show without installing anything", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    await withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp"));
+
+    assert.deepEqual(await readArgumentLog(fixture.argumentLog), [
+      "profile",
+      "show",
+      "nolabs-ai/opencode",
+      "--json",
+    ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("the OpenCode launch vector keeps each path as one literal argument", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  const scope = join(fixture.root, "work tree $draft; & cache");
+  try {
+    const launch = await withDaemonPath(fixture.binDirectory, () =>
+      prepareNonoLaunch(scope),
+    );
+    const executable = await realpath(fixture.executable);
+
+    assert.deepEqual(launch, [
+      executable,
+      "run",
+      "--silent",
+      "--profile",
+      "nolabs-ai/opencode",
+      "--workdir",
+      scope,
+      "--allow",
+      scope,
+      "--allow",
+      "/tmp",
+      "--",
+    ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a missing nono installation prevents an OpenCode launch", async () => {
+  const fixture = await createFixture();
+  try {
+    await assert.rejects(
+      withDaemonPath(join(fixture.root, "empty-bin"), () => prepareNonoLaunch("/tmp")),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /nono was not found on the daemon PATH/i);
+        assert.match(error.message, /install nono/i);
+        return true;
+      },
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a failing nono profile check prevents an OpenCode launch", async () => {
+  const fixture = await createFixture({
+    stderr: "profile not found",
+    exitCode: 1,
+  });
+  try {
+    await assert.rejects(
+      withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp")),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /nolabs-ai\/opencode/i);
+        assert.match(error.message, /nono pull nolabs-ai\/opencode/i);
+        return true;
+      },
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an unparsable profile description prevents an OpenCode launch", async () => {
+  const fixture = await createFixture({ stdout: "not json" });
+  try {
+    await assert.rejects(
+      withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp")),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /unusable description/i);
+        assert.match(error.message, /nono pull nolabs-ai\/opencode/i);
+        return true;
+      },
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an unresolved profile description prevents an OpenCode launch", async () => {
+  const fixture = await createFixture({
+    stdout: JSON.stringify({ name: "opencode", description: "OpenCode" }),
+  });
+  try {
+    await assert.rejects(
+      withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp")),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /unusable description/i);
+        return true;
+      },
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("cancelling an OpenCode launch stops the prerequisite check", async () => {
+  const fixture = await createFixture({
+    stdout: usableProfileDescription,
+    sleepMilliseconds: 5000,
+  });
+  const controller = new AbortController();
+  try {
+    const launch = withDaemonPath(fixture.binDirectory, () =>
+      prepareNonoLaunch("/tmp", { signal: controller.signal }),
+    );
+    setTimeout(() => controller.abort(), 100);
+
+    await assert.rejects(launch, (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.name, "AbortError");
+      return true;
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});

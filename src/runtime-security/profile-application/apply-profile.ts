@@ -1,0 +1,64 @@
+import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { prepareNonoLaunch } from "./nono.ts";
+import { resolveProfileScope } from "./scope.ts";
+
+const OPENCODE_PROVIDER = "opencode";
+
+/**
+ * Applies nono's official OpenCode profile to an `agent.open.before` request.
+ *
+ * Only openings of the built-in `opencode` provider are changed. The workspace attached to the
+ * request supplies the filesystem scope, or the requested directory does when the agent has no
+ * workspace. A missing workspace, an inconsistent directory, or an unavailable nono prerequisite
+ * rejects the opening. Other providers, and every unrelated request field, pass through unchanged.
+ */
+export async function applyProfile(
+  request: PluginSessionOpenRequest,
+  context: PluginHookContext,
+): Promise<PluginSessionOpenRequest> {
+  if (request.provider !== OPENCODE_PROVIDER) {
+    return request;
+  }
+
+  const workspaceDirectory = await resolveAttachedWorkspaceDirectory(request, context);
+  const scope = await resolveProfileScope(workspaceDirectory, request.cwd);
+  const launch = await prepareNonoLaunch(scope, { signal: context.signal });
+
+  if (request.wrap !== undefined) {
+    if (!launchWrapsMatch(request.wrap, launch)) {
+      throw new Error(
+        'The agent already has different launch arguments in "wrap". ' +
+          "Close and reopen the agent without the conflicting launch arguments.",
+      );
+    }
+    return request;
+  }
+
+  return { ...request, wrap: launch };
+}
+
+async function resolveAttachedWorkspaceDirectory(
+  request: PluginSessionOpenRequest,
+  context: PluginHookContext,
+): Promise<string | null> {
+  if (request.workspaceId === null) {
+    return null;
+  }
+
+  const workspace = await context.paseo.workspaces.ref(request.workspaceId).refresh();
+  // The refreshed workspace descriptor names the attached directory `workspaceDirectory`.
+  if (typeof workspace?.workspaceDirectory !== "string" || workspace.workspaceDirectory === "") {
+    throw new Error(
+      `Cannot determine the directory of workspace "${request.workspaceId}". ` +
+        "Refresh the workspace or reopen the agent from a valid workspace directory.",
+    );
+  }
+  return workspace.workspaceDirectory;
+}
+
+function launchWrapsMatch(existing: readonly string[], launch: readonly string[]): boolean {
+  return (
+    existing.length === launch.length &&
+    existing.every((argument, index) => argument === launch[index])
+  );
+}

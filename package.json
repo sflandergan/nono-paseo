@@ -2,12 +2,14 @@
   "name": "nono-paseo",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test"
+    "test": "node --test test/runtime-security/profile-application/*.test.ts"
   },
   "devDependencies": {
-    "typescript": "^7.0.2"
+    "@getpaseo/plugin": "0.18.2",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
   }
 }
