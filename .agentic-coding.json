@@ -1,38 +1,7 @@
 {
   "configuration": {
-    "contributions": {
-      "opencode:config": {
-        "sourceHash": "493d84810a5bff9832ec7f53a9790cbee5edbfbdbb7dee5350cd9f05f1e9e6c5",
-        "values": {
-          "$schema": "https://opencode.ai/config.json",
-          "agents": {
-            "build": {
-              "model": "opencode-go/glm-5.3-flash"
-            },
-            "explore": {
-              "model": "opencode-go/deepseek-v4.1-flash#low"
-            },
-            "implement-task": {
-              "mode": "subagent",
-              "model": "opencode-go/deepseek-v4.1-flash#max"
-            },
-            "plan": {
-              "disabled": true
-            },
-            "title": {
-              "model": "opencode-go/deepseek-v4.1-flash"
-            },
-            "ui-design-task": {
-              "mode": "subagent",
-              "model": "opencode-go/glm-5.3-flash"
-            }
-          },
-          "default_agent": "build",
-          "model": "opencode-go/glm-5.3-flash"
-        }
-      }
-    },
-    "opencodeModelProfile": "opencode-go"
+    "contributions": {},
+    "opencodeModelProfile": "custom-retained"
   },
   "harnesses": [
     "claude-code",
@@ -263,13 +232,6 @@
       "releaseHash": "8d9627e3793355f9c50544e08742574760c04144eef1ce0854fb5a17c21af967",
       "scope": "project",
       "target": ".opencode/agents/explore.md"
-    },
-    {
-      "assetId": "opencode:config",
-      "harness": "opencode",
-      "releaseHash": "493d84810a5bff9832ec7f53a9790cbee5edbfbdbb7dee5350cd9f05f1e9e6c5",
-      "scope": "project",
-      "target": "opencode.json"
     }
   ],
   "release": {
@@ -277,7 +239,14 @@
     "commit": "1d36002f3893123ab235323d99840afb38c26450",
     "ref": "v4.0.0"
   },
-  "retained": [],
+  "retained": [
+    {
+      "assetId": "opencode:config",
+      "observedSource": "project-customized configuration based on the previously managed contribution",
+      "reason": "project-model-profile-and-permissions-retained",
+      "target": "opencode.json"
+    }
+  ],
   "schemaVersion": 1,
   "scope": {
     "nativeAgents": "project",
