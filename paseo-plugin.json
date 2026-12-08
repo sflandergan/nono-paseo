@@ -1,0 +1,8 @@
+{
+  "id": "nono-paseo",
+  "name": "nono",
+  "description": "Applies the official nono OpenCode profile to Paseo's built-in OpenCode agents.",
+  "requirements": {
+    "paseo": ">=0.18.2"
+  }
+}
