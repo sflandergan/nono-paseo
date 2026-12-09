@@ -13,7 +13,11 @@ declare const directoryPathBrand: unique symbol;
 export type DirectoryPath = string & { readonly [directoryPathBrand]: "DirectoryPath" };
 
 /** Names the directory in diagnostics produced while resolving it. */
-export type DirectoryRole = "agent working directory" | "workspace directory";
+export type DirectoryRole =
+  | "agent working directory"
+  | "workspace directory"
+  | "daemon home"
+  | "generated OpenCode bridge directory";
 
 /** A candidate directory tested for containment within a scope directory. */
 export interface DirectoryContainment {

@@ -3,7 +3,10 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import {
+  type DirectoryPath,
+  resolveDirectoryPath,
+} from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
@@ -21,6 +24,7 @@ interface NonoFixture {
   readonly binDirectory: string;
   readonly executable: string;
   readonly argumentLog: string;
+  readonly bridgeDirectory: DirectoryPath;
   cleanup(): Promise<void>;
 }
 
@@ -41,6 +45,7 @@ async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture
   await mkdir(binDirectory, { recursive: true });
   const executable = join(executableDirectory, "nono");
   const argumentLog = join(root, "arguments.log");
+  const bridgeDirectory = await createGeneratedBridge(root);
 
   const lines = [
     "#!/bin/sh",
@@ -64,15 +69,33 @@ async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture
     binDirectory,
     executable,
     argumentLog,
+    bridgeDirectory,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
   };
 }
 
+async function createGeneratedBridge(root: string): Promise<DirectoryPath> {
+  const daemonHome = join(root, "Paseo Home $draft; & cache");
+  const generatedBridge = join(daemonHome, "runtime", "opencode");
+  await mkdir(generatedBridge, { recursive: true });
+  return resolveDirectoryPath(generatedBridge, "generated OpenCode bridge directory");
+}
+
 async function readArgumentLog(path: string): Promise<string[]> {
   const contents = await readFile(path, "utf8");
   return contents.trimEnd().split("\n");
+}
+
+function grantedDirectories(launch: readonly string[]): string[] {
+  const directories: string[] = [];
+  for (let index = 0; index < launch.length - 1; index += 1) {
+    if (launch[index] === "--allow" || launch[index] === "--read") {
+      directories.push(launch[index + 1]);
+    }
+  }
+  return directories;
 }
 
 async function withDaemonPath<T>(pathValue: string, operation: () => Promise<T>): Promise<T> {
@@ -95,7 +118,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
 
     const launch = await withDaemonPath(fixture.binDirectory, () =>
-      buildNonoLaunchCommand(scope),
+      buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory }),
     );
 
     assert.equal(launch[0], await realpath(fixture.executable));
@@ -110,7 +133,7 @@ test("checking the official OpenCode profile runs nono profile show without inst
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
 
-    await withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope));
+    await withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory }));
 
     assert.deepEqual(await readArgumentLog(fixture.argumentLog), [
       "profile",
@@ -130,10 +153,11 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     await mkdir(scopeDirectory, { recursive: true });
     const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
     const launch = await withDaemonPath(fixture.binDirectory, () =>
-      buildNonoLaunchCommand(scope),
+      buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory }),
     );
     const executable = await realpath(fixture.executable);
 
+    assert.equal(launch.includes("--read"), true, "the launch must grant the generated bridge read access");
     assert.deepEqual(launch, [
       executable,
       "run",
@@ -146,8 +170,11 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
       scope,
       "--allow",
       "/tmp",
+      "--read",
+      fixture.bridgeDirectory,
       "--",
     ]);
+    assert.deepEqual(grantedDirectories(launch), [scope, "/tmp", fixture.bridgeDirectory]);
   } finally {
     await fixture.cleanup();
   }
@@ -159,7 +186,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
 
     await assert.rejects(
-      withDaemonPath(join(fixture.root, "empty-bin"), () => buildNonoLaunchCommand(scope)),
+      withDaemonPath(join(fixture.root, "empty-bin"), () => buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory })),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /nono was not found on the daemon PATH/i);
@@ -181,7 +208,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
 
     await assert.rejects(
-      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope)),
+      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory })),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /nolabs-ai\/opencode/i);
@@ -200,7 +227,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
 
     await assert.rejects(
-      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope)),
+      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory })),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /unusable description/i);
@@ -221,7 +248,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
 
     await assert.rejects(
-      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope)),
+      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand({ scope, bridgeDirectory: fixture.bridgeDirectory })),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /unusable description/i);
@@ -242,7 +269,10 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withDaemonPath(fixture.binDirectory, () =>
-      buildNonoLaunchCommand(scope, { signal: controller.signal }),
+      buildNonoLaunchCommand(
+        { scope, bridgeDirectory: fixture.bridgeDirectory },
+        { signal: controller.signal },
+      ),
     );
     setTimeout(() => controller.abort(), 100);
 
@@ -256,8 +286,15 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
   }
 });
 
-// Compile-time contract: `pnpm run typecheck` must reject an unchecked SDK directory string.
-function assertUncheckedDirectoryStringIsRejected(directory: string): void {
-  // @ts-expect-error Raw directory strings must be validated with resolveDirectoryPath.
-  void buildNonoLaunchCommand(directory);
+// Compile-time contract: `pnpm run typecheck` must reject an unchecked SDK directory string in
+// either named directory field. Each expectation isolates one field so an unrelated argument-shape
+// error cannot stand in for the directory contract.
+function assertUncheckedScopeStringIsRejected(directory: string): void {
+  // @ts-expect-error Raw scope strings must be validated with resolveDirectoryPath.
+  void buildNonoLaunchCommand({ scope: directory, bridgeDirectory: directory as DirectoryPath });
+}
+
+function assertUncheckedBridgeStringIsRejected(directory: string): void {
+  // @ts-expect-error Raw bridge strings must be validated with resolveDirectoryPath.
+  void buildNonoLaunchCommand({ scope: directory as DirectoryPath, bridgeDirectory: directory });
 }

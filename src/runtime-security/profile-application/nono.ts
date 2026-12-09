@@ -10,6 +10,14 @@ const NONO_EXECUTABLE = "nono";
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PROFILE_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
+/** The validated directories that bound a nono launch. */
+export interface BuildNonoLaunchCommandInput {
+  /** The workspace directory that receives recursive read and write access. */
+  readonly scope: DirectoryPath;
+  /** Paseo's generated OpenCode bridge directory, which receives read access only. */
+  readonly bridgeDirectory: DirectoryPath;
+}
+
 /** Inputs for building a nono launch command. */
 export interface BuildNonoLaunchCommandOptions {
   /** Aborts the prerequisite check when Paseo cancels the opening. */
@@ -22,19 +30,22 @@ export interface BuildNonoLaunchCommandOptions {
  * The nono executable is discovered on the daemon `PATH` and canonicalized. The installed
  * `nolabs-ai/opencode` profile is inspected without installing anything; a missing executable, a
  * failed check, or an unusable profile description refuses the launch with a corrective action.
- * The returned argument array passes the workspace scope explicitly and remains bounded by the
- * Paseo hook budget.
+ * The returned argument array passes the workspace scope and generated bridge directory
+ * explicitly, each as one literal argument, and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
-  scope: DirectoryPath,
+  input: BuildNonoLaunchCommandInput,
   options: BuildNonoLaunchCommandOptions = {},
 ): Promise<PluginLaunchWrap> {
   const executable = await findNonoExecutable();
   await assertOpenCodeProfileUsable(executable, options.signal);
-  return buildNonoArguments(executable, scope);
+  return buildNonoArguments(executable, input);
 }
 
-function buildNonoArguments(executable: string, scope: DirectoryPath): PluginLaunchWrap {
+function buildNonoArguments(
+  executable: string,
+  { scope, bridgeDirectory }: BuildNonoLaunchCommandInput,
+): PluginLaunchWrap {
   return [
     executable,
     "run",
@@ -47,6 +58,8 @@ function buildNonoArguments(executable: string, scope: DirectoryPath): PluginLau
     scope,
     "--allow",
     "/tmp",
+    "--read",
+    bridgeDirectory,
     "--",
   ];
 }

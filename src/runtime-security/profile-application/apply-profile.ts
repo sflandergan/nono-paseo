@@ -1,4 +1,5 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { resolveOpenCodeBridgeDirectory } from "./bridge-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
@@ -10,8 +11,10 @@ const OPENCODE_PROVIDER = "opencode";
  *
  * Only openings of the built-in `opencode` provider are changed. The workspace attached to the
  * request supplies the filesystem scope, or the requested directory does when the agent has no
- * workspace. A missing workspace, an inconsistent directory, or an unavailable nono prerequisite
- * rejects the opening. Other providers, and every unrelated request field, pass through unchanged.
+ * workspace. The generated OpenCode bridge directory is resolved from the trusted daemon
+ * environment and added as a read-only grant. A missing workspace, an inconsistent or
+ * ungenerated daemon path, or an unavailable nono prerequisite rejects the opening. Other
+ * providers, and every unrelated request field, pass through unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
@@ -24,7 +27,11 @@ export async function applyProfile(
   const workspaceDirectory = await resolveWorkspaceDirectory(request, context);
   const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
-  const launch = await buildNonoLaunchCommand(scope, { signal: context.signal });
+  const bridgeDirectory = await resolveOpenCodeBridgeDirectory();
+  const launch = await buildNonoLaunchCommand(
+    { scope, bridgeDirectory },
+    { signal: context.signal },
+  );
 
   if (request.wrap !== undefined) {
     if (!launchWrapsMatch(request.wrap, launch)) {
