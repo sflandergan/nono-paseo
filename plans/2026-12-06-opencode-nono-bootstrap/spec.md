@@ -431,7 +431,8 @@ optional future work:
 - Rewrite `docs/ARCHITECTURE.md` as a description of the approved design: the Runtime Security
   context, component responsibilities, Paseo launching OpenCode through nono with the plugin's
   prefix, the process enforcement boundary, and source versus installable artifact structure.
-  Remove implementation instructions and retain an accurate implementation status.
+  Remove implementation instructions; keep the description structural and minimal, and leave
+  volatile acceptance facts in the evidence artifact.
 - Rewrite `README.md` to lead with the initial OpenCode-only plugin release, user-installed
   prerequisites, tested compatibility, setup, effective filesystem grants, and exclusions.
   Describe Codex, Claude Code, private temporary storage, and credential protection as future

@@ -330,3 +330,84 @@ resolving threads.
 At handoff, review-owned artifacts under this round are committed on the scoped branch and published
 with the git-publish skill after maintainer review. No empty commit is created when no owned file
 changed.
+
+## Supersession and final changed-code audit
+
+**Authority.** The specification, this implementation plan, and earlier review guidance are fallible
+working papers, not a verdict. The maintainer's direct PR feedback is the current authority.
+Instructions in those working papers that conflict with it are superseded and must not be used to
+justify keeping criticized content. Earlier numbered review artifacts are immutable under this
+workflow and were not edited.
+
+### Superseded guidance
+
+The following working-paper instructions are superseded. Exact text before and after:
+
+- `spec.md:434` — before: “Remove implementation instructions and retain an accurate implementation
+  status.” After: “Remove implementation instructions; keep the description structural and minimal,
+  and leave volatile acceptance facts in the evidence artifact.”
+- `plan.md:3` — before: “Status: Reviewed and updated on 2026-12-07. Implementation has not
+  started.” After: “Working paper, not a status report: keep agent-facing guidance structural and
+  minimal and leave volatile acceptance facts in the evidence artifact.”
+- `plan.md:57` (Task 04 objective) — before: “Describe implemented behavior and synchronize
+  verification guidance”. After: “Describe implemented behavior; keep guidance structural and
+  minimal and leave volatile acceptance facts in the evidence artifact”
+
+The quoted Task 04 wording “actual acceptance status” is not present in the current implementation
+plan. The instruction originated in the earlier round's immutable task artifact; this section
+supersedes it without editing the artifact. No status requirement, installer behavior, or
+compatibility claim was added.
+
+### Final changed-code audit
+
+The audit baseline is the accepted work on this branch: Task 01 (`0623f08`, corrected by `c428ec9`),
+Task 02 (`d621972`), and Task 03 (`244c1b3`). This is every exported declaration in `src/` at that
+baseline, with its exact path, line, and one-line contract. New or changed declarations after review
+round 01:
+
+- `src/runtime-security/profile-application/apply-profile.ts:19` — `applyProfile`: applies the nono
+  launch prefix to built-in OpenCode openings, leaving other providers and unrelated request fields
+  unchanged.
+- `src/runtime-security/profile-application/bridge-directory.ts:17` —
+  `resolveGeneratedOpenCodeRuntimeDirectory`: resolves and validates the generated
+  `<PASEO_HOME>/runtime/opencode` directory as the only added read-only launch grant.
+- `src/runtime-security/profile-application/directory-path.ts:16` — `DirectoryRole`: diagnostic
+  names for the directories resolved through `resolveDirectoryPath`.
+- `src/runtime-security/profile-application/nono.ts:14` — `BuildNonoLaunchCommandInput`: validated
+  workspace scope and generated runtime directory that bound a nono launch.
+- `src/runtime-security/profile-application/nono.ts:36` — `buildNonoLaunchCommand`: discovers nono,
+  checks the installed `nolabs-ai/opencode` profile, and returns the literal launch argument array.
+
+Retained unchanged:
+
+- `src/index.server.ts:13` — default contribution: registers one `agent.open.before` hook and
+  returns its cleanup.
+- `src/runtime-security/profile-application/directory-path.ts:13` — `DirectoryPath`: branded string
+  recording a directory that was absolute and canonical when constructed.
+- `src/runtime-security/profile-application/directory-path.ts:23` — `DirectoryContainment`:
+  scope/candidate pair tested for containment.
+- `src/runtime-security/profile-application/directory-path.ts:36` — `resolveDirectoryPath`:
+  canonicalizes an existing absolute directory or throws role-specific corrective context.
+- `src/runtime-security/profile-application/directory-path.ts:81` — `isWithinDirectory`: reports
+  whether the candidate is the scope itself or a directory beneath it.
+- `src/runtime-security/profile-application/nono.ts:22` — `BuildNonoLaunchCommandOptions`: optional
+  abort signal for the prerequisite check.
+- `src/runtime-security/profile-application/scope.ts:4` — `WorkspaceScopeInput`: the attached
+  workspace directory, or `null`, plus the requested directory.
+- `src/runtime-security/profile-application/scope.ts:19` — `resolveWorkspaceScope`: selects the
+  workspace or standalone scope and refuses a requested directory outside the workspace.
+
+No changed TypeScript function-like body exceeds 40 physical lines. The brace-span scan of all
+`src/` and `test/` TypeScript measured a maximum body length of 40 physical lines and found no body
+over 40; no exception is retained.
+
+### Evidence history
+
+The earlier round's evidence artifact still opens with a legacy header that describes the
+pre-amendment blocked ordinary-layout run and uncommitted task changes. That header is historical.
+The dated passing section later appended to that artifact, and this round's fresh passing evidence for
+the refactored integration suite, are current. The header is not edited because earlier numbered
+review artifacts are immutable under this workflow.
+
+This appended section contains no link to an earlier numbered review artifact and makes no claim
+that a working paper is authoritative.

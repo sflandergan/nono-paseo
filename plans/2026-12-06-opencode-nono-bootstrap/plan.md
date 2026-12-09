@@ -1,6 +1,6 @@
 # First nono-governed OpenCode plugin — Implementation Plan
 
-Status: Reviewed and updated on 2026-12-07. Implementation has not started.
+Working paper, not a status report: keep agent-facing guidance structural and minimal and leave volatile acceptance facts in the evidence artifact.
 
 **Goal:** Deliver an OpenCode-only nono-paseo plugin and prove its filesystem enforcement through real Paseo/OpenCode execution in Docker.
 
@@ -54,4 +54,4 @@ Use test-first development for plugin behavior, with concrete failures and outco
 | 01 | Apply the nono profile to OpenCode launches | Implement provider selection, scope validation, prerequisites, and launch arguments | `src/index.server.ts`, `src/runtime-security/profile-application/*.ts`, matching unit tests, package/TS config | Focused `node --test`, `pnpm run typecheck`, `pnpm test` | [tasks/01-apply-opencode-profile.md](tasks/01-apply-opencode-profile.md) |
 | 02 | Build the installable plugin | Bundle the actual entry and emit runtime-only metadata | `scripts/build.mjs`, `paseo-plugin.json`, package/ignore files | `pnpm run typecheck`, `pnpm test`, `pnpm run build`; inspect actual output | [tasks/02-build-plugin-artifact.md](tasks/02-build-plugin-artifact.md) |
 | 03 | Verify profile application with Testcontainers | Prove allowed/denied file copies, additional filesystem enforcement, reopening, failure, and plugin controls | `test/integration/Dockerfile`, `profile-application.test.ts`, three fixture files, package/TS config | `pnpm run typecheck`, `pnpm test`, `pnpm run build`, `pnpm test:integration`, container-targeted runtime acceptance | [tasks/03-verify-profile-application.md](tasks/03-verify-profile-application.md) |
-| 04 | Document installation and the security boundary | Describe implemented behavior and synchronize verification guidance | `docs/ARCHITECTURE.md`, `README.md`, `docs/TESTING.md` | Full-content comparison against spec, implementation, and runtime evidence | [tasks/04-document-plugin.md](tasks/04-document-plugin.md) |
+| 04 | Document installation and the security boundary | Describe implemented behavior; keep guidance structural and minimal and leave volatile acceptance facts in the evidence artifact | `docs/ARCHITECTURE.md`, `README.md`, `docs/TESTING.md` | Full-content comparison against spec, implementation, and runtime evidence | [tasks/04-document-plugin.md](tasks/04-document-plugin.md) |
