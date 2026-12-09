@@ -99,6 +99,29 @@ function grantedDirectories(launch: readonly string[]): string[] {
   return directories;
 }
 
+function buildExpectedLaunchVector(
+  executable: string,
+  scope: DirectoryPath,
+  generatedOpenCodeRuntimeDirectory: DirectoryPath,
+): readonly string[] {
+  return [
+    executable,
+    "run",
+    "--silent",
+    "--profile",
+    "nolabs-ai/opencode",
+    "--workdir",
+    scope,
+    "--allow",
+    scope,
+    "--allow",
+    "/tmp",
+    "--read",
+    generatedOpenCodeRuntimeDirectory,
+    "--",
+  ];
+}
+
 test("discovering nono on the daemon PATH yields its canonical absolute path", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
@@ -160,22 +183,14 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
       true,
       "the launch must grant the generated OpenCode runtime directory read access",
     );
-    assert.deepEqual(launch, [
-      executable,
-      "run",
-      "--silent",
-      "--profile",
-      "nolabs-ai/opencode",
-      "--workdir",
-      scope,
-      "--allow",
-      scope,
-      "--allow",
-      "/tmp",
-      "--read",
-      fixture.generatedOpenCodeRuntimeDirectory,
-      "--",
-    ]);
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        executable,
+        scope,
+        fixture.generatedOpenCodeRuntimeDirectory,
+      ),
+    );
     assert.deepEqual(grantedDirectories(launch), [
       scope,
       "/tmp",
