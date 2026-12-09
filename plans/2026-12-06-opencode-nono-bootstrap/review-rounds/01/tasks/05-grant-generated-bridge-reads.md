@@ -47,17 +47,17 @@ The read grant is additive. Do not implement policy parsing, deny-rule rewriting
 
 ## Test-first steps
 
-- [ ] Add observable failing assertions to the existing owning-layer tests first: the launch lacks `--read`, and the hook currently ignores a missing/invalid daemon home. Verify these intended failures before introducing a new module; missing-import failures are not TDD evidence.
-- [ ] Create the small bridge resolver and its filesystem tests. Use private fixtures below `${TMPDIR:-/tmp}/nono-paseo/`, mode 0700, and clean up only those fixtures.
-- [ ] Cover a custom absolute home with spaces/metacharacters, a symlinked home, and an existing generated parent with no v2 digest leaf.
-- [ ] Cover missing/empty/relative/tilde home input, missing/file/unresolvable directories, a redirected `runtime` parent, and a redirected `opencode` directory. Assert contextual rejection and that missing paths were not created. Do not rely on file permissions that the test user can bypass.
-- [ ] Implement the resolver and extend only the diagnostic roles needed by the existing directory constructor. Do not introduce a second path type or unchecked cast factory.
-- [ ] Wire the resolver into `applyProfile` after provider selection, preserving scope validation and unrelated fields. Non-OpenCode requests must still pass through even when daemon-home environment is absent or invalid.
-- [ ] In hook fixtures, set and restore the actual plugin-process environment around each operation. Include an agent `request.env.PASEO_HOME` pointing elsewhere and prove it cannot choose the grant. Avoid a new production environment-injection API and serialize tests that mutate process environment.
-- [ ] Update nono fixtures and the single exact vector assertion with validated scope/bridge inputs. Assert `--read BRIDGE`, unchanged `--allow ROOT`/`--allow /tmp`, literal argument boundaries, and no daemon-home/ancestor grant.
-- [ ] Update the existing compile-time contract test to reject unchecked strings in each named directory field. Do not count an unrelated argument-shape error as proof of the directory contract.
-- [ ] Retain prerequisite refusal, cancellation/timeouts, wrap conflict/equality, provider selection, workspace/standalone selection, and unrelated-field preservation coverage.
-- [ ] Audit every changed exported declaration and every changed function-like body over 40 physical lines against the coding guide; report corrections or concrete exceptions.
+- [x] Add observable failing assertions to the existing owning-layer tests first: the launch lacks `--read`, and the hook currently ignores a missing/invalid daemon home. Verify these intended failures before introducing a new module; missing-import failures are not TDD evidence.
+- [x] Create the small bridge resolver and its filesystem tests. Use private fixtures below `${TMPDIR:-/tmp}/nono-paseo/`, mode 0700, and clean up only those fixtures.
+- [x] Cover a custom absolute home with spaces/metacharacters, a symlinked home, and an existing generated parent with no v2 digest leaf.
+- [x] Cover missing/empty/relative/tilde home input, missing/file/unresolvable directories, a redirected `runtime` parent, and a redirected `opencode` directory. Assert contextual rejection and that missing paths were not created. Do not rely on file permissions that the test user can bypass.
+- [x] Implement the resolver and extend only the diagnostic roles needed by the existing directory constructor. Do not introduce a second path type or unchecked cast factory.
+- [x] Wire the resolver into `applyProfile` after provider selection, preserving scope validation and unrelated fields. Non-OpenCode requests must still pass through even when daemon-home environment is absent or invalid.
+- [x] In hook fixtures, set and restore the actual plugin-process environment around each operation. Include an agent `request.env.PASEO_HOME` pointing elsewhere and prove it cannot choose the grant. Avoid a new production environment-injection API and serialize tests that mutate process environment.
+- [x] Update nono fixtures and the single exact vector assertion with validated scope/bridge inputs. Assert `--read BRIDGE`, unchanged `--allow ROOT`/`--allow /tmp`, literal argument boundaries, and no daemon-home/ancestor grant.
+- [x] Update the existing compile-time contract test to reject unchecked strings in each named directory field. Do not count an unrelated argument-shape error as proof of the directory contract.
+- [x] Retain prerequisite refusal, cancellation/timeouts, wrap conflict/equality, provider selection, workspace/standalone selection, and unrelated-field preservation coverage.
+- [x] Audit every changed exported declaration and every changed function-like body over 40 physical lines against the coding guide; report corrections or concrete exceptions.
 
 ## Verification
 

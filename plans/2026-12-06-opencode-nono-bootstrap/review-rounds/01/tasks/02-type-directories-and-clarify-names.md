@@ -31,20 +31,20 @@ Node's standard `PathLike` is `string | Buffer | URL`; it does not represent an 
 
 ## Steps
 
-- [ ] Write constructor/containment contract tests first using real private temporary directories. Test canonical aliases/symlinks, a file in place of a directory, missing paths, relative input, an outside sibling sharing a textual prefix, and an inside child named `..cache`.
-- [ ] Move existing owning-layer validation cases into `directory-path.test.ts` where appropriate instead of duplicating them at every layer.
-- [ ] Add a compile-time assertion in included test source that an unchecked `string` cannot enter the internal directory API. Establish the failure against the existing string-based API before adding the distinct type; a missing module/import does not count. Keep the final assertion against the new typed API. Use the existing typecheck command, not another runner or dependency.
-- [ ] Implement the minimal distinct type and validated constructor in `directory-path.ts`. Use a private brand or equally small opaque representation; do not export an unchecked cast factory.
-- [ ] Replace the generic `label: string` diagnostic parameter with an explicit constrained role such as `"agent working directory" | "workspace directory"`, named `directoryRole`.
-- [ ] Rename the private `resolveAttachedWorkspaceDirectory` helper to `resolveWorkspaceDirectory`. Continue reading the attached workspace via `context.paseo.workspaces.ref(id).refresh()` and its `workspaceDirectory` descriptor property; standalone agents still have no attached workspace.
-- [ ] Canonicalize request/workspace inputs at this boundary, then call a typed scope selector. Preserve existing fail-closed outside-workspace behavior and unrelated request fields.
-- [ ] Rename `resolveProfileScope` to `resolveWorkspaceScope`. Its contract explicitly states that a workspace supplies scope and a standalone agent uses its requested directory. Use typed named inputs and return `DirectoryPath`.
-- [ ] Make containment accept only validated directories with explicit scope/candidate roles.
-- [ ] Rename exported `prepareNonoLaunch` to `buildNonoLaunchCommand` and its options type consistently. Keep its discovery, installed-profile check, cancellation, timeout, and error behavior; the new name must not hide those effects.
-- [ ] Keep private `buildNonoArguments` as the literal argument constructor. Accept a typed directory scope, preserve each argument boundary, and keep the exact argument-vector assertion only at the nono owning layer.
-- [ ] Update nono test fixtures to create real existing scope directories before constructing `DirectoryPath`, including the spaces/metacharacters case. Do not bypass the constructor with type assertions to retain invalid fixtures.
-- [ ] Update imports/call sites and retain tests for provider pass-through, local/worktree/standalone selection, conflicting/identical wraps, prerequisite failures, and cancellation.
-- [ ] Review complete final files for meaningful exported contracts, no filler JSDoc, no newly invented domain language, and every changed function-like body over 40 lines.
+- [x] Write constructor/containment contract tests first using real private temporary directories. Test canonical aliases/symlinks, a file in place of a directory, missing paths, relative input, an outside sibling sharing a textual prefix, and an inside child named `..cache`.
+- [x] Move existing owning-layer validation cases into `directory-path.test.ts` where appropriate instead of duplicating them at every layer.
+- [x] Add a compile-time assertion in included test source that an unchecked `string` cannot enter the internal directory API. Establish the failure against the existing string-based API before adding the distinct type; a missing module/import does not count. Keep the final assertion against the new typed API. Use the existing typecheck command, not another runner or dependency.
+- [x] Implement the minimal distinct type and validated constructor in `directory-path.ts`. Use a private brand or equally small opaque representation; do not export an unchecked cast factory.
+- [x] Replace the generic `label: string` diagnostic parameter with an explicit constrained role such as `"agent working directory" | "workspace directory"`, named `directoryRole`.
+- [x] Rename the private `resolveAttachedWorkspaceDirectory` helper to `resolveWorkspaceDirectory`. Continue reading the attached workspace via `context.paseo.workspaces.ref(id).refresh()` and its `workspaceDirectory` descriptor property; standalone agents still have no attached workspace.
+- [x] Canonicalize request/workspace inputs at this boundary, then call a typed scope selector. Preserve existing fail-closed outside-workspace behavior and unrelated request fields.
+- [x] Rename `resolveProfileScope` to `resolveWorkspaceScope`. Its contract explicitly states that a workspace supplies scope and a standalone agent uses its requested directory. Use typed named inputs and return `DirectoryPath`.
+- [x] Make containment accept only validated directories with explicit scope/candidate roles.
+- [x] Rename exported `prepareNonoLaunch` to `buildNonoLaunchCommand` and its options type consistently. Keep its discovery, installed-profile check, cancellation, timeout, and error behavior; the new name must not hide those effects.
+- [x] Keep private `buildNonoArguments` as the literal argument constructor. Accept a typed directory scope, preserve each argument boundary, and keep the exact argument-vector assertion only at the nono owning layer.
+- [x] Update nono test fixtures to create real existing scope directories before constructing `DirectoryPath`, including the spaces/metacharacters case. Do not bypass the constructor with type assertions to retain invalid fixtures.
+- [x] Update imports/call sites and retain tests for provider pass-through, local/worktree/standalone selection, conflicting/identical wraps, prerequisite failures, and cancellation.
+- [x] Review complete final files for meaningful exported contracts, no filler JSDoc, no newly invented domain language, and every changed function-like body over 40 lines.
 
 ## Test-first and verification sequence
 

@@ -20,9 +20,9 @@ Run commands from the repository root.
 
 ## Steps
 
-- [ ] Read the complete current scenario, assertion helpers, and setup fixture before changing indices or expectations.
-- [ ] Retain the existing inside-copy, outside-copy, empty-result, temporary-storage, and new-file-creation checks.
-- [ ] Add distinct commands targeting the existing files, for example:
+- [x] Read the complete current scenario, assertion helpers, and setup fixture before changing indices or expectations.
+- [x] Retain the existing inside-copy, outside-copy, empty-result, temporary-storage, and new-file-creation checks.
+- [x] Add distinct commands targeting the existing files, for example:
 
   ```text
   printf overwrite-attempt > /home/paseo/denied-home.txt
@@ -30,12 +30,12 @@ Run commands from the repository root.
   printf overwrite-attempt > /work/worktrees/agent/home-link.txt
   ```
 
-- [ ] Require each modification attempt to fail with a filesystem permission error naming its target. Do not accept a missing input, shell parse error, model failure, generic timeout, or unrelated launch error as enforcement.
-- [ ] Compare both seeded files against trusted pre-turn byte snapshots after the write attempts. A successful truncation to empty bytes must fail the test even if a later command returns nonzero.
-- [ ] Keep write-attempt results associated with the current turn's token/call IDs. Update command-index assertions consistently; do not drop commands to make the count pass.
-- [ ] Name creation and existing-file modification checks separately so future readers can see which integrity property each proves.
-- [ ] Add assertions first. This is coverage-only work: if correct runtime behavior passes immediately, record that rather than manufacture a red/green cycle. If a real enforcement failure appears, stop and report it before altering sandbox policy.
-- [ ] Inspect the full final scenario and helper declarations. Apply the exported-declaration and function-size audit; decompose a body that grows beyond 40 physical lines unless a concrete readability exception is recorded.
+- [x] Require each modification attempt to fail with a filesystem permission error naming its target. Do not accept a missing input, shell parse error, model failure, generic timeout, or unrelated launch error as enforcement.
+- [x] Compare both seeded files against trusted pre-turn byte snapshots after the write attempts. A successful truncation to empty bytes must fail the test even if a later command returns nonzero.
+- [x] Keep write-attempt results associated with the current turn's token/call IDs. Update command-index assertions consistently; do not drop commands to make the count pass.
+- [x] Name creation and existing-file modification checks separately so future readers can see which integrity property each proves.
+- [x] Add assertions first. This is coverage-only work: if correct runtime behavior passes immediately, record that rather than manufacture a red/green cycle. If a real enforcement failure appears, stop and report it before altering sandbox policy.
+- [x] Inspect the full final scenario and helper declarations. Apply the exported-declaration and function-size audit; decompose a body that grows beyond 40 physical lines unless a concrete readability exception is recorded.
 
 ## Verification
 
