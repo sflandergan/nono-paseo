@@ -1,8 +1,9 @@
 # First nono-governed OpenCode plugin
 
 Status: Initial design reviewed on 2026-12-06; F02 design amendment approved on 2026-12-09.
-Implementation exists, but ordinary daemon-home acceptance is blocked pending the bridge-grant
-change and fresh runtime verification in review round 01.
+Implementation is complete, and review round 01 passed ordinary daemon-home acceptance with the
+approved generated-bridge read grant on 2026-12-09. The earlier blocked run remains recorded in that
+round's evidence.
 This is a specification, not an implementation plan.
 
 ## Goal
