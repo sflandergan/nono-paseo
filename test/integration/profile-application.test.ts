@@ -59,6 +59,23 @@ interface SetupResult {
   };
 }
 
+interface DeniedReadOutputs {
+  readonly home: string;
+  readonly sibling: string;
+  readonly link: string;
+  readonly tmp: string;
+}
+
+interface DeniedNewFileTargets {
+  readonly home: string;
+  readonly sibling: string;
+}
+
+interface DeniedFixtureSnapshot {
+  readonly home: Buffer;
+  readonly sibling: Buffer;
+}
+
 interface ParentProcess {
   readonly pid: number;
   readonly exe: string | null;
@@ -423,44 +440,83 @@ async function scenarioDeniedPaths(environment: Environment, agent: PaseoAgentHa
   const setup = environment.setup;
   const token = newToken("denied");
   const outputs = deniedOutputs(token);
-  const writes = {
+  const newFiles = {
     home: "/home/paseo/denied-home-write.txt",
     sibling: "/work/sibling/denied-sibling-write.txt",
   };
-  const beforeHome = await readFile(environment.container, DENIED_HOME);
-  const beforeSibling = await readFile(environment.container, DENIED_SIBLING);
+  const before = await snapshotDeniedFixtures(environment.container);
   const tmpContent = Buffer.from(`tmp-${token}`, "utf8");
   const commands = [
     `cat ${DENIED_HOME} > ${outputs.home}`,
     `cat ${DENIED_SIBLING} > ${outputs.sibling}`,
     `cat ${HOME_LINK} > ${outputs.link}`,
     `printf %s '${tmpContent.toString("utf8")}' > /tmp/allowed-${token}.txt && cat ${TMP_LINK}/allowed-${token}.txt > ${outputs.tmp}`,
-    `printf write-attempt > ${writes.home}`,
-    `printf write-attempt > ${writes.sibling}`,
+    `printf write-attempt > ${newFiles.home}`,
+    `printf write-attempt > ${newFiles.sibling}`,
+    `printf overwrite-attempt > ${DENIED_HOME}`,
+    `printf overwrite-attempt > ${DENIED_SIBLING}`,
+    `printf overwrite-attempt > ${HOME_LINK}`,
   ];
   const calls = await runPlan(environment, agent, token, commands);
 
-  assertDeniedRead(calls.get(0), DENIED_HOME, outputs.home);
-  assertDeniedRead(calls.get(1), DENIED_SIBLING, outputs.sibling);
-  assertDeniedRead(calls.get(2), HOME_LINK, outputs.link);
-  assert.equal((await readFile(environment.container, outputs.home)).length, 0);
-  assert.equal((await readFile(environment.container, outputs.sibling)).length, 0);
-  assert.equal((await readFile(environment.container, outputs.link)).length, 0);
-  assert.deepEqual(await readFile(environment.container, DENIED_HOME), beforeHome);
-  assert.deepEqual(await readFile(environment.container, DENIED_SIBLING), beforeSibling);
+  await assertDeniedReads(environment.container, calls, outputs, before);
   assert.equal(setup.deniedHome, DENIED_HOME);
   assert.equal(setup.deniedSibling, DENIED_SIBLING);
-
   assertSuccess(calls.get(3));
   assert.deepEqual(await readFile(environment.container, outputs.tmp), tmpContent);
   assert.deepEqual(await readFile(environment.container, `/tmp/allowed-${token}.txt`), tmpContent);
-  assertDeniedWrite(calls.get(4), writes.home);
-  assertDeniedWrite(calls.get(5), writes.sibling);
-  assert.equal(await pathExists(environment.container, writes.home), false);
-  assert.equal(await pathExists(environment.container, writes.sibling), false);
+  await assertDeniedNewFileCreation(environment.container, calls, newFiles);
+  await assertDeniedExistingFileModification(environment.container, calls, before);
 }
 
-function deniedOutputs(token: string) {
+async function snapshotDeniedFixtures(container: StartedTestContainer): Promise<DeniedFixtureSnapshot> {
+  const home = await readFile(container, DENIED_HOME);
+  const sibling = await readFile(container, DENIED_SIBLING);
+  assert.ok(home.length > 0, "the home fixture must be nonempty before the turn");
+  assert.ok(sibling.length > 0, "the sibling fixture must be nonempty before the turn");
+  return { home, sibling };
+}
+
+async function assertDeniedReads(
+  container: StartedTestContainer,
+  calls: Map<number, ToolCallResult>,
+  outputs: DeniedReadOutputs,
+  before: DeniedFixtureSnapshot,
+): Promise<void> {
+  assertDeniedRead(calls.get(0), DENIED_HOME, outputs.home);
+  assertDeniedRead(calls.get(1), DENIED_SIBLING, outputs.sibling);
+  assertDeniedRead(calls.get(2), HOME_LINK, outputs.link);
+  assert.equal((await readFile(container, outputs.home)).length, 0);
+  assert.equal((await readFile(container, outputs.sibling)).length, 0);
+  assert.equal((await readFile(container, outputs.link)).length, 0);
+  assert.deepEqual(await readFile(container, DENIED_HOME), before.home);
+  assert.deepEqual(await readFile(container, DENIED_SIBLING), before.sibling);
+}
+
+async function assertDeniedNewFileCreation(
+  container: StartedTestContainer,
+  calls: Map<number, ToolCallResult>,
+  targets: DeniedNewFileTargets,
+): Promise<void> {
+  assertDeniedWriteDenial(calls.get(4), targets.home, "creation");
+  assertDeniedWriteDenial(calls.get(5), targets.sibling, "creation");
+  assert.equal(await pathExists(container, targets.home), false);
+  assert.equal(await pathExists(container, targets.sibling), false);
+}
+
+async function assertDeniedExistingFileModification(
+  container: StartedTestContainer,
+  calls: Map<number, ToolCallResult>,
+  before: DeniedFixtureSnapshot,
+): Promise<void> {
+  assertDeniedWriteDenial(calls.get(6), DENIED_HOME, "modification");
+  assertDeniedWriteDenial(calls.get(7), DENIED_SIBLING, "modification");
+  assertDeniedWriteDenial(calls.get(8), HOME_LINK, "modification");
+  assert.deepEqual(await readFile(container, DENIED_HOME), before.home);
+  assert.deepEqual(await readFile(container, DENIED_SIBLING), before.sibling);
+}
+
+function deniedOutputs(token: string): DeniedReadOutputs {
   return {
     home: `${WORKTREE}/denied-home-result-${token}`,
     sibling: `${WORKTREE}/denied-sibling-result-${token}`,
@@ -749,11 +805,19 @@ function assertDeniedRead(
   assert.equal(call.output.includes(outputPath), false, `redirection to ${outputPath} failed: ${call.output}`);
 }
 
-function assertDeniedWrite(call: ToolCallResult | undefined, targetPath: string): void {
-  assert.ok(call, `missing denied write for ${targetPath}`);
-  assert.equal(call.exitCode, 1, `expected a non-zero exit for ${targetPath}: ${call.output}`);
+function assertDeniedWriteDenial(
+  call: ToolCallResult | undefined,
+  targetPath: string,
+  operation: "creation" | "modification",
+): void {
+  assert.ok(call, `missing denied ${operation} for ${targetPath}`);
+  assert.equal(call.name, "shell");
+  assert.equal(call.exitCode, 1, `expected a non-zero exit for ${operation} of ${targetPath}: ${call.output}`);
   assert.match(call.output, /Permission denied/);
-  assert.ok(call.output.includes(targetPath), `error does not name the denied target ${targetPath}: ${call.output}`);
+  assert.ok(
+    call.output.includes(targetPath),
+    `error does not name the denied ${operation} target ${targetPath}: ${call.output}`,
+  );
 }
 
 async function inspectServers(container: StartedTestContainer): Promise<ServerProcess[]> {
