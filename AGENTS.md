@@ -5,11 +5,12 @@ This file is the minimal entry point for AI agents working in this repository. K
 ## Project Context
 
 nono-paseo is a TypeScript Paseo plugin that integrates nono agent runtime security into Paseo.
-It will run the Claude Code, OpenCode, and Codex harnesses inside a nono sandbox that locks each
-harness to its git worktree and a dedicated temporary directory. A later phase will further
-restrict authentication with external systems so credentials never reach the sandboxed process.
-The repository is at the setup stage: the toolkit is installed, and the plugin itself is not
-implemented yet.
+The implemented feature runs Paseo's built-in OpenCode agents under the official nono OpenCode pack,
+scoped to each agent's workspace or requested directory. Codex, Claude Code, private per-agent
+temporary storage, narrower upstream policy, host-tool containment, and credential protection remain
+future work. The plugin is implemented and its ordinary-layout acceptance passed in a disposable
+Docker-on-macOS Linux container; native macOS behavior is unverified, and automatic installation or
+updates of prerequisites remain unresolved.
 
 ## Always Follow
 
