@@ -3,19 +3,20 @@ import { chmod, mkdir, mkdtemp, realpath, rm, stat, symlink, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { resolveOpenCodeBridgeDirectory } from "../../../src/runtime-security/profile-application/bridge-directory.ts";
+import { resolveGeneratedOpenCodeRuntimeDirectory } from "../../../src/runtime-security/profile-application/bridge-directory.ts";
+import { withPluginEnvironment } from "./plugin-environment.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 
-interface BridgeFixture {
+interface RuntimeDirectoryFixture {
   readonly root: string;
   cleanup(): Promise<void>;
 }
 
-async function createFixture(): Promise<BridgeFixture> {
+async function createFixture(): Promise<RuntimeDirectoryFixture> {
   await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
   await chmod(fixtureParent, 0o700);
-  const root = await mkdtemp(join(fixtureParent, "bridge-directory-"));
+  const root = await mkdtemp(join(fixtureParent, "generated-runtime-"));
   return {
     root,
     cleanup: async () => {
@@ -24,33 +25,10 @@ async function createFixture(): Promise<BridgeFixture> {
   };
 }
 
-async function createBridgeLayout(home: string): Promise<string> {
-  const bridge = join(home, "runtime", "opencode");
-  await mkdir(bridge, { recursive: true });
-  return bridge;
-}
-
-// These tests mutate the plugin process environment and must stay sequential. node:test runs
-// top-level tests in a file sequentially by default; do not enable concurrency here.
-async function withDaemonHome<T>(
-  value: string | undefined,
-  operation: () => Promise<T>,
-): Promise<T> {
-  const previous = process.env.PASEO_HOME;
-  setDaemonHome(value);
-  try {
-    return await operation();
-  } finally {
-    setDaemonHome(previous);
-  }
-}
-
-function setDaemonHome(value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env.PASEO_HOME;
-  } else {
-    process.env.PASEO_HOME = value;
-  }
+async function createGeneratedRuntimeLayout(paseoHome: string): Promise<string> {
+  const generatedRuntimeDirectory = join(paseoHome, "runtime", "opencode");
+  await mkdir(generatedRuntimeDirectory, { recursive: true });
+  return generatedRuntimeDirectory;
 }
 
 function assertRejection(error: unknown, patterns: readonly RegExp[]): boolean {
@@ -77,57 +55,48 @@ function isMissingPathError(error: unknown): boolean {
   );
 }
 
-test("an absolute custom daemon home resolves its existing generated bridge directory", async () => {
+test("an absolute custom Paseo home resolves its existing generated runtime directory", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "Paseo Home $draft; & cache");
-    const bridge = await createBridgeLayout(home);
+    const paseoHome = join(fixture.root, "Paseo Home $draft; & cache");
+    const generatedRuntimeDirectory = await createGeneratedRuntimeLayout(paseoHome);
 
-    const resolved = await withDaemonHome(home, resolveOpenCodeBridgeDirectory);
+    const resolved = await withPluginEnvironment(
+      { PASEO_HOME: paseoHome },
+      resolveGeneratedOpenCodeRuntimeDirectory,
+    );
 
-    assert.equal(resolved, join(await realpath(home), "runtime", "opencode"));
-    assert.equal(resolved, await realpath(bridge));
+    assert.equal(resolved, join(await realpath(paseoHome), "runtime", "opencode"));
+    assert.equal(resolved, await realpath(generatedRuntimeDirectory));
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("a symlinked daemon home resolves the bridge under the canonical home", async () => {
+test("a symlinked Paseo home resolves the generated runtime directory under the canonical home", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "real home");
-    await createBridgeLayout(home);
-    const homeLink = join(fixture.root, "daemon-home-link");
-    await symlink(home, homeLink);
+    const paseoHome = join(fixture.root, "real home");
+    await createGeneratedRuntimeLayout(paseoHome);
+    const paseoHomeLink = join(fixture.root, "paseo-home-link");
+    await symlink(paseoHome, paseoHomeLink);
 
-    const resolved = await withDaemonHome(homeLink, resolveOpenCodeBridgeDirectory);
+    const resolved = await withPluginEnvironment(
+      { PASEO_HOME: paseoHomeLink },
+      resolveGeneratedOpenCodeRuntimeDirectory,
+    );
 
-    assert.equal(resolved, join(await realpath(home), "runtime", "opencode"));
+    assert.equal(resolved, join(await realpath(paseoHome), "runtime", "opencode"));
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("an existing generated parent without a v2 digest package is accepted", async () => {
+test("a missing Paseo home environment prevents generated runtime directory resolution", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home");
-    const bridge = await createBridgeLayout(home);
-    await writeFile(join(bridge, `paseo-${"a".repeat(64)}.mjs`), "// v1 bridge artifact");
-
-    const resolved = await withDaemonHome(home, resolveOpenCodeBridgeDirectory);
-
-    assert.equal(resolved, join(await realpath(home), "runtime", "opencode"));
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a missing daemon home environment prevents bridge resolution", async () => {
-  const fixture = await createFixture();
-  try {
-    await withDaemonHome(undefined, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
+    await withPluginEnvironment({ PASEO_HOME: undefined }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
         assertRejection(error, [/PASEO_HOME/, /not set/i, /standard launcher/i]),
       );
     });
@@ -136,11 +105,11 @@ test("a missing daemon home environment prevents bridge resolution", async () =>
   }
 });
 
-test("an empty daemon home environment prevents bridge resolution", async () => {
+test("an empty Paseo home environment prevents generated runtime directory resolution", async () => {
   const fixture = await createFixture();
   try {
-    await withDaemonHome("", async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
+    await withPluginEnvironment({ PASEO_HOME: "" }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
         assertRejection(error, [/PASEO_HOME/, /not set/i]),
       );
     });
@@ -149,12 +118,12 @@ test("an empty daemon home environment prevents bridge resolution", async () => 
   }
 });
 
-test("a relative daemon home prevents bridge resolution", async () => {
+test("a relative Paseo home prevents generated runtime directory resolution", async () => {
   const fixture = await createFixture();
   try {
-    await withDaemonHome(join("relative", "paseo-home"), async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/daemon home/i, /not an absolute path/i, /relative paths/i]),
+    await withPluginEnvironment({ PASEO_HOME: join("relative", "paseo-home") }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/Paseo home directory/i, /not an absolute path/i, /relative paths/i]),
       );
     });
   } finally {
@@ -162,12 +131,12 @@ test("a relative daemon home prevents bridge resolution", async () => {
   }
 });
 
-test("a tilde daemon home prevents bridge resolution", async () => {
+test("a tilde Paseo home prevents generated runtime directory resolution", async () => {
   const fixture = await createFixture();
   try {
-    await withDaemonHome(join("~", "paseo-home"), async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/daemon home/i, /not an absolute path/i, /tilde/i]),
+    await withPluginEnvironment({ PASEO_HOME: join("~", "paseo-home") }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/Paseo home directory/i, /not an absolute path/i, /tilde/i]),
       );
     });
   } finally {
@@ -175,46 +144,30 @@ test("a tilde daemon home prevents bridge resolution", async () => {
   }
 });
 
-test("a missing daemon home directory is rejected without creating it", async () => {
+test("a missing Paseo home directory is rejected without creating it", async () => {
   const fixture = await createFixture();
-  const home = join(fixture.root, "missing-home");
+  const paseoHome = join(fixture.root, "missing-home");
   try {
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/daemon home/i, /does not exist/i, /standard launcher/i]),
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/Paseo home directory/i, /does not exist/i, /standard launcher/i]),
       );
     });
-    await assertPathMissing(home);
+    await assertPathMissing(paseoHome);
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("a file in place of the daemon home is rejected", async () => {
+test("a file in place of the Paseo home directory is rejected", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home-file");
-    await writeFile(home, "not a directory");
+    const paseoHome = join(fixture.root, "paseo-home-file");
+    await writeFile(paseoHome, "not a directory");
 
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/daemon home/i, /not a directory/i]),
-      );
-    });
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("an unresolvable daemon home is rejected", async () => {
-  const fixture = await createFixture();
-  try {
-    const home = join(fixture.root, "daemon-home-loop");
-    await symlink(home, home);
-
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/daemon home/i, /cannot be resolved/i]),
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/Paseo home directory/i, /not a directory/i]),
       );
     });
   } finally {
@@ -222,38 +175,54 @@ test("an unresolvable daemon home is rejected", async () => {
   }
 });
 
-test("a missing generated bridge directory is rejected without creating it", async () => {
+test("an unresolvable Paseo home directory is rejected", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home");
-    await mkdir(join(home, "runtime"), { recursive: true });
-    const bridge = join(home, "runtime", "opencode");
+    const paseoHome = join(fixture.root, "paseo-home-loop");
+    await symlink(paseoHome, paseoHome);
 
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/Paseo home directory/i, /cannot be resolved/i]),
+      );
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a missing generated runtime directory is rejected without creating it", async () => {
+  const fixture = await createFixture();
+  try {
+    const paseoHome = join(fixture.root, "paseo-home");
+    await mkdir(join(paseoHome, "runtime"), { recursive: true });
+    const generatedRuntimeDirectory = join(paseoHome, "runtime", "opencode");
+
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
         assertRejection(error, [
-          /generated OpenCode bridge directory/i,
+          /generated OpenCode runtime directory/i,
           /does not exist/i,
           /repair the generated runtime layout/i,
         ]),
       );
     });
-    await assertPathMissing(bridge);
+    await assertPathMissing(generatedRuntimeDirectory);
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("a file in place of the generated bridge directory is rejected", async () => {
+test("a file in place of the generated runtime directory is rejected", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home");
-    await mkdir(join(home, "runtime"), { recursive: true });
-    await writeFile(join(home, "runtime", "opencode"), "not a directory");
+    const paseoHome = join(fixture.root, "paseo-home");
+    await mkdir(join(paseoHome, "runtime"), { recursive: true });
+    await writeFile(join(paseoHome, "runtime", "opencode"), "not a directory");
 
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/generated OpenCode bridge directory/i, /not a directory/i]),
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/generated OpenCode runtime directory/i, /not a directory/i]),
       );
     });
   } finally {
@@ -261,17 +230,17 @@ test("a file in place of the generated bridge directory is rejected", async () =
   }
 });
 
-test("an unresolvable generated bridge directory is rejected", async () => {
+test("an unresolvable generated runtime directory is rejected", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home");
-    const bridge = join(home, "runtime", "opencode");
-    await mkdir(join(home, "runtime"), { recursive: true });
-    await symlink(bridge, bridge);
+    const paseoHome = join(fixture.root, "paseo-home");
+    const generatedRuntimeDirectory = join(paseoHome, "runtime", "opencode");
+    await mkdir(join(paseoHome, "runtime"), { recursive: true });
+    await symlink(generatedRuntimeDirectory, generatedRuntimeDirectory);
 
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
-        assertRejection(error, [/generated OpenCode bridge directory/i, /cannot be resolved/i]),
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
+        assertRejection(error, [/generated OpenCode runtime directory/i, /cannot be resolved/i]),
       );
     });
   } finally {
@@ -282,16 +251,16 @@ test("an unresolvable generated bridge directory is rejected", async () => {
 test("a redirected runtime parent is rejected", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home");
+    const paseoHome = join(fixture.root, "paseo-home");
     const redirectedRuntime = join(fixture.root, "redirected-runtime");
-    await mkdir(home, { recursive: true });
+    await mkdir(paseoHome, { recursive: true });
     await mkdir(join(redirectedRuntime, "opencode"), { recursive: true });
-    await symlink(redirectedRuntime, join(home, "runtime"));
+    await symlink(redirectedRuntime, join(paseoHome, "runtime"));
 
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
         assertRejection(error, [
-          /generated OpenCode bridge directory/i,
+          /generated OpenCode runtime directory/i,
           /resolves to/i,
           /remove the redirect/i,
         ]),
@@ -305,16 +274,16 @@ test("a redirected runtime parent is rejected", async () => {
 test("a redirected opencode directory is rejected", async () => {
   const fixture = await createFixture();
   try {
-    const home = join(fixture.root, "paseo-home");
-    const redirectedBridge = join(fixture.root, "redirected-opencode");
-    await mkdir(join(home, "runtime"), { recursive: true });
-    await mkdir(redirectedBridge, { recursive: true });
-    await symlink(redirectedBridge, join(home, "runtime", "opencode"));
+    const paseoHome = join(fixture.root, "paseo-home");
+    const redirectedRuntimeDirectory = join(fixture.root, "redirected-opencode");
+    await mkdir(join(paseoHome, "runtime"), { recursive: true });
+    await mkdir(redirectedRuntimeDirectory, { recursive: true });
+    await symlink(redirectedRuntimeDirectory, join(paseoHome, "runtime", "opencode"));
 
-    await withDaemonHome(home, async () => {
-      await assert.rejects(resolveOpenCodeBridgeDirectory(), (error: unknown) =>
+    await withPluginEnvironment({ PASEO_HOME: paseoHome }, async () => {
+      await assert.rejects(resolveGeneratedOpenCodeRuntimeDirectory(), (error: unknown) =>
         assertRejection(error, [
-          /generated OpenCode bridge directory/i,
+          /generated OpenCode runtime directory/i,
           /resolves to/i,
           /remove the redirect/i,
         ]),

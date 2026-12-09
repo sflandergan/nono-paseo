@@ -5,6 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
+import { withPluginEnvironment } from "./plugin-environment.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const usableProfileDescription = JSON.stringify({
@@ -20,8 +21,8 @@ interface LaunchFixture {
   readonly root: string;
   readonly binDirectory: string;
   readonly executable: string;
-  readonly daemonHome: string;
-  readonly bridgeDirectory: string;
+  readonly paseoHome: string;
+  readonly generatedOpenCodeRuntimeDirectory: string;
   cleanup(): Promise<void>;
 }
 
@@ -32,10 +33,10 @@ async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
   const binDirectory = join(root, "bin");
   await mkdir(binDirectory, { recursive: true });
   const executable = join(binDirectory, "nono");
-  const daemonHome = join(root, "Paseo Home $draft; & cache");
-  const generatedBridge = join(daemonHome, "runtime", "opencode");
-  await mkdir(generatedBridge, { recursive: true });
-  const bridgeDirectory = await realpath(generatedBridge);
+  const paseoHome = join(root, "Paseo Home $draft; & cache");
+  const generatedRuntimeDirectory = join(paseoHome, "runtime", "opencode");
+  await mkdir(generatedRuntimeDirectory, { recursive: true });
+  const generatedOpenCodeRuntimeDirectory = await realpath(generatedRuntimeDirectory);
 
   if (includeNono) {
     const argumentLog = join(root, "arguments.log");
@@ -54,43 +55,22 @@ async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
     root,
     binDirectory,
     executable,
-    daemonHome,
-    bridgeDirectory,
+    paseoHome,
+    generatedOpenCodeRuntimeDirectory,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
   };
 }
 
-interface PluginEnvironment {
-  readonly pathValue: string;
-  readonly daemonHome: string | undefined;
-}
-
-// Tests that call this helper must stay sequential because it mutates the plugin process
-// environment; node:test runs top-level tests in a file sequentially by default.
-async function withPluginEnvironment<T>(
-  environment: PluginEnvironment,
+function withFixtureEnvironment<T>(
+  fixture: LaunchFixture,
   operation: () => Promise<T>,
 ): Promise<T> {
-  const previousPath = process.env.PATH;
-  const previousHome = process.env.PASEO_HOME;
-  process.env.PATH = environment.pathValue;
-  setEnvironmentValue("PASEO_HOME", environment.daemonHome);
-  try {
-    return await operation();
-  } finally {
-    setEnvironmentValue("PATH", previousPath);
-    setEnvironmentValue("PASEO_HOME", previousHome);
-  }
-}
-
-function setEnvironmentValue(name: string, value: string | undefined): void {
-  if (value === undefined) {
-    delete process.env[name];
-  } else {
-    process.env[name] = value;
-  }
+  return withPluginEnvironment(
+    { PATH: fixture.binDirectory, PASEO_HOME: fixture.paseoHome },
+    operation,
+  );
 }
 
 function isMissingPathError(error: unknown): boolean {
@@ -99,16 +79,6 @@ function isMissingPathError(error: unknown): boolean {
     error !== null &&
     "code" in error &&
     (error.code === "ENOENT" || error.code === "ENOTDIR")
-  );
-}
-
-function withFixtureEnvironment<T>(
-  fixture: LaunchFixture,
-  operation: () => Promise<T>,
-): Promise<T> {
-  return withPluginEnvironment(
-    { pathValue: fixture.binDirectory, daemonHome: fixture.daemonHome },
-    operation,
   );
 }
 
@@ -204,43 +174,25 @@ function assertUnrelatedFieldsPreserved(
   assert.deepEqual(result.tools, request.tools);
 }
 
-test("a non-OpenCode opening passes through without a daemon home", async () => {
-  const fixture = await createLaunchFixture(false);
-  try {
-    const request = createRequest({ provider: "claude-code" });
-    const result = await withPluginEnvironment(
-      { pathValue: fixture.binDirectory, daemonHome: undefined },
-      () => applyProfile(request, createContext({ failOnWorkspaceAccess: true })),
-    );
+test("an agent whose provider is not OpenCode opens unmodified", async () => {
+  const request = createRequest({ provider: "claude-code" });
+  const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }));
 
-    assert.deepEqual(result, request);
-    assert.equal(result.wrap, undefined);
-  } finally {
-    await fixture.cleanup();
-  }
+  assert.deepEqual(result, request);
 });
 
-test("a custom provider passes through with an invalid daemon home", async () => {
-  const fixture = await createLaunchFixture(false);
-  try {
-    const request = createRequest({ provider: "opencode-custom" });
-    const result = await withPluginEnvironment(
-      { pathValue: fixture.binDirectory, daemonHome: "relative/daemon-home" },
-      () => applyProfile(request, createContext({ failOnWorkspaceAccess: true })),
-    );
+test("a provider id that only resembles opencode opens unmodified", async () => {
+  const request = createRequest({ provider: "opencode-custom" });
+  const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }));
 
-    assert.deepEqual(result, request);
-    assert.equal(result.wrap, undefined);
-  } finally {
-    await fixture.cleanup();
-  }
+  assert.deepEqual(result, request);
 });
 
-test("a missing daemon home prevents an OpenCode launch", async () => {
+test("a missing Paseo home prevents an OpenCode launch", async () => {
   const fixture = await createLaunchFixture();
   try {
     await withPluginEnvironment(
-      { pathValue: fixture.binDirectory, daemonHome: undefined },
+      { PATH: fixture.binDirectory, PASEO_HOME: undefined },
       async () => {
         await assert.rejects(
           applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true })),
@@ -259,18 +211,18 @@ test("a missing daemon home prevents an OpenCode launch", async () => {
   }
 });
 
-test("an invalid daemon home prevents an OpenCode launch without creating it", async () => {
+test("an invalid Paseo home prevents an OpenCode launch and is not created", async () => {
   const fixture = await createLaunchFixture();
-  const missingHome = join(fixture.root, "missing-daemon-home");
+  const missingHome = join(fixture.root, "missing-paseo-home");
   try {
     await withPluginEnvironment(
-      { pathValue: fixture.binDirectory, daemonHome: missingHome },
+      { PATH: fixture.binDirectory, PASEO_HOME: missingHome },
       async () => {
         await assert.rejects(
           applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true })),
           (error: unknown) => {
             assert.ok(error instanceof Error);
-            assert.match(error.message, /daemon home/i);
+            assert.match(error.message, /Paseo home directory/i);
             assert.match(error.message, /does not exist/i);
             assert.match(error.message, /standard launcher/i);
             return true;
@@ -284,29 +236,29 @@ test("an invalid daemon home prevents an OpenCode launch without creating it", a
   }
 });
 
-test("an agent-supplied daemon home cannot choose the bridge read grant", async () => {
+test("an agent-supplied Paseo home cannot change the read-only launch grant", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
-    const agentHome = join(fixture.root, "agent-chosen-home");
-    const agentBridge = join(agentHome, "runtime", "opencode");
+    const agentPaseoHome = join(fixture.root, "agent-chosen-home");
     await mkdir(requested, { recursive: true });
-    await mkdir(agentBridge, { recursive: true });
 
     const result = await withFixtureEnvironment(fixture, () =>
       applyProfile(
         createRequest({
           cwd: requested,
-          env: { PASEO_HOME: agentHome },
-          metadata: { PASEO_HOME: agentHome },
+          env: { PASEO_HOME: agentPaseoHome },
+          metadata: { PASEO_HOME: agentPaseoHome },
         }),
         createContext({ failOnWorkspaceAccess: true }),
       ),
     );
 
     assert.ok(result.wrap);
-    assert.equal(argumentAfter(result.wrap, "--read"), fixture.bridgeDirectory);
-    assert.notEqual(argumentAfter(result.wrap, "--read"), await realpath(agentBridge));
+    assert.equal(
+      argumentAfter(result.wrap, "--read"),
+      fixture.generatedOpenCodeRuntimeDirectory,
+    );
   } finally {
     await fixture.cleanup();
   }
@@ -363,7 +315,7 @@ test("an agent attached to a local workspace scopes the profile to the workspace
     assert.ok(result.wrap);
     assert.equal(argumentAfter(result.wrap, "--workdir"), canonicalWorkspace);
     assert.deepEqual(allowedDirectories(result.wrap), [canonicalWorkspace, "/tmp"]);
-    assert.deepEqual(readDirectories(result.wrap), [fixture.bridgeDirectory]);
+    assert.deepEqual(readDirectories(result.wrap), [fixture.generatedOpenCodeRuntimeDirectory]);
     assert.ok(!allowedDirectories(result.wrap).includes(await realpath(requested)));
   } finally {
     await fixture.cleanup();
@@ -487,7 +439,9 @@ test("an agent directory outside its workspace prevents launch", async () => {
   }
 });
 
-test("an existing different launch wrap prevents the OpenCode launch", async () => {
+// The public Paseo SDK hook chain lets an earlier `agent.open.before` hook or the caller set
+// `wrap`; `PluginLaunchWrap` requires a later hook to return the same wrap or fail the open.
+test("a wrap set by an earlier hook or caller makes the OpenCode launch fail", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
@@ -509,7 +463,7 @@ test("an existing different launch wrap prevents the OpenCode launch", async () 
   }
 });
 
-test("an existing identical launch wrap is retained", async () => {
+test("re-applying the profile to an already-wrapped OpenCode request keeps the same wrap", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");

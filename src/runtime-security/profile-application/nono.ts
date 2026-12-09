@@ -14,8 +14,8 @@ const PROFILE_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 export interface BuildNonoLaunchCommandInput {
   /** The workspace directory that receives recursive read and write access. */
   readonly scope: DirectoryPath;
-  /** Paseo's generated OpenCode bridge directory, which receives read access only. */
-  readonly bridgeDirectory: DirectoryPath;
+  /** Paseo's generated OpenCode runtime directory, which receives read access only. */
+  readonly generatedOpenCodeRuntimeDirectory: DirectoryPath;
 }
 
 /** Inputs for building a nono launch command. */
@@ -28,9 +28,9 @@ export interface BuildNonoLaunchCommandOptions {
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
  *
  * The nono executable is discovered on the daemon `PATH` and canonicalized. The installed
- * `nolabs-ai/opencode` profile is inspected without installing anything; a missing executable, a
+ * `nolabs-ai/opencode` profile is inspected with `nono profile show`; a missing executable, a
  * failed check, or an unusable profile description refuses the launch with a corrective action.
- * The returned argument array passes the workspace scope and generated bridge directory
+ * The returned argument array passes the workspace scope and generated OpenCode runtime directory
  * explicitly, each as one literal argument, and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
@@ -44,7 +44,7 @@ export async function buildNonoLaunchCommand(
 
 function buildNonoArguments(
   executable: string,
-  { scope, bridgeDirectory }: BuildNonoLaunchCommandInput,
+  { scope, generatedOpenCodeRuntimeDirectory }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
   return [
     executable,
@@ -59,7 +59,7 @@ function buildNonoArguments(
     "--allow",
     "/tmp",
     "--read",
-    bridgeDirectory,
+    generatedOpenCodeRuntimeDirectory,
     "--",
   ];
 }

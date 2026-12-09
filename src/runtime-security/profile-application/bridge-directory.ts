@@ -1,77 +1,79 @@
 import { isAbsolute, join } from "node:path";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 
-const DAEMON_HOME_VARIABLE = "PASEO_HOME";
-const BRIDGE_PATH_SEGMENTS = ["runtime", "opencode"] as const;
+const PASEO_HOME_VARIABLE = "PASEO_HOME";
+const GENERATED_RUNTIME_PATH_SEGMENTS = ["runtime", "opencode"] as const;
 
 /**
- * Resolves the generated OpenCode bridge directory beneath Paseo's daemon home.
+ * Resolves the generated OpenCode runtime directory beneath the Paseo home directory.
  *
  * The home is read only from this trusted plugin process's `PASEO_HOME`; agent launch overrides,
  * workspace data, and metadata are never consulted. The home must be an existing absolute
  * directory, though a symbolic link to one is accepted. The fixed `runtime/opencode` directory
  * beneath the canonical home must already exist and must not redirect elsewhere. Paseo creates
  * that directory during provider initialization; this resolver never creates or widens paths.
- * The returned directory is the only added launch read grant.
+ * The returned directory is the only added read-only launch grant.
  */
-export async function resolveOpenCodeBridgeDirectory(): Promise<DirectoryPath> {
-  const daemonHome = readDaemonHome();
-  const canonicalHome = await resolveDaemonHome(daemonHome);
-  return resolveBridgeDirectory(canonicalHome);
+export async function resolveGeneratedOpenCodeRuntimeDirectory(): Promise<DirectoryPath> {
+  const paseoHome = readPaseoHome();
+  const canonicalHome = await resolvePaseoHome(paseoHome);
+  return resolveGeneratedRuntimeDirectory(canonicalHome);
 }
 
-function readDaemonHome(): string {
-  const daemonHome = process.env[DAEMON_HOME_VARIABLE];
-  if (daemonHome === undefined || daemonHome.trim() === "") {
+function readPaseoHome(): string {
+  const paseoHome = process.env[PASEO_HOME_VARIABLE];
+  if (paseoHome === undefined || paseoHome.trim() === "") {
     throw new Error(
-      `The daemon home environment variable ${DAEMON_HOME_VARIABLE} is not set. ` +
+      `The Paseo home directory is not set in the environment variable ${PASEO_HOME_VARIABLE}. ` +
         "Start Paseo with a standard launcher that supplies the actual absolute home, " +
         "or pass that home with --home.",
     );
   }
-  if (!isAbsolute(daemonHome)) {
+  if (!isAbsolute(paseoHome)) {
     throw new Error(
-      `The daemon home "${daemonHome}" from ${DAEMON_HOME_VARIABLE} is not an absolute path. ` +
-        "Start Paseo with a standard launcher and the actual absolute home; " +
+      `The Paseo home directory "${paseoHome}" from ${PASEO_HOME_VARIABLE} is not an ` +
+        "absolute path. Start Paseo with a standard launcher and the actual absolute home; " +
         "relative paths and tilde expansion are not supported.",
     );
   }
-  return daemonHome;
+  return paseoHome;
 }
 
-async function resolveDaemonHome(daemonHome: string): Promise<DirectoryPath> {
+async function resolvePaseoHome(paseoHome: string): Promise<DirectoryPath> {
   try {
-    return await resolveDirectoryPath(daemonHome, "daemon home");
+    return await resolveDirectoryPath(paseoHome, "Paseo home directory");
   } catch (error) {
     throw new Error(
       `${describeError(error)} Start Paseo with a standard launcher that supplies the actual ` +
-        "absolute home, or repair the daemon home.",
+        "absolute home, or repair the Paseo home directory.",
     );
   }
 }
 
-async function resolveBridgeDirectory(canonicalHome: DirectoryPath): Promise<DirectoryPath> {
-  const expectedDirectory = join(canonicalHome, ...BRIDGE_PATH_SEGMENTS);
-  let bridgeDirectory: DirectoryPath;
+async function resolveGeneratedRuntimeDirectory(
+  canonicalHome: DirectoryPath,
+): Promise<DirectoryPath> {
+  const expectedDirectory = join(canonicalHome, ...GENERATED_RUNTIME_PATH_SEGMENTS);
+  let generatedRuntimeDirectory: DirectoryPath;
   try {
-    bridgeDirectory = await resolveDirectoryPath(
+    generatedRuntimeDirectory = await resolveDirectoryPath(
       expectedDirectory,
-      "generated OpenCode bridge directory",
+      "generated OpenCode runtime directory",
     );
   } catch (error) {
     throw new Error(
-      `${describeError(error)} Repair the generated runtime layout under the daemon home ` +
-        `"${canonicalHome}"; Paseo creates it during provider initialization.`,
+      `${describeError(error)} Repair the generated runtime layout under the Paseo home ` +
+        `directory "${canonicalHome}"; Paseo creates it during provider initialization.`,
     );
   }
-  if (bridgeDirectory !== expectedDirectory) {
+  if (generatedRuntimeDirectory !== expectedDirectory) {
     throw new Error(
-      `The generated OpenCode bridge directory "${expectedDirectory}" resolves to ` +
-        `"${bridgeDirectory}". Remove the redirect of the generated runtime layout, or repair ` +
-        `the layout under the daemon home "${canonicalHome}".`,
+      `The generated OpenCode runtime directory "${expectedDirectory}" resolves to ` +
+        `"${generatedRuntimeDirectory}". Remove the redirect of the generated runtime layout, or ` +
+        `repair the layout under the Paseo home directory "${canonicalHome}".`,
     );
   }
-  return bridgeDirectory;
+  return generatedRuntimeDirectory;
 }
 
 function describeError(error: unknown): string {

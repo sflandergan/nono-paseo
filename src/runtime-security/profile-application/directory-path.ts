@@ -16,8 +16,8 @@ export type DirectoryPath = string & { readonly [directoryPathBrand]: "Directory
 export type DirectoryRole =
   | "agent working directory"
   | "workspace directory"
-  | "daemon home"
-  | "generated OpenCode bridge directory";
+  | "Paseo home directory"
+  | "generated OpenCode runtime directory";
 
 /** A candidate directory tested for containment within a scope directory. */
 export interface DirectoryContainment {
