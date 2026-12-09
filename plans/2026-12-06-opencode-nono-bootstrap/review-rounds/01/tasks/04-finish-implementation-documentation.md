@@ -4,7 +4,7 @@
 
 **Findings / requirement IDs:** F05; R01, R02, R03, R04, R05, R06, R14, O03.
 
-**Dependencies:** Tasks 01–03 and their accepted current runtime evidence. This finishes the already-required documentation deliverable; it does not reopen installation design or add functionality.
+**Dependencies:** Accepted Tasks 01–02, Task 05, then resumed Task 03 and its fresh accepted runtime evidence. This finishes the already-required documentation deliverable; it does not reopen installation design or add functionality.
 
 ## Files
 
@@ -23,9 +23,10 @@
 - [ ] Lead README with the implemented OpenCode-only capability and actual acceptance status. Describe Codex, Claude Code, private temporary storage, narrower policy, host-tool containment and credential protection as future work.
 - [ ] Provide setup commands supported by recorded Task 03 results: user-installed nono/OpenCode/pack, daemon PATH discovery, build/install of `dist`, plugin controls, and reopen behavior. Explain that no absolute executable configuration is required from the user.
 - [ ] Explain pack installation/preparation trust and global plugin/skill wiring before the user installs it. Do not add automatic installation instructions or claim that R28's design is settled.
-- [ ] Explain effective grants: workspace and `/tmp` plus inherited upstream pack grants, shared temporary paths, reachable credentials, and trusted preparation/host tools outside the sandbox.
+- [ ] Explain effective grants: workspace and `/tmp` read/write, generated `runtime/opencode` read access, inherited upstream pack grants, shared temporary paths, reachable credentials, and trusted preparation/host tools outside the sandbox.
 - [ ] Document that an absent, disabled, or failed-to-load plugin supplies no enforcement hook and `running` alone proves neither prerequisites nor enforcement.
-- [ ] State the verified daemon-home/bridge behavior from Task 03. If that task is blocked, do not claim a working normal installation or write around the unresolved design.
+- [ ] State the verified daemon-home/bridge behavior from resumed Task 03, distinguishing it from the historical failed run. Document absolute plugin-process `PASEO_HOME` from standard launchers, custom homes, supported symlinked homes, refusal of redirected generated paths, and no whole-daemon-home grant. If runtime acceptance remains blocked, do not claim a working normal installation.
+- [ ] Explain that `--read` is additive: bridge write denial is verified for the ordinary otherwise-ungranted layout, not guaranteed if another grant permits writes there. Do not recommend putting daemon state under `/tmp` or installing a managed bridge as the fix.
 - [ ] Replace the testing guide's “no tests” and “integration undesigned” statements. Document unit-only `pnpm test`, separate integration, artifact building, container-targeted reload/status, real turns, bounded diagnostics, and unavailable Docker/kernel behavior.
 - [ ] Preserve the existing repository baseline and the spec's disposable-daemon ownership. Do not add a separate transport suite or a smoke gate on the user's existing daemon.
 - [ ] State actual native macOS verification status separately from Linux-in-Docker results.
@@ -45,6 +46,7 @@ Record the full-content comparison:
 - README, testing guidance and AGENTS have consistent factual status.
 - All four package commands, disposable plugin reload/status and real-turn acceptance agree across the guides.
 - No claim of whole-workspace containment, credential protection, per-agent temporary isolation, native macOS verification, automatic installation, or unsupported compatibility is introduced.
+- Generated-asset reads are distinguished from daemon-state access; no universal bridge immutability claim or unsupported relocation/setup workaround is introduced.
 - R01–R06 and R14 each map to the specific final section that addresses them; the API correction O03 remains explicit in this round's planning errata.
 - R28 remains unresolved for spec/design reconciliation unless a separate approved design has been supplied.
 

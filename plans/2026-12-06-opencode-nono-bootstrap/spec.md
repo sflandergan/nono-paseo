@@ -1,6 +1,8 @@
 # First nono-governed OpenCode plugin
 
-Status: Reviewed and revised on 2026-12-06. Implementation has not started.
+Status: Initial design reviewed on 2026-12-06; F02 design amendment approved on 2026-12-09.
+Implementation exists, but ordinary daemon-home acceptance is blocked pending the bridge-grant
+change and fresh runtime verification in review round 01.
 This is a specification, not an implementation plan.
 
 ## Goal
@@ -10,9 +12,10 @@ agents through nono's official OpenCode pack. Include automated Docker integrati
 exercise the actual installed plugin, Paseo daemon, nono, and OpenCode through Testcontainers.
 
 The initial filesystem policy is the official pack's effective policy, plus explicit read/write
-access to the workspace directory and all of `/tmp`. It is not a claim that those are the only
-accessible paths. The upstream pack includes runtime, configuration, state, cache, toolchain,
-and platform grants.
+access to the workspace directory and all of `/tmp`, and read access to Paseo's generated
+OpenCode bridge directory. It is not a claim that those are the only accessible paths. The upstream
+pack includes runtime, configuration, state, cache, toolchain, and platform grants. The bridge
+read grant is additive; it does not remove write access supplied by another grant.
 
 ## Non-goals
 
@@ -22,8 +25,9 @@ and platform grants.
 - Private per-agent temporary storage or isolation of OpenCode's shared state.
 - Credential protection: v1 does not keep real credentials out of the sandbox.
 - Containment of the entire Paseo workspace, trusted daemon, or its host-executed tools.
-- Automatically granting external Git-worktree metadata, dependency stores, or other paths
-  when project commands fail.
+- Automatically granting external Git-worktree metadata, dependency stores, the whole daemon
+  home, or other paths when project commands fail.
+- Installing or relocating Paseo's bridge, or modifying global OpenCode configuration.
 - Automatic installation or updates of nono, OpenCode, or nono packs.
 - Linux VM fallback infrastructure, a broad platform test matrix, npm publication, or
   submission to the Paseo registry.
@@ -51,7 +55,7 @@ Ownership:
 |---|---|
 | Paseo | Workspaces, agent identity, providers, process lifecycle, plugin controls |
 | nono | Profiles, capability resolution, enforcement, sandbox-aware OpenCode integration |
-| nono-paseo | Selecting covered launches, supplying workspace scope, checking prerequisites, surfacing integration errors |
+| nono-paseo | Selecting covered launches, supplying workspace scope and the bounded bridge read path, checking prerequisites, surfacing integration errors |
 
 One distributable plugin package does not require the project to retain one bounded context
 forever.
@@ -100,11 +104,12 @@ The launch must be noninteractive and must not accidentally grant that initial d
 
 Use `nono run` so the pack's preparation hooks and normal runtime integration remain available.
 The plugin supplies the following executable and launch arguments through Paseo's `wrap` field,
-with `ROOT` denoting the canonical workspace scope:
+with `ROOT` denoting the canonical workspace scope and `BRIDGE` the validated canonical
+`<PASEO_HOME>/runtime/opencode` directory:
 
 ```text
 <absolute-nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --
+  --workdir ROOT --allow ROOT --allow /tmp --read BRIDGE --
 ```
 
 This is one argument array, not a multiline shell command. Paseo appends its OpenCode command
@@ -138,6 +143,62 @@ Add recursive read/write access to the workspace scope and `/tmp` itself, not a 
 glob of existing temporary files. Retain the official pack's other grants and environment
 behavior, including its current temporary-directory settings. Do not claim per-agent temporary
 isolation: the pack's own temporary path is shared per user, and v1 explicitly permits `/tmp`.
+
+### Generated OpenCode bridge access
+
+Paseo 0.18.2 generates its OpenCode bridge beneath the daemon home, outside the ordinary pack
+grants. A real fresh-install run with `/home/paseo/.paseo` failed to read the v2 bridge's
+`package.json`; plugin `running` status did not establish a successful launch. The round's
+recorded 2026-12-09 failure evidence remains historical evidence, not proof that this amendment
+has been implemented.
+
+Add exactly one read grant for `BRIDGE`. Do not grant the daemon home, its `runtime` parent,
+`opencode-home`, configuration, credentials, agent state, or logs. Other existing grants still
+apply; this rule describes what the plugin adds, not universal denial of those files.
+
+Resolve the path in the trusted plugin process for each covered opening:
+
+1. Require a nonempty absolute `process.env.PASEO_HOME`. Standard CLI foreground/managed and
+   desktop launches in the pinned Paseo release supply the selected absolute home, including
+   custom `--home`. Never derive the home from `request.env`, workspace files, or agent metadata,
+   and do not fall back to a guessed default or expand relative/tilde input.
+2. Canonicalize and validate that existing daemon home with the existing directory type.
+   A symlinked daemon home is supported.
+3. Join the canonical home with `runtime/opencode`, then canonicalize and validate that existing
+   directory. Require its canonical path to equal that fixed joined path. A redirect of
+   `runtime` or `opencode` to another location is refused rather than turned into a different or
+   broader grant. This is path validation, not protection against later trusted-host mutation.
+4. Pass the validated bridge directory and workspace scope as distinct named, typed inputs to
+   launch construction. Serialize each path as one argument; never interpolate a shell command.
+
+The directory, not an individual digest or file, is the grant boundary. Paseo creates this
+parent during provider initialization before plugins start. The v2 digest directory can be
+created after the open hook and before spawning nono. It contains `package.json`, `server.js`,
+and `state.mjs`; directory read access covers them, newly materialized versions, and atomic
+file replacement. It also exposes older bridge bundles and any other contents of this generated
+directory. The plugin neither creates the directory nor copies or edits bridge assets.
+
+Missing/relative daemon environment, missing/non-directory/unresolvable paths, or redirected
+generated paths prevent the covered launch with operation/path context and a safe corrective
+action. Do not retry with an ancestor grant, move state under `/tmp`, or run unsandboxed.
+The supported arrangement uses Paseo's standard launchers and its unredirected generated
+subtree. A nonstandard launcher must supply the actual absolute home.
+
+For an ordinary daemon home outside all effective read/write grants, the bridge receives read
+access without write access. If the home is beneath the granted workspace, `/tmp`, or an upstream
+read/write grant, `--read` does not downgrade that access. V1 does not reject such overlap or add
+a policy-rewriting mechanism; it documents the limitation and does not promise immutable bridge
+assets there. Moving the daemon home under `/tmp` is not ordinary-install acceptance.
+
+Relocation is deferred: the pinned public hook exposes neither the generated bridge URL nor a
+relocation field. Paseo's pre-existing managed bridge in OpenCode configuration is not a
+fresh-install prerequisite or a workaround this plugin installs. No new dependency, private
+Paseo import, installer, or global configuration mutation is introduced.
+
+R28's installation-responsibility reconsideration remains a separate open design item. Until
+separately approved, the current user-installed prerequisite and fail-closed behavior stays.
+
+### OpenCode configuration compatibility
 
 Do not add project-discovery suppression or other compatibility workarounds that obsolete
 OpenCode versions required. Use the tested OpenCode v2 integration and preserve
@@ -218,10 +279,11 @@ adapter frameworks, empty future-feature directories, extra distributable packag
 
 1. Paseo opens an agent and invokes the hook.
 2. The hook returns unchanged for providers other than built-in OpenCode.
-3. For OpenCode, obtain the applicable workspace scope, canonicalize and validate paths, and
-   check the installed prerequisites without downloading or installing anything.
+3. For OpenCode, obtain the applicable workspace scope, canonicalize and validate paths,
+   resolve the trusted daemon-home bridge directory, and check the installed prerequisites
+   without downloading or installing anything.
 4. Construct `run --silent --profile nolabs-ai/opencode --workdir ROOT --allow ROOT
-   --allow /tmp --` behind the absolute nono executable, using separate arguments. Return
+   --allow /tmp --read BRIDGE --` behind the absolute nono executable, using separate arguments. Return
    those arguments through the SDK field without changing read-only launch fields.
 5. Paseo appends its `opencode serve` command and arguments to the prefix and launches nono.
    nono resolves its policy, runs pack preparation, establishes the sandbox, and starts the
@@ -233,8 +295,8 @@ adapter frameworks, empty future-feature directories, extra distributable packag
 ## Errors and lifecycle behavior
 
 - While the plugin is running, a missing nono executable, missing/unusable pack, invalid
-  workspace path, incompatible server configuration, conflicting launch arguments, or sandbox startup
-  failure prevents the covered launch.
+  workspace/daemon-home/bridge path, redirected generated subtree, incompatible server
+  configuration, conflicting launch arguments, or sandbox startup failure prevents the covered launch.
 - Errors identify the failed prerequisite or operation and provide a safe corrective action.
   Do not silently widen access, install software, switch providers, or retry unsandboxed.
 - Preserve unrelated launch configuration and environment. Do not introduce credential
@@ -258,6 +320,14 @@ Use the repository's Node test runner and TDD. Cover:
   scope, canonical paths, and rejection of an agent directory outside its attached workspace.
 - Argument boundaries for spaces and shell metacharacters, explicit `/tmp` access, and no
   accidental ancestor or original-launch-directory grant.
+- Trusted plugin-process `PASEO_HOME`, including custom homes and a symlinked daemon home;
+  agent-supplied environment cannot select the read grant. Reject missing/empty/relative/tilde
+  home values, invalid directories, and redirects of the fixed generated subtree. No directory
+  creation or permission fallback is allowed.
+- A first-open fixture where `runtime/opencode` exists but its v2 digest package does not yet
+  exist. Validate only the generated parent, not a future digest.
+- The exact launch vector includes a separate `--read BRIDGE`, never an additional daemon-home
+  `--allow`. Keep the exact vector assertion at the nono owning layer.
 - Missing or unusable prerequisites and contextual errors, without downloads or rejection
   solely for a version differing from the documented tested baseline.
 - Preservation of unrelated request fields. Verify registration cleanup through the installed
@@ -287,7 +357,10 @@ Required observations:
 2. Before sandboxing, the same test user can read and write the denied-path fixtures.
    Put those fixtures outside `/tmp` and every effective upstream pack grant. This proves
    later denial is caused by nono rather than Docker mounts or Unix ownership.
-3. An actual OpenCode turn can read/write its worktree and read/write `/tmp`.
+3. With a private daemon home outside the workspace, `/tmp`, and every effective pack grant,
+   an actual OpenCode turn can read/write its worktree and read/write `/tmp`. Keep configuration,
+   environment, CLI `--home`, logs, and cleanup consistently pointed at that ordinary home.
+   Do not preinstall a managed bridge in OpenCode configuration to mask generated-asset access.
 4. The turn cannot read or modify an unrelated home-directory fixture or sibling-workspace
    fixture, including through a workspace symlink. Verify denied contents remain unchanged
    from the trusted test driver.
@@ -299,6 +372,14 @@ Required observations:
    profile application, demonstrating that its contribution was removed. Re-enable and verify
    profile application returns.
 9. Closing agents and stopping the disposable daemon leave none of their OpenCode servers running.
+10. The normal-layout turn loads the generated v2 bridge and exposes observable Paseo bridge
+    tool registration. It can read a generated bridge asset, but cannot overwrite it or create
+    a file beside it. Require permission errors and verify unchanged bytes/absent output from the
+    trusted driver. It also cannot read a trusted-driver-seeded sentinel outside the bridge
+    subtree but inside the daemon home. Prove the same test user can perform those operations
+    unsandboxed first, and confirm the fixtures are outside every effective read/write grant.
+    Record the canonical bridge path, actual `--read` argument, and effective grants. A launch
+    argument or `running` status alone is not bridge functionality or enforcement evidence.
 
 Require actual kernel enforcement. Unsupported or unavailable Docker/kernel capability
 is a failed/unavailable integration gate, never a successful skipped sandbox assertion.
@@ -321,7 +402,9 @@ required. Documentation-only specification changes do not run plugin gates.
 
 ## Rollout and migration
 
-This repository currently has no implemented plugin or saved plugin configuration to migrate.
+No new saved plugin setting, dependency, or data migration is required for the F02 amendment.
+Reloading the changed plugin applies the additional read grant through Paseo's normal reopen
+lifecycle; no process already executing is retroactively resandboxed.
 
 - Provide explicit setup instructions for installing the prerequisites, building the artifact,
   installing that directory, and enabling the plugin using Paseo's existing controls.
@@ -334,6 +417,9 @@ This repository currently has no implemented plugin or saved plugin configuratio
   retroactively sandbox processes already executing.
 - Preserve the current repository verification conventions; do not implement the deferred
   policy or credential features as installation conveniences.
+- Document the standard-launcher absolute `PASEO_HOME` requirement, custom-home support,
+  generated-subtree redirect refusal, bridge read grant, and overlapping-grant limitation.
+  Ordinary-install compatibility remains unaccepted until the amended integration gate passes.
 
 ### Required implementation-plan documentation tasks
 
@@ -380,9 +466,17 @@ Docker Desktop's `7.0.14-linuxkit` kernel with all capabilities dropped and
 ungranted home-directory reads/writes were denied, and a sentinel stayed unchanged. This
 validated Docker feasibility only, not the unimplemented plugin-to-OpenCode chain.
 
-No product or architectural decision remains open for v1. Linux tool acquisition, exact
-build commands, and detailed test implementation are implementation-planning work, not
-permission to change the approved boundaries.
+On 2026-12-09, review round 01's real ordinary-layout run confirmed F02: the generated bridge
+was outside the effective policy and startup failed with `EACCES` on its `package.json`.
+The maintainer approved the bounded bridge read grant, additive-policy acceptance boundary,
+and fail-closed path-resolution rules above. This is backend-only and adds no UI workflow.
+The amendment changes design authority, not the failed run's result: implementation and fresh
+runtime acceptance are pending in review round 01.
+
+The terminology remains consistent with the Runtime Security glossary: the workspace supplies
+scope, nono supplies sandbox enforcement, and Paseo owns bridge generation and lifecycle.
+No new domain concept or hard-to-reverse architectural commitment requires a glossary entry
+or ADR. R28 remains open separately; the F02 amendment does not authorize automatic installation.
 
 ## References
 

@@ -4,7 +4,7 @@
 
 **Goal:** Close the approved review findings without silently broadening sandbox permissions or adding installation behavior.
 
-**Architecture:** Keep Paseo's built-in OpenCode provider and lifecycle, the public launch hook, and nono-owned enforcement. Introduce a small validated directory value within profile application. Exercise the installed artifact with an ordinary daemon-home layout before accepting compatibility.
+**Architecture:** Keep Paseo's built-in OpenCode provider and lifecycle, the public launch hook, and nono-owned enforcement. Carry validated directory values through profile application. Add a bounded read grant for Paseo-generated OpenCode bridge assets, then exercise the installed artifact with an ordinary daemon-home layout before accepting compatibility.
 
 **Tech stack:** Existing strict TypeScript/NodeNext, Node test runner, pnpm 12.26.0, Paseo/SDK 0.18.2, OpenCode 2.3.2, nono 0.83.0, pack 0.4.2, esbuild, and Testcontainers. No new dependency is proposed.
 
@@ -15,6 +15,16 @@
 - The pre-existing, untracked `../../progress.md` was read but not modified or adopted as a review-owned artifact.
 - Tasks 01–02 of the implementation are recorded accepted; Task 03 runtime acceptance and Task 04 documentation are not recorded accepted. Integration code exists, but that is not evidence that the suite passed.
 - `ui-design: not-required`; no UI handoff or integration-evidence preflight applies.
+
+### Current reconciliation status — 2026-12-09
+
+- The maintainer requested this F02 spec/round amendment and approved the narrow generated-bridge read grant, additive-policy acceptance boundary, and fail-closed path-resolution rules. This is design/documentation approval, not authorization to implement or post GitHub replies.
+- Review Tasks 01–02 are accepted at `7fe8eb7` and `e5ae696`. Their pre-existing controller checkbox edits remain untouched by this amendment.
+- Task 03's real ordinary-layout run is **blocked**, with a confirmed generated-bridge `EACCES`; Task 04 has not started. The uncommitted integration diff is retained.
+- Execute the newly scoped Task 05 after separate implementation authorization, then resume Task 03, then Task 04. Existing task numbers are preserved: execution order is **01 → 02 → 05 → 03 → 04**.
+- The approved specification is amended in place at the maintainer's request. The original implementation tasks remain historical. This is an explicit revision of existing round 01, not a renumbered replacement round.
+- `evidence.md` and `handoff-brainstorm.md` retain the failed-run record and pre-decision handoff. This decision supersedes the handoff's request for a design decision, not its evidence, implementation pause, or R28 separation. Neither file is rewritten or adopted into this amendment's commit.
+- No production code, permissions, dependencies, integration test, or `progress.md` changes belong to this amendment.
 
 ## Docs used
 
@@ -27,8 +37,9 @@
 - [nono 0.83.0 CLI definitions](https://github.com/nolabs-ai/nono/blob/v0.83.0/crates/nono-cli/src/cli.rs), [supervisor documentation](https://nono.sh/docs/cli/features/supervisor.md), and existing [issue #11](https://github.com/sflandergan/nono-paseo/issues/11).
 - [Node filesystem paths](https://nodejs.org/api/fs.html#file-paths) and installed `node_modules/@types/node/fs.d.ts:10`.
 - Review-code, GitHub-PR-comments, planning-structure, feature-documentation, and git-publish workflow instructions.
+- For the F02 amendment: this round's `evidence.md` and `handoff-brainstorm.md`, current source and unit-test contracts, pinned Paseo 0.18.2 daemon sources, current public hook documentation, and the brainstorm/grill-with-docs workflow. The pinned source findings below constrain the design; current web docs do not substitute for the pinned runtime.
 
-Source filenames `apply-profile.ts`, `nono.ts`, and `scope.ts` below refer to `src/runtime-security/profile-application/`; their unit-test filenames refer to `test/runtime-security/profile-application/`. Unqualified integration line references refer to `test/integration/profile-application.test.ts`. Spec/implementation-plan references name the original feature documents, not this review index.
+Source filenames `apply-profile.ts`, `nono.ts`, and `scope.ts` below refer to `src/runtime-security/profile-application/`; their unit-test filenames refer to `test/runtime-security/profile-application/`. Unqualified integration line references refer to `test/integration/profile-application.test.ts`. Spec/implementation-plan references name the original feature documents, not this review index. Historical line references and initial review dispositions are snapshots from the reviewed HEAD; use the amended spec's section headings and dated current-status section for current authority.
 
 ## Findings
 
@@ -48,13 +59,34 @@ A policy allowing write-only access to an existing fixture while denying new-fil
 
 **Location:** `test/integration/profile-application.test.ts:20–24,206–223`; `src/runtime-security/profile-application/nono.ts:36–51`.
 
-The suite deliberately places `PASEO_HOME` under granted `/tmp` so Paseo's generated OpenCode bridge can load. It never exercises a daemon home outside the workspace and `/tmp`. Production grants no additional daemon-home path. The current fixture therefore cannot establish compatibility for an ordinary, otherwise-ungranted daemon home.
+At the reviewed HEAD, the suite deliberately placed `PASEO_HOME` under granted `/tmp` so Paseo's generated OpenCode bridge could load. It did not exercise a daemon home outside the workspace and `/tmp`. Production granted no additional daemon-home path. That fixture could not establish compatibility for an ordinary, otherwise-ungranted daemon home.
 
-**Established:** The special layout and its stated bridge-access reason. **Not established:** The exact generated bridge import path, complete pack 0.4.2 grants, or a production startup failure. Do not report the latter as confirmed.
+**At initial review:** The special layout and its stated bridge-access reason were established, but the exact import path, effective grants, and startup failure were not. **Now confirmed by Task 03:** With `/home/paseo/.paseo`, the sandboxed server cannot open `runtime/opencode/paseo-v2-<digest>/package.json`. The effective pack grants do not cover the home. See the dated `evidence.md`; this is a real integration reproduction, not evidence from a user's production daemon.
 
-**Required outcome:** Exercise a daemon home outside sandbox grants with the real installed plugin and OpenCode turn. If bridge/config reads fail, report the exact denied dependency and reconcile the design before changing permissions. Moving trusted daemon state into writable `/tmp` is not proof of normal-install compatibility.
+**Required outcome:** Implement the approved bounded bridge read grant in Task 05, then resume Task 03 with an otherwise-ungranted daemon home, real bridge functionality, bridge read/integrity assertions, unrelated daemon-state denial, and all retained enforcement/lifecycle observations. Moving trusted daemon state into writable `/tmp` is not proof of normal-install compatibility.
 
-**Resolution evidence:** Task 03's ordinary-layout result, bridge functionality, enforcement/lifecycle observations, and dated command output. A failure remains unresolved pending design reconciliation; no blanket daemon-home grant is authorized.
+**Resolution evidence:** Task 05 implementation plus fresh Task 03 ordinary-layout results and dated command output. Design is reconciled, but F02 remains runtime-unresolved until those gates pass; no blanket daemon-home grant is authorized.
+
+### F02 design decision — approved 2026-12-09
+
+The approved specification's “Generated OpenCode bridge access” section is the product contract.
+
+1. Add exactly `--read BRIDGE`, where `BRIDGE` is the canonical existing `<PASEO_HOME>/runtime/opencode`. Workspace and `/tmp` read/write grants and upstream policy remain unchanged.
+2. Read the actual absolute home only from the trusted plugin process's `PASEO_HOME`. Reject absent, empty, relative, or tilde input rather than guessing. Canonicalize the home, allowing a symlinked daemon home; canonicalize its fixed generated subtree and require equality with `<canonical-home>/runtime/opencode`. Refuse a redirected generated location. Do not import private Paseo modules.
+3. Use the existing validated directory type and explicit diagnostic roles. Pass bridge and scope as named typed launch inputs. Missing/invalid paths refuse the launch; no creation, ancestor fallback, relocation, global configuration change, or unsandboxed retry.
+4. The parent-directory grant handles later-created digest packages and atomic replacement. It exposes all contents of that generated subtree, not only the current package. No whole-home, whole-`runtime`, or `opencode-home` grant is authorized.
+5. `--read` is additive, not a deny rule. Ordinary-layout acceptance places the bridge outside every effective read/write grant and proves write denial there. Overlapping workspace/`/tmp`/upstream grants are documented limitations, not a new production rejection or policy-rewriting feature.
+6. Preserve current non-goals: no installer/updater, whole-workspace containment, or credential protection. R28 remains separately unresolved under D01. Backend-only: UI classification remains not required.
+
+**Why this approach:** The generated directory is the narrowest stable grant available without discovering private digest paths or changing Paseo. Exact-file grants are brittle across atomic replacement, and the v2 package is not yet materialized at hook time. Upstream relocation would need a new supported contract. A pre-existing managed bridge in OpenCode configuration is not available on a fresh install and installing one would change setup/global configuration. `/tmp` remains a workaround, not normal-install acceptance.
+
+**Pinned source basis:** Read-only investigation of Paseo 0.18.2 from the installed app archive established:
+
+- CLI foreground `daemon run`, managed starts, and desktop starts use `startDaemonInstance`; `server/config-environment.js` sets `env.PASEO_HOME = input.home`. `server/plugins/runtime.js` forks the plugin worker without an environment override. Agent `request.env` is a separate launch-override map, not authority for the daemon home.
+- `server/bootstrap.js` initializes the provider runtime before starting plugin runtime. `agent/providers/opencode` bridge initialization materializes the v1 artifact and creates `runtime/opencode` first. The v2 runtime materializes its digest package after the open hook and before spawning nono.
+- Bridge materialization writes `package.json`, `server.js`, and `state.mjs`; the v2 bundle imports `./state.mjs`. The supported hook has no bridge relocation field and does not receive the later-injected bridge URL.
+
+These are compatibility facts for the pinned baseline, not a guarantee for every future Paseo release. Unit tests cover the trusted path contract; integration must demonstrate it against the real pinned daemon. No native macOS claim is added.
 
 ### F03 — P3: Internal directory values remain unchecked string types
 
@@ -106,8 +138,9 @@ Execute only after implementation is separately authorized. Workers edit only th
 |---|---|---|---|---|---|---|
 | 01 | Verify writes to existing denied fixtures | F01; O01 | Distinguish overwrite/symlink modification denial from new-file creation denial | `test/integration/profile-application.test.ts` | Unit/typecheck/build/integration sequence; real container observations | [tasks/01-verify-existing-file-write-denials.md](tasks/01-verify-existing-file-write-denials.md) |
 | 02 | Carry validated directories and clarify names | F03, F04; R25, R27, R29–R32, U04 | Make directory validation explicit in types and adopt requested names | Profile-application source and matching unit tests | Focused Node tests, typecheck, unit suite, build | [tasks/02-type-directories-and-clarify-names.md](tasks/02-type-directories-and-clarify-names.md) |
-| 03 | Validate the normal daemon-home layout | F02; O02 | Establish real compatibility outside the granted `/tmp` layout and collect current acceptance evidence | Integration test; new evidence artifact in this round | All four package commands; container reload/status, real turn, lifecycle | [tasks/03-verify-normal-daemon-home.md](tasks/03-verify-normal-daemon-home.md) |
-| 04 | Finish implementation documentation | F05; R01–R06, R14, O03 | Describe actual behavior and evidence without duplicating implementation or inventing capability maps | README, architecture/testing guides, feature index, AGENTS status | Complete-file source/evidence comparison; no application checks for docs-only edits | [tasks/04-finish-implementation-documentation.md](tasks/04-finish-implementation-documentation.md) |
+| 05 | Grant generated bridge reads | F02; O02 | Implement the approved bounded bridge read grant and trusted path validation; execute before resuming 03 | Bridge resolver, profile-application source and matching unit tests | TDD; typecheck/unit/build/integration; disposable reload/status and real turn | [tasks/05-grant-generated-bridge-reads.md](tasks/05-grant-generated-bridge-reads.md) |
+| 03 | Validate the normal daemon-home layout | F02; O02 | Resume after 05; verify bridge reads/integrity, daemon-state denial, and current aggregate acceptance | Existing integration diff; append-only evidence in this round | All four package commands; container reload/status, real turn, lifecycle | [tasks/03-verify-normal-daemon-home.md](tasks/03-verify-normal-daemon-home.md) |
+| 04 | Finish implementation documentation | F05; R01–R06, R14, O03 | After fresh 03 acceptance, document bridge scope/limitations and actual behavior without inventing capability maps | README, architecture/testing guides, feature index, AGENTS status | Complete-file source/evidence comparison; no application checks for docs-only edits | [tasks/04-finish-implementation-documentation.md](tasks/04-finish-implementation-documentation.md) |
 
 ### Verification baseline and evidence ownership
 
@@ -117,7 +150,7 @@ Execute only after implementation is separately authorized. Workers edit only th
 - Docker/kernel unavailability is unavailable/failing, never a successful skipped enforcement check.
 - Do not manufacture test-first evidence by running missing imports/files or adding pointless scaffolding. Coverage-only improvements may pass immediately against correct runtime behavior; record that honestly.
 - Review-code consumes this evidence and the diff; it does not execute these commands itself.
-- `evidence.md` is reserved for Task 03's actual results. It does not exist at plan creation and must not be cited as current passing evidence.
+- `evidence.md` now records the blocked ordinary-layout attempt and workaround comparison. Task 03 appends fresh acceptance after Task 05; preserve the dated failed run. The file's existence is not passing evidence.
 
 ### Planning errata and historical evidence
 
@@ -350,7 +383,7 @@ Target/outcome/proof: F01 and Task 01; writes must target the existing fixtures 
 ### O02 — review-origin layout observation
 > The integration layout masks a bridge-access risk.
 
-Target/outcome/proof: F02 and Task 03; validate an otherwise-ungranted daemon home, or report a concrete dependency requiring design reconciliation. This is not a confirmed startup failure.
+Target/outcome/proof: F02, Task 05, and resumed Task 03. The initial hypothesis is now a confirmed generated-bridge startup failure in the ordinary container layout. The approved read-grant design awaits implementation and fresh acceptance; no user production failure or passing compatibility is inferred.
 
 ### O03 — review-origin task API correction
 > The refreshed-workspace task instruction names the wrong descriptor property.
@@ -382,7 +415,7 @@ The following candidates were not accepted as demonstrated bugs:
 
 ## Final requirement reconciliation
 
-“Planned” means instructions exist, not that a fix has been implemented. “Code addressed” does not claim a passing runtime gate.
+“Planned” means instructions exist, not that a fix has been implemented. “Code addressed” does not claim a passing runtime gate. Rows unrelated to F02 preserve the initial review dispositions; the dated current-status section above records subsequent acceptance of Tasks 01–02.
 
 | Requirement ID | Finding | Disposition | Resolution evidence or explicit unresolved status |
 |---|---|---|---|
@@ -426,11 +459,11 @@ The following candidates were not accepted as demonstrated bugs:
 | U04 | F03 | Planned | Task 02, small local directory type; no dependency or filesystem framework. |
 | U05 | F01–F05 | Plan delivered | This plan and four linked task files; no implementation or posting approval. |
 | O01 | F01 | Planned | Task 01 acceptance; existing-fixture and symlink write denial. |
-| O02 | F02 | Planned; production failure unconfirmed | Task 03 acceptance; stop for design reconciliation if ordinary layout fails. |
+| O02 | F02 | Failure confirmed; design approved; runtime fix pending | Historical blocked Task 03 evidence; implement Task 05, then pass resumed Task 03 with bridge integrity and daemon-state assertions. |
 | O03 | F05 | Documentation correction recorded | This plan's planning erratum 1; old implementation tasks remain historical. |
 
 ## GitHub replies and completion boundary
 
 No replies or thread resolutions are authorized. [The exact draft reply batch](pr-replies.md) addresses the code/spec-resolved comments and preserves pending runtime/naming caveats. Obtain separate approval for that exact batch before posting. Replies must not resolve threads automatically.
 
-At handoff, the reviewer commits these artifacts on the scoped branch and publishes using git-publish. Application code, tests, configuration, historical implementation tasks, and the existing untracked progress note remain unchanged by this review.
+At handoff, the reviewer commits owned artifacts on the scoped branch and publishes using git-publish after user review of the written amendment. This F02 amendment owns only `../../spec.md`, this index, Tasks 03–04, and new Task 05. Application code, tests, configuration, accepted-task checkbox edits, historical implementation tasks, existing failure/handoff artifacts, and the untracked progress note remain unchanged by this amendment. Publication does not authorize PR-comment replies or thread resolution.
