@@ -1,9 +1,8 @@
 # Testing and Verification
 
-This document is the repository's single verification authority. It covers the unit suite and the
-separate disposable-daemon integration gate.
+This document is the repository's single verification authority.
 
-## Repository baseline
+## Repository gate
 
 Code changes require all four package commands, in this order:
 
@@ -13,67 +12,27 @@ Code changes require all four package commands, in this order:
 4. `pnpm test:integration`
 
 `pnpm test` is the unit suite: Node's built-in test runner over
-`test/runtime-security/profile-application/*.test.ts` (52 tests at the 2026-12-09 acceptance).
-`pnpm test:integration` is separate and is not part of `pnpm test`. The integration suite runs the
-built `dist/`, so the build must precede it. The suite also rejects a `dist/` containing anything
-except `index.server.ts` and `paseo-plugin.json`, or an `index.server.ts` older than any `src/**`
-file.
+`test/runtime-security/profile-application/*.test.ts`. `pnpm test:integration` is separate and runs
+the built `dist/`, so the build must precede it. The approved task supplies the exact focused command
+supported by that runner; do not assume argument-forwarding syntax, add a runner, or create a script
+just to make this guide executable.
 
 Documentation-only changes require no application checks.
 
-Installed Bats helper suites are separate from the plugin test suite. Run them only when their
-helper behavior or fixtures change.
+`pnpm test:integration` rejects a `dist/` containing anything except `index.server.ts` and
+`paseo-plugin.json`, or an `index.server.ts` older than any `src/**` file. Rebuild before installing.
 
 ## Integration gate
 
-`pnpm test:integration` uses Testcontainers to build a disposable image from Paseo 0.18.2 and nono
-0.83.0, add OpenCode 2.3.2 and pack `nolabs-ai/opencode@0.4.2`, and copy the built artifact. It
-starts a disposable daemon whose `PASEO_HOME` is `/home/paseo/.paseo` — outside the workspace,
-`/tmp`, and every effective pack grant — as the unprivileged `paseo` user with all capabilities
-dropped and `no-new-privileges`. Inside the container it runs the plugin commands against that home:
+`pnpm test:integration` uses Testcontainers to build a disposable image, copy the built artifact, and
+run a disposable daemon as an unprivileged user with capabilities dropped and `no-new-privileges`.
+It exercises the plugin CLI and a real sandboxed OpenCode turn against that daemon only. The gate's
+`PASEO_HOME` is an ordinary home outside the workspace, `/tmp`, and every effective pack grant, so
+the generated OpenCode runtime directory is outside all write-capable grants.
 
-```sh
-paseo plugin install /fixtures/plugin --home /home/paseo/.paseo --json
-paseo plugin reload nono-paseo --home /home/paseo/.paseo --json
-paseo plugin ls --home /home/paseo/.paseo --json
-```
-
-The single top-level test requires the exact plugin to be `enabled: true, status: "running"` after
-install, reload, and listing. It then observes, against a real OpenCode turn:
-
-- allowed reads and writes in the workspace and `/tmp`, with trusted-driver byte comparisons;
-- denial of home and sibling fixtures, including overwrite and symlink attempts, and of new-file
-  creation outside the grants;
-- a dedicated `opencode serve` descended from `nono` rather than a shared unsandboxed service;
-- the generated v2 bridge loaded inside the sandbox with observable `paseo_*` tool registration;
-- a bridge asset readable but not overwritable or extendable, and unrelated daemon-home state
-  unreadable;
-- re-opening an agent with the same identity under nono and denial still in effect;
-- a missing official pack failing the covered launch without a replacement server;
-- disabling removing profile application and enabling/reloading restoring it;
-- clean agent and daemon teardown with no leftover OpenCode, nono, model-server, or daemon process.
-
-The plugin reload/status, real-turn, and lifecycle checks run only against this disposable container
-daemon. No separate transport suite or smoke gate on a user's existing daemon exists. On failure the
-suite emits bounded container and daemon diagnostics; credentials are not logged.
-
-## Recorded acceptance status
-
-The fresh ordinary-layout run on 2026-12-09 passed `pnpm run typecheck`, 52/52 unit tests,
-`pnpm run build`, and 10/10 integration subtests. It ran on Docker Desktop for macOS with Linux
-kernel 7.0.14-linuxkit. Native macOS execution is unverified.
-
-[Review round 01
-evidence](../plans/2026-12-06-opencode-nono-bootstrap/review-rounds/01/evidence.md) retains both
-this passing run and the earlier ordinary-layout failure: the sandboxed server could not import the
-generated bridge `package.json` (`EACCES`) even though the plugin reported `running`. That is why
-status alone is not accepted as enforcement or bridge proof.
-
-## Package tests
-
-`pnpm test` runs the package unit suite with Node's built-in test runner. The approved task supplies
-the exact focused command supported by that runner. Do not assume argument-forwarding syntax, add a
-runner, or create a script just to make this guide executable.
+The exact plugin must report `status: "running"` after reload and `enabled: true, status: "running"`
+in `paseo plugin ls`; install-time status is not part of the gate. On failure the suite emits bounded
+container and daemon diagnostics; credentials are not logged.
 
 ## Testing rules
 
@@ -84,11 +43,6 @@ runner, or create a script just to make this guide executable.
 - Assert concrete observable results rather than existence alone or logger calls.
 - Name the triggering situation and expected behavior rather than change history.
 - Do not test a tracked copy or model-string edit merely by duplicating its value.
-
-## Installed helper tests
-
-Bash, Bats, and their command dependencies must be available. Fixtures stay below
-`${TMPDIR:-/tmp}/nono-paseo/` with restricted access, and GitHub interactions must be stubbed.
 
 ## Unavailable checks and responsibilities
 
@@ -103,3 +57,8 @@ implementation baseline.
 
 If narrower verification is explicitly requested, record what was not run. Do not silently waive
 gates.
+
+## Evidence
+
+Dated run facts and acceptance records live in the [review round 02
+evidence](../plans/2026-12-06-opencode-nono-bootstrap/review-rounds/02/evidence.md).
