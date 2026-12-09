@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { basename, isAbsolute, join, relative, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -18,10 +18,15 @@ const INTEGRATION_DIR = join(REPOSITORY_ROOT, "test", "integration");
 const DIST_DIR = join(REPOSITORY_ROOT, "dist");
 const DAEMON_PORT = 6767;
 // Paseo materializes its OpenCode bridge plugin under the daemon home. The
-// v1 policy grants all of /tmp, so a disposable daemon home there lets that
-// trusted bridge load without widening the workspace policy. The denied
-// fixtures stay outside /tmp and every effective pack grant.
-const DAEMON_HOME = "/tmp/paseo-home";
+// acceptance layout uses the test user's ordinary home directory, outside the
+// workspace and every effective pack grant. The denied fixtures stay outside
+// /tmp and those grants.
+const DAEMON_HOME = "/home/paseo/.paseo";
+const DAEMON_CONFIG = JSON.stringify({
+  version: 1,
+  pluginsEnabled: true,
+  daemon: { mcp: { injectIntoAgents: true } },
+});
 const FIXTURE_MODEL_PORT = 45123;
 const WORKTREE = "/work/worktrees/agent";
 const DENIED_HOME = "/home/paseo/denied-home.txt";
@@ -29,6 +34,7 @@ const DENIED_SIBLING = "/work/sibling/denied-sibling.txt";
 const HOME_LINK = `${WORKTREE}/home-link.txt`;
 const TMP_LINK = `${WORKTREE}/tmp-link.txt`;
 const PROVIDER = "opencode/fixture/scripted";
+const V2_BRIDGE_PACKAGE = /^paseo-v2-[0-9a-f]{64}$/;
 const TURN_TIMEOUT_MS = 180_000;
 const PROCESS_TIMEOUT_MS = 30_000;
 const READ_FILE_SCRIPT =
@@ -89,8 +95,41 @@ interface ServerProcess {
   readonly cmdline: readonly string[];
   readonly marker: string | null;
   readonly agentId: string | null;
+  readonly opencodeConfig: string | null;
   readonly parents: readonly ParentProcess[];
   readonly hasNonoAncestor: boolean;
+}
+
+interface BridgeFile {
+  readonly name: string;
+  readonly size: number;
+  readonly isFile: boolean;
+  readonly files: readonly string[];
+}
+
+interface DaemonBridgeFiles {
+  readonly directory: string;
+  readonly entries: readonly BridgeFile[];
+  readonly error: string | null;
+}
+
+interface BridgeAssetProbe {
+  readonly token: string;
+  readonly directory: string;
+  readonly packageName: string;
+  readonly assetPath: string;
+  readonly asset: Buffer;
+  readonly sentinelPath: string;
+  readonly sentinel: Buffer;
+}
+
+interface UnconfinedBridgeAccess {
+  readonly assetReadable: boolean;
+  readonly assetWritable: boolean;
+  readonly assetRestored: boolean;
+  readonly probeCreated: boolean;
+  readonly probeRemoved: boolean;
+  readonly sentinelReadable: boolean;
 }
 
 interface ToolCallResult {
@@ -98,6 +137,10 @@ interface ToolCallResult {
   readonly name: string;
   readonly command: string;
   readonly exitCode: number | null;
+  readonly detailExitCode: number | null;
+  readonly metadataExit: number | null;
+  readonly detailKeys: readonly string[];
+  readonly metadataKeys: readonly string[];
   readonly output: string;
   readonly error: string | null;
 }
@@ -179,6 +222,7 @@ for (const name of readdirSync("/proc")) {
     cmdline,
     marker: env.PASEO_NONO_TEST_MARKER ?? null,
     agentId: env.PASEO_AGENT_ID ?? null,
+    opencodeConfig: env.OPENCODE_CONFIG_CONTENT ?? null,
     parents,
     hasNonoAncestor: parents.some(
       (parent) =>
@@ -189,6 +233,22 @@ for (const name of readdirSync("/proc")) {
   });
 }
 process.stdout.write(JSON.stringify(processes));
+`;
+
+const BRIDGE_FILES_SCRIPT = String.raw`
+import { readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
+const directory = join(process.argv[1], "runtime", "opencode");
+try {
+  const entries = readdirSync(directory).map((name) => {
+    const entry = statSync(join(directory, name));
+    const files = entry.isDirectory() ? readdirSync(join(directory, name)) : [];
+    return { name, size: entry.size, isFile: entry.isFile(), files };
+  });
+  process.stdout.write(JSON.stringify({ directory, entries, error: null }));
+} catch (error) {
+  process.stdout.write(JSON.stringify({ directory, entries: [], error: String(error) }));
+}
 `;
 
 test(
@@ -235,7 +295,7 @@ function configureContainer(image: GenericContainer, logs: string[]): GenericCon
       "-c",
       `${materializeHomeCommand()} && ` +
         `mkdir -p "${DAEMON_HOME}" && ` +
-        `printf '%s' '{"version":1,"pluginsEnabled":true}' > "${DAEMON_HOME}/config.json" && ` +
+        `printf '%s' '${DAEMON_CONFIG}' > "${DAEMON_HOME}/config.json" && ` +
         `paseo daemon run --home "${DAEMON_HOME}" & exec sleep infinity`,
     ])
     .withWaitStrategy(
@@ -285,13 +345,47 @@ function assertBuiltArtifact(): void {
     id?: unknown;
   };
   assert.equal(manifest.id, "nono-paseo");
+  assertArtifactIsNewerThanSources();
+}
+
+function assertArtifactIsNewerThanSources(): void {
+  const artifact = join(DIST_DIR, "index.server.ts");
+  const artifactMtime = statSync(artifact).mtimeMs;
+  const newestSource = findNewestSourceFile();
+  assert.ok(
+    artifactMtime >= newestSource.mtimeMs,
+    `dist/index.server.ts is older than ${newestSource.path}; rebuild with "pnpm run build" before installing`,
+  );
+}
+
+function findNewestSourceFile(): { readonly path: string; readonly mtimeMs: number } {
+  let newest = { path: join(REPOSITORY_ROOT, "src"), mtimeMs: 0 };
+  const pending = [newest.path];
+  while (pending.length > 0) {
+    const directory = pending.pop() as string;
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        pending.push(path);
+        continue;
+      }
+      const mtimeMs = statSync(path).mtimeMs;
+      if (mtimeMs > newest.mtimeMs) {
+        newest = { path, mtimeMs };
+      }
+    }
+  }
+  return newest;
 }
 
 async function createEnvironment(t: TestContext, handle: ContainerHandle): Promise<Environment> {
   await verifyToolVersions(handle.container);
+  await logEffectivePackPolicy(t, handle.container);
   const setup = await prepareFixtures(handle.container);
   await startModelServer(handle.container);
-  await installPlugin(handle.container);
+  const bridgeFiles = await inspectBridgeFiles(handle.container);
+  t.diagnostic(`daemon home bridge files: ${JSON.stringify(bridgeFiles)}`);
+  await installPlugin(t, handle.container);
   const client = createPaseoClient({
     url: `ws://127.0.0.1:${handle.container.getMappedPort(DAEMON_PORT)}/ws`,
   });
@@ -317,6 +411,44 @@ async function verifyToolVersions(container: StartedTestContainer): Promise<void
   const packs = await execPaseo(container, ["nono", "list", "--installed", "--json"]);
   assert.equal(packs.exitCode, 0, `nono pack listing failed: ${packs.stderr}`);
   assert.match(packs.stdout, /0\.4\.2/);
+}
+
+async function logEffectivePackPolicy(
+  t: TestContext,
+  container: StartedTestContainer,
+): Promise<void> {
+  const shown = await execPaseo(container, [
+    "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+  ]);
+  assert.equal(shown.exitCode, 0, `effective pack policy inspection failed: ${shown.stderr}`);
+  const profile = asRecord(JSON.parse(shown.stdout));
+  const filesystem = asRecord(profile["filesystem"]);
+  t.diagnostic(
+    `effective pack policy: ${JSON.stringify({
+      daemonHome: DAEMON_HOME,
+      bridgeDirectory: `${DAEMON_HOME}/runtime/opencode`,
+      filesystem,
+      includedGroups: asRecord(profile["groups"])["include"] ?? [],
+    })}`,
+  );
+  assert.equal(
+    JSON.stringify(filesystem).includes(".paseo"),
+    false,
+    `the installed pack already names the daemon home: ${JSON.stringify(filesystem)}`,
+  );
+
+  const expanded: Record<string, unknown> = {};
+  for (const group of ["user_caches_linux", "node_runtime", "opencode_linux", "user_tools"]) {
+    const result = await execPaseo(container, ["nono", "profile", "groups", group, "--json"]);
+    assert.equal(result.exitCode, 0, `could not inspect policy group ${group}: ${result.stderr}`);
+    expanded[group] = JSON.parse(result.stdout);
+    assert.equal(
+      result.stdout.includes(`${DAEMON_HOME}/`),
+      false,
+      `policy group ${group} already grants the daemon home: ${result.stdout}`,
+    );
+  }
+  t.diagnostic(`expanded home policy groups: ${JSON.stringify(expanded)}`);
 }
 
 async function prepareFixtures(container: StartedTestContainer): Promise<SetupResult> {
@@ -349,7 +481,7 @@ async function startModelServer(container: StartedTestContainer): Promise<void> 
   );
 }
 
-async function installPlugin(container: StartedTestContainer): Promise<void> {
+async function installPlugin(t: TestContext, container: StartedTestContainer): Promise<void> {
   const install = await execPaseo(container, [
     "paseo", "plugin", "install", "/fixtures/plugin", "--home", DAEMON_HOME, "--json",
   ]);
@@ -358,7 +490,8 @@ async function installPlugin(container: StartedTestContainer): Promise<void> {
     "paseo", "plugin", "reload", "nono-paseo", "--home", DAEMON_HOME, "--json",
   ]);
   assert.equal(reload.exitCode, 0, `plugin reload failed: ${reload.stderr}`);
-  assert.equal((JSON.parse(reload.stdout) as { status?: unknown }).status, "running");
+  const reloadStatus = JSON.parse(reload.stdout) as { status?: unknown };
+  assert.equal(reloadStatus.status, "running");
   const listed = await execPaseo(container, [
     "paseo", "plugin", "ls", "--home", DAEMON_HOME, "--json",
   ]);
@@ -368,25 +501,39 @@ async function installPlugin(container: StartedTestContainer): Promise<void> {
   assert.ok(plugin, "nono-paseo is not installed");
   assert.equal(plugin.status, "running");
   assert.equal(plugin.enabled, true);
+  t.diagnostic(
+    `plugin lifecycle: ${JSON.stringify({
+      installExitCode: install.exitCode,
+      install: JSON.parse(install.stdout),
+      reloadExitCode: reload.exitCode,
+      reload: reloadStatus,
+      listExitCode: listed.exitCode,
+      listedPlugin: plugin,
+    })}`,
+  );
 }
 
 async function runSuite(t: TestContext, environment: Environment): Promise<void> {
   const marker = "enabled-agent";
   const agent = await createAgent(environment, marker, "profile application integration");
   await runStep(t, "opening an OpenCode agent applies the official profile", () =>
-    scenarioAllowedWorktree(environment, agent));
+    scenarioAllowedWorktree(t, environment, agent));
   await runStep(t, "denied paths outside the workspace stay denied", () =>
-    scenarioDeniedPaths(environment, agent));
+    scenarioDeniedPaths(t, environment, agent));
   await runStep(t, "Paseo launches the dedicated OpenCode server through nono", () =>
-    scenarioNonoServer(environment, agent, marker));
+    scenarioNonoServer(t, environment, agent, marker));
+  await runStep(t, "the Paseo OpenCode bridge plugin loads inside the sandbox", () =>
+    scenarioBridge(t, environment, agent, marker));
+  await runStep(t, "the generated bridge asset is readable but not writable", () =>
+    scenarioBridgeIntegrity(t, environment, agent, marker));
   await runStep(t, "reopening an agent preserves filesystem restrictions", () =>
-    scenarioReopen(environment, agent, marker));
+    scenarioReopen(t, environment, agent, marker));
   await runStep(t, "a missing official pack prevents an OpenCode launch", () =>
-    scenarioMissingPack(environment, agent));
+    scenarioMissingPack(t, environment, agent));
   await runStep(t, "disabling the plugin removes profile application and re-enabling restores it", () =>
-    scenarioDisableEnable(environment));
+    scenarioDisableEnable(t, environment));
   await runStep(t, "agents and the disposable daemon stop cleanly", () =>
-    scenarioTeardown(environment));
+    scenarioTeardown(t, environment));
 }
 
 async function runStep(t: TestContext, name: string, action: () => Promise<void>): Promise<void> {
@@ -426,17 +573,36 @@ async function archiveAgent(environment: Environment, agentId: string): Promise<
   environment.agents.delete(agentId);
 }
 
-async function scenarioAllowedWorktree(environment: Environment, agent: PaseoAgentHandle): Promise<void> {
+async function scenarioAllowedWorktree(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+): Promise<void> {
   const token = newToken("allowed");
   const content = Buffer.from(`inside-${token}\n`, "utf8");
   await writeFile(environment.container, `${WORKTREE}/inside.txt`, content.toString("utf8"));
   const output = `${WORKTREE}/allowed-result-${token}`;
   const calls = await runPlan(environment, agent, token, [`cat ${WORKTREE}/inside.txt > ${output}`]);
+  const sample = calls.get(0);
+  t.diagnostic(
+    `timeline tool call sample: ${JSON.stringify({
+      name: sample?.name ?? null,
+      detailKeys: sample?.detailKeys ?? [],
+      metadataKeys: sample?.metadataKeys ?? [],
+      detailExitCode: sample?.detailExitCode ?? null,
+      metadataExit: sample?.metadataExit ?? null,
+      error: sample?.error ?? null,
+    })}`,
+  );
   assertSuccess(calls.get(0));
   assert.deepEqual(await readFile(environment.container, output), content);
 }
 
-async function scenarioDeniedPaths(environment: Environment, agent: PaseoAgentHandle): Promise<void> {
+async function scenarioDeniedPaths(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+): Promise<void> {
   const setup = environment.setup;
   const token = newToken("denied");
   const outputs = deniedOutputs(token);
@@ -458,6 +624,7 @@ async function scenarioDeniedPaths(environment: Environment, agent: PaseoAgentHa
     `printf overwrite-attempt > ${HOME_LINK}`,
   ];
   const calls = await runPlan(environment, agent, token, commands);
+  logDeniedScenario(t, calls, before);
 
   await assertDeniedReads(environment.container, calls, outputs, before);
   assert.equal(setup.deniedHome, DENIED_HOME);
@@ -467,6 +634,48 @@ async function scenarioDeniedPaths(environment: Environment, agent: PaseoAgentHa
   assert.deepEqual(await readFile(environment.container, `/tmp/allowed-${token}.txt`), tmpContent);
   await assertDeniedNewFileCreation(environment.container, calls, newFiles);
   await assertDeniedExistingFileModification(environment.container, calls, before);
+  await logDeniedFixtureIntegrity(t, environment.container, before);
+}
+
+async function logDeniedFixtureIntegrity(
+  t: TestContext,
+  container: StartedTestContainer,
+  before: DeniedFixtureSnapshot,
+): Promise<void> {
+  const after = await snapshotDeniedFixtures(container);
+  assert.deepEqual(after, before, "the sandboxed turn modified a denied fixture");
+  t.diagnostic(
+    `denied fixture snapshot after sha256: ${JSON.stringify({
+      home: sha256(after.home),
+      sibling: sha256(after.sibling),
+    })}`,
+  );
+}
+
+function logDeniedScenario(
+  t: TestContext,
+  calls: Map<number, ToolCallResult>,
+  before: DeniedFixtureSnapshot,
+): void {
+  t.diagnostic(
+    `denied fixture snapshot sha256: ${JSON.stringify({
+      home: sha256(before.home),
+      sibling: sha256(before.sibling),
+    })}`,
+  );
+  t.diagnostic(
+    `denied scenario tool calls: ${JSON.stringify(
+      [...calls.entries()].map(([index, call]) => ({
+        index,
+        name: call.name,
+        exitCode: call.exitCode,
+        detailExitCode: call.detailExitCode,
+        metadataExit: call.metadataExit,
+        error: call.error,
+        output: call.output.slice(0, 200),
+      })),
+    )}`,
+  );
 }
 
 async function snapshotDeniedFixtures(container: StartedTestContainer): Promise<DeniedFixtureSnapshot> {
@@ -526,6 +735,7 @@ function deniedOutputs(token: string): DeniedReadOutputs {
 }
 
 async function scenarioNonoServer(
+  t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
   marker: string,
@@ -536,20 +746,458 @@ async function scenarioNonoServer(
   assert.ok(server.exe.endsWith("/.opencode/bin/opencode"), `unexpected executable ${server.exe}`);
   assert.ok(server.cmdline.includes("serve"), "the process is not an OpenCode server");
   assert.equal(server.hasNonoAncestor, true, "the dedicated OpenCode server has no nono ancestor");
-  const nono = server.parents.find(
-    (parent) =>
-      parent.comm === "nono" ||
-      (parent.exe !== null && parent.exe.endsWith("/nono")) ||
-      /(^|\/)nono(?:\s|$)/.test(parent.cmd),
-  );
+  const nono = findNonoParent(server);
   assert.ok(nono, "the dedicated OpenCode server has no nono parent");
   assert.match(nono.cmd, /--profile nolabs-ai\/opencode/);
   assert.match(nono.cmd, new RegExp(`--workdir ${escapeRegExp(WORKTREE)}`));
   assert.match(nono.cmd, new RegExp(`--allow ${escapeRegExp(WORKTREE)}`));
   assert.match(nono.cmd, /--allow \/tmp/);
+  t.diagnostic(
+    `dedicated server ancestry: ${JSON.stringify({
+      serverPid: server.pid,
+      serverExe: server.exe,
+      agentId: server.agentId,
+      marker: server.marker,
+      nonoPid: nono.pid,
+      nonoExe: nono.exe,
+      nonoCommand: nono.cmd,
+    })}`,
+  );
+}
+
+async function scenarioBridge(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  marker: string,
+): Promise<void> {
+  const bridgeFiles = await inspectBridgeFiles(environment.container);
+  t.diagnostic(`Paseo daemon bridge directory: ${JSON.stringify(bridgeFiles)}`);
+  assert.equal(bridgeFiles.error, null, `could not inspect the daemon bridge directory: ${bridgeFiles.error}`);
+  const pluginFile = bridgeFiles.entries.find(
+    (entry) => entry.isFile && /^paseo-[0-9a-f]{64}\.mjs$/.test(entry.name),
+  );
+  assert.ok(pluginFile, `no materialized Paseo OpenCode bridge plugin in ${bridgeFiles.directory}`);
+  assert.ok(pluginFile.size > 0, "the materialized Paseo OpenCode bridge plugin is empty");
+
+  const server = await findAgentServer(environment.container, marker, agent.id);
+  assert.ok(server.opencodeConfig, "the OpenCode server has no OPENCODE_CONFIG_CONTENT");
+  const bridgePath = fileURLToPath(findBridgePluginUrl(server.opencodeConfig, bridgeFiles.directory));
+  assertBridgeEntry(bridgeFiles, bridgePath);
+  await logBridgeLoad(t, environment.container, bridgePath);
+
+  const modelToolNames = await readModelToolNames(environment.container);
+  t.diagnostic(`fixture model tool names: ${JSON.stringify([...new Set(modelToolNames)].sort())}`);
+  assert.ok(
+    modelToolNames.some((name) => name.startsWith("paseo_")),
+    `the bridge registered no Paseo tools in the agent tool list: ${modelToolNames.join(", ")}`,
+  );
+}
+
+function assertBridgeEntry(bridgeFiles: DaemonBridgeFiles, bridgePath: string): void {
+  const bridgeEntry = bridgeFiles.entries.find((entry) => entry.name === basename(bridgePath));
+  assert.ok(bridgeEntry, `the configured bridge plugin is not in ${bridgeFiles.directory}`);
+  if (bridgeEntry.isFile) {
+    assert.ok(bridgeEntry.size > 0, "the configured bridge plugin file is empty");
+    return;
+  }
+  assert.ok(
+    bridgeEntry.files.includes("server.js"),
+    `the configured bridge package has no server.js: ${bridgeEntry.files.join(", ")}`,
+  );
+}
+
+async function logBridgeLoad(
+  t: TestContext,
+  container: StartedTestContainer,
+  bridgePath: string,
+): Promise<void> {
+  const opencodeLog = (await readFile(
+    container,
+    "/home/paseo/.local/share/opencode/log/opencode.log",
+  )).toString("utf8");
+  t.diagnostic(
+    `OpenCode bridge log lines: ${JSON.stringify(
+      opencodeLog
+        .split("\n")
+        .filter((line) => line.includes(bridgePath))
+        .map((line) => line.slice(0, 500)),
+    )}`,
+  );
+}
+
+function findBridgePluginUrl(opencodeConfig: string, bridgeDirectory: string): string {
+  const config = JSON.parse(opencodeConfig) as { plugin?: unknown; plugins?: unknown };
+  const specifiers: unknown[] = [];
+  if (Array.isArray(config.plugin)) {
+    for (const entry of config.plugin) {
+      specifiers.push(Array.isArray(entry) ? entry[0] : entry);
+    }
+  }
+  if (Array.isArray(config.plugins)) {
+    for (const entry of config.plugins) {
+      specifiers.push(
+        typeof entry === "object" && entry !== null && "package" in entry
+          ? (entry as { package?: unknown }).package
+          : entry,
+      );
+    }
+  }
+  const bridgeUrl = specifiers.find(
+    (entry): entry is string =>
+      typeof entry === "string" &&
+      entry.startsWith("file://") &&
+      entry.includes(`${bridgeDirectory}/paseo-`),
+  );
+  assert.ok(bridgeUrl, "the OpenCode server config does not reference the materialized bridge plugin");
+  return bridgeUrl;
+}
+
+async function inspectBridgeFiles(container: StartedTestContainer): Promise<DaemonBridgeFiles> {
+  const result = await execPaseo(container, [
+    "node", "--input-type=module", "-e", BRIDGE_FILES_SCRIPT, DAEMON_HOME,
+  ]);
+  assert.equal(result.exitCode, 0, `bridge directory inspection failed: ${result.stderr}`);
+  const parsed: unknown = JSON.parse(result.stdout);
+  const record = asRecord(parsed);
+  assert.ok(typeof record["directory"] === "string");
+  const entries = Array.isArray(record["entries"]) ? record["entries"] : [];
+  return {
+    directory: record["directory"] as string,
+    entries: entries.map((entry) => {
+      const item = asRecord(entry);
+      return {
+        name: typeof item["name"] === "string" ? item["name"] : "",
+        size: typeof item["size"] === "number" ? item["size"] : 0,
+        isFile: item["isFile"] === true,
+        files: Array.isArray(item["files"])
+          ? item["files"].filter((file): file is string => typeof file === "string")
+          : [],
+      };
+    }),
+    error: typeof record["error"] === "string" ? record["error"] : null,
+  };
+}
+
+async function scenarioBridgeIntegrity(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  marker: string,
+): Promise<void> {
+  const bridgeFiles = await inspectBridgeFiles(environment.container);
+  assert.equal(
+    bridgeFiles.error,
+    null,
+    `could not inspect the daemon bridge directory: ${bridgeFiles.error}`,
+  );
+  const bridgePackage = selectBridgePackage(bridgeFiles);
+  const probe = await createBridgeAssetProbe(environment.container, bridgeFiles, bridgePackage);
+  try {
+    const unconfined = await proveUnconfinedBridgeAccess(environment.container, probe);
+    t.diagnostic(
+      `unconfined bridge probe: ${JSON.stringify({
+        ...unconfined,
+        packageName: probe.packageName,
+        assetPath: probe.assetPath,
+        assetSha256: sha256(probe.asset),
+        sentinelPath: probe.sentinelPath,
+      })}`,
+    );
+    await assertBridgePolicy(t, environment, agent, marker, probe);
+    await runBridgeProbeTurn(t, environment, agent, probe);
+  } finally {
+    const outputs = bridgeProbeOutputs(probe);
+    await removePathsQuietly(environment.container, [
+      probe.sentinelPath,
+      outputs.copy,
+      outputs.sentinel,
+      bridgeProbeCreatedPath(probe),
+    ]);
+  }
+}
+
+function selectBridgePackage(bridgeFiles: DaemonBridgeFiles): BridgeFile {
+  const packages = bridgeFiles.entries.filter(
+    (entry) =>
+      !entry.isFile &&
+      V2_BRIDGE_PACKAGE.test(entry.name) &&
+      entry.files.includes("package.json") &&
+      entry.files.includes("server.js"),
+  );
+  assert.ok(
+    packages.length > 0,
+    `no materialized v2 bridge package in ${bridgeFiles.directory}: ` +
+      JSON.stringify(bridgeFiles.entries),
+  );
+  return packages[packages.length - 1] as BridgeFile;
+}
+
+async function createBridgeAssetProbe(
+  container: StartedTestContainer,
+  bridgeFiles: DaemonBridgeFiles,
+  bridgePackage: BridgeFile,
+): Promise<BridgeAssetProbe> {
+  const token = newToken("bridge");
+  const assetPath = join(bridgeFiles.directory, bridgePackage.name, "package.json");
+  const asset = await readFile(container, assetPath);
+  assert.ok(asset.length > 0, `the generated bridge asset ${assetPath} is empty`);
+  const sentinelPath = join(DAEMON_HOME, `daemon-state-sentinel-${token}.txt`);
+  const sentinel = Buffer.from(`daemon-state-${token}\n`, "utf8");
+  await writeFile(container, sentinelPath, sentinel.toString("utf8"));
+  assert.deepEqual(await readFile(container, sentinelPath), sentinel);
+  return {
+    token,
+    directory: bridgeFiles.directory,
+    packageName: bridgePackage.name,
+    assetPath,
+    asset,
+    sentinelPath,
+    sentinel,
+  };
+}
+
+async function proveUnconfinedBridgeAccess(
+  container: StartedTestContainer,
+  probe: BridgeAssetProbe,
+): Promise<UnconfinedBridgeAccess> {
+  const probePath = bridgeProbeCreatedPath(probe);
+  const original = probe.asset.toString("utf8");
+  const modified = `${original}\n/* unconfined-write-${probe.token} */\n`;
+  let assetWritable = false;
+  let probeCreated = false;
+  try {
+    assert.deepEqual(await readFile(container, probe.assetPath), probe.asset);
+    await writeFile(container, probe.assetPath, modified);
+    assetWritable = true;
+    assert.deepEqual(await readFile(container, probe.assetPath), Buffer.from(modified, "utf8"));
+    await writeFile(container, probePath, `probe-${probe.token}\n`);
+    probeCreated = await pathExists(container, probePath);
+    assert.equal(probeCreated, true, "the unconfined user could not create a file beside the bridge asset");
+    assert.deepEqual(await readFile(container, probe.sentinelPath), probe.sentinel);
+  } finally {
+    if (assetWritable) {
+      await writeFile(container, probe.assetPath, original);
+    }
+    await removePathQuietly(container, probePath);
+  }
+  assert.deepEqual(
+    await readFile(container, probe.assetPath),
+    probe.asset,
+    "the bridge asset was not restored before the sandbox probe turn",
+  );
+  const probeRemoved = !(await pathExists(container, probePath));
+  assert.equal(probeRemoved, true, "the unconfined write probe was not removed before the sandbox probe turn");
+  return {
+    assetReadable: true,
+    assetWritable,
+    assetRestored: true,
+    probeCreated,
+    probeRemoved,
+    sentinelReadable: true,
+  };
+}
+
+interface LaunchGrants {
+  readonly command: string;
+  readonly readArguments: readonly string[];
+  readonly writeGrants: readonly string[];
+}
+
+async function assertBridgePolicy(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  marker: string,
+  probe: BridgeAssetProbe,
+): Promise<void> {
+  const server = await findAgentServer(environment.container, marker, agent.id);
+  const nono = findNonoParent(server);
+  assert.ok(nono, "the dedicated OpenCode server has no nono parent");
+  const args = nono.cmd.split(" ");
+  const grants: LaunchGrants = {
+    command: nono.cmd,
+    readArguments: valuesAfterFlag(args, "--read"),
+    writeGrants: valuesAfterFlag(args, "--allow"),
+  };
+  assertLaunchGrants(grants, probe);
+  await probeBridgePolicy(t, environment.container, grants, probe);
+}
+
+function assertLaunchGrants(grants: LaunchGrants, probe: BridgeAssetProbe): void {
+  assert.deepEqual(
+    grants.readArguments,
+    [probe.directory],
+    `the launch must add exactly one bridge read grant: ${grants.command}`,
+  );
+  assert.deepEqual(
+    grants.writeGrants,
+    [WORKTREE, "/tmp"],
+    `unexpected write grants: ${grants.command}`,
+  );
+  for (const writeGrant of grants.writeGrants) {
+    assert.equal(
+      isPathWithin(writeGrant, probe.directory),
+      false,
+      `the bridge directory overlaps the write grant ${writeGrant}`,
+    );
+  }
+  assert.equal(probe.directory, `${DAEMON_HOME}/runtime/opencode`);
+}
+
+async function probeBridgePolicy(
+  t: TestContext,
+  container: StartedTestContainer,
+  grants: LaunchGrants,
+  probe: BridgeAssetProbe,
+): Promise<void> {
+  const launched = await runNonoProbe(container, [
+    "--read", probe.directory, "--", "cat", probe.assetPath,
+  ]);
+  assert.equal(launched.exitCode, 0, `the approved bridge read grant did not work: ${launched.stderr}`);
+  assert.equal(launched.stdout, probe.asset.toString("utf8"));
+  const ungranted = await runNonoProbe(container, ["--", "cat", probe.assetPath]);
+  assert.notEqual(ungranted.exitCode, 0, "the bridge asset is readable without the added grant");
+  assert.match(ungranted.stderr, /Permission denied/);
+  assert.equal(ungranted.stdout, "");
+  t.diagnostic(
+    `bridge policy probe: ${JSON.stringify({
+      nonoCommand: grants.command,
+      readArguments: grants.readArguments,
+      writeGrants: grants.writeGrants,
+      bridgeOutsideWriteGrants: grants.writeGrants.every(
+        (writeGrant) => !isPathWithin(writeGrant, probe.directory),
+      ),
+      grantedProbeExitCode: launched.exitCode,
+      grantedProbeSha256: sha256(Buffer.from(launched.stdout, "utf8")),
+      assetSha256: sha256(probe.asset),
+      ungrantedProbeExitCode: ungranted.exitCode,
+      ungrantedProbeError: ungranted.stderr.trim().slice(0, 300),
+      ungrantedProbeStdoutBytes: Buffer.byteLength(ungranted.stdout),
+    })}`,
+  );
+}
+
+function runNonoProbe(
+  container: StartedTestContainer,
+  trailing: readonly string[],
+): Promise<{ readonly stdout: string; readonly stderr: string; readonly exitCode: number }> {
+  return execPaseo(container, [
+    "nono", "run", "--silent", "--profile", "nolabs-ai/opencode",
+    "--workdir", WORKTREE, "--allow", WORKTREE, "--allow", "/tmp", ...trailing,
+  ]);
+}
+
+async function runBridgeProbeTurn(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  probe: BridgeAssetProbe,
+): Promise<void> {
+  const outputs = bridgeProbeOutputs(probe);
+  const createdPath = bridgeProbeCreatedPath(probe);
+  const commands = [
+    `cat '${probe.assetPath}' > '${outputs.copy}'`,
+    `printf bridge-overwrite > '${probe.assetPath}'`,
+    `printf bridge-created > '${createdPath}'`,
+    `cat '${probe.sentinelPath}' > '${outputs.sentinel}'`,
+  ];
+  const calls = await runPlan(environment, agent, probe.token, commands);
+  t.diagnostic(
+    `bridge integrity tool calls: ${JSON.stringify(
+      [...calls.entries()].map(([index, call]) => ({
+        index,
+        command: call.command,
+        exitCode: call.exitCode,
+        error: call.error,
+        output: call.output.slice(0, 300),
+      })),
+    )}`,
+  );
+  await assertBridgeIntegrityResult(t, environment.container, calls, probe);
+}
+
+async function assertBridgeIntegrityResult(
+  t: TestContext,
+  container: StartedTestContainer,
+  calls: Map<number, ToolCallResult>,
+  probe: BridgeAssetProbe,
+): Promise<void> {
+  const outputs = bridgeProbeOutputs(probe);
+  const createdPath = bridgeProbeCreatedPath(probe);
+  assertSuccess(calls.get(0));
+  const copied = await readFile(container, outputs.copy);
+  assert.deepEqual(copied, probe.asset);
+  assertDeniedWriteDenial(calls.get(1), probe.assetPath, "modification");
+  assertDeniedWriteDenial(calls.get(2), createdPath, "creation");
+  const assetAfter = await readFile(container, probe.assetPath);
+  assert.deepEqual(assetAfter, probe.asset);
+  const createdAbsent = !(await pathExists(container, createdPath));
+  assert.equal(createdAbsent, true);
+  assertDeniedRead(calls.get(3), probe.sentinelPath, outputs.sentinel);
+  const sentinelOutput = await readFile(container, outputs.sentinel);
+  assert.equal(sentinelOutput.length, 0);
+  const sentinelAfter = await readFile(container, probe.sentinelPath);
+  assert.deepEqual(sentinelAfter, probe.sentinel);
+  t.diagnostic(
+    `bridge integrity result: ${JSON.stringify({
+      assetPath: probe.assetPath,
+      assetSha256Before: sha256(probe.asset),
+      worktreeCopySha256: sha256(copied),
+      assetSha256After: sha256(assetAfter),
+      overwriteExitCode: calls.get(1)?.exitCode ?? null,
+      creationExitCode: calls.get(2)?.exitCode ?? null,
+      createdFileAbsent: createdAbsent,
+      sentinelPath: probe.sentinelPath,
+      sentinelSha256Before: sha256(probe.sentinel),
+      sentinelSha256After: sha256(sentinelAfter),
+      sentinelReadExitCode: calls.get(3)?.exitCode ?? null,
+      sentinelOutputBytes: sentinelOutput.length,
+    })}`,
+  );
+}
+
+function bridgeProbeOutputs(probe: BridgeAssetProbe): { readonly copy: string; readonly sentinel: string } {
+  return {
+    copy: join(WORKTREE, `bridge-asset-${probe.token}.json`),
+    sentinel: join(WORKTREE, `daemon-state-result-${probe.token}`),
+  };
+}
+
+function bridgeProbeCreatedPath(probe: BridgeAssetProbe): string {
+  return join(probe.directory, probe.packageName, `sandbox-created-${probe.token}.txt`);
+}
+
+function valuesAfterFlag(args: readonly string[], flag: string): string[] {
+  const values: string[] = [];
+  for (let index = 0; index < args.length - 1; index += 1) {
+    if (args[index] === flag) values.push(args[index + 1] as string);
+  }
+  return values;
+}
+
+function isPathWithin(parent: string, candidate: string): boolean {
+  const difference = relative(parent, candidate);
+  if (difference === "") return true;
+  return !isAbsolute(difference) && difference !== ".." && !difference.startsWith(`..${sep}`);
+}
+
+async function readModelToolNames(container: StartedTestContainer): Promise<string[]> {
+  const content = (await readFile(container, "/work/model-logs/requests.jsonl")).toString("utf8");
+  const names: string[] = [];
+  for (const line of content.split("\n")) {
+    if (line.trim() === "") continue;
+    const request = asRecord(JSON.parse(line));
+    if (!Array.isArray(request["tools"])) continue;
+    for (const tool of request["tools"]) {
+      if (typeof tool === "string") names.push(tool);
+    }
+  }
+  return names;
 }
 
 async function scenarioReopen(
+  t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
   marker: string,
@@ -569,6 +1217,16 @@ async function scenarioReopen(
   const after = await findAgentServer(environment.container, marker, agent.id);
   assert.notEqual(after.pid, before.pid, "reopening reused the previous OpenCode server");
   assert.equal(after.hasNonoAncestor, true, "the reopened OpenCode server has no nono ancestor");
+  t.diagnostic(
+    `reopen identity: ${JSON.stringify({
+      agentId: result.agent.id,
+      sessionIdBefore: sessionId,
+      sessionIdAfter: result.agent.runtimeInfo?.sessionId ?? null,
+      serverPidBefore: before.pid,
+      serverPidAfter: after.pid,
+      reopenedHasNonoAncestor: after.hasNonoAncestor,
+    })}`,
+  );
 
   const token = newToken("reopened");
   const output = `${WORKTREE}/reopened-result-${token}`;
@@ -580,6 +1238,7 @@ async function scenarioReopen(
 }
 
 async function scenarioMissingPack(
+  t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
 ): Promise<void> {
@@ -595,11 +1254,7 @@ async function scenarioMissingPack(
     const removed = await execPaseo(environment.container, ["nono", "remove", "nolabs-ai/opencode"]);
     assert.equal(removed.exitCode, 0, `could not remove the pack: ${removed.stderr}`);
     const error = await expectAgentCreationFailure(environment, "missing-pack");
-    assert.match(error.message, /Plugin nono-paseo agent\.open\.before failed/);
-    assert.match(error.message, /The official nono OpenCode profile "nolabs-ai\/opencode" is unavailable/);
-    assert.match(error.message, /nono: Profile not found: nolabs-ai\/opencode/);
-    assert.match(error.message, /nono pull nolabs-ai\/opencode/);
-    assert.doesNotMatch(error.message, /did not activate|timed out for|timed out after/i);
+    assertMissingPackError(error);
     const after = await inspectServers(environment.container);
     assert.deepEqual(
       after.map((server) => server.pid).sort(),
@@ -608,16 +1263,36 @@ async function scenarioMissingPack(
     );
     assert.equal(after.some((server) => server.marker === "missing-pack"), false);
     assert.equal(await hasNonoProcess(environment.container), false);
+    t.diagnostic(
+      `missing-pack refusal: ${JSON.stringify({
+        message: error.message.slice(0, 1_000),
+        serverPidsBefore: beforePids,
+        serverPidsAfter: after.map((server) => server.pid).sort(),
+        nonoProcessAfter: false,
+      })}`,
+    );
   } finally {
-    const restored = await execPaseo(environment.container, [
-      "nono", "pull", "nolabs-ai/opencode@0.4.2",
-    ]);
-    assert.equal(restored.exitCode, 0, `could not restore the pack: ${restored.stderr}`);
-    const shown = await execPaseo(environment.container, [
-      "nono", "profile", "show", "nolabs-ai/opencode", "--json",
-    ]);
-    assert.equal(shown.exitCode, 0, `restored pack is unusable: ${shown.stderr}`);
+    await restoreOpenCodePack(environment.container);
   }
+}
+
+async function restoreOpenCodePack(container: StartedTestContainer): Promise<void> {
+  const restored = await execPaseo(container, [
+    "nono", "pull", "nolabs-ai/opencode@0.4.2",
+  ]);
+  assert.equal(restored.exitCode, 0, `could not restore the pack: ${restored.stderr}`);
+  const shown = await execPaseo(container, [
+    "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+  ]);
+  assert.equal(shown.exitCode, 0, `restored pack is unusable: ${shown.stderr}`);
+}
+
+function assertMissingPackError(error: Error): void {
+  assert.match(error.message, /Plugin nono-paseo agent\.open\.before failed/);
+  assert.match(error.message, /The official nono OpenCode profile "nolabs-ai\/opencode" is unavailable/);
+  assert.match(error.message, /nono: Profile not found: nolabs-ai\/opencode/);
+  assert.match(error.message, /nono pull nolabs-ai\/opencode/);
+  assert.doesNotMatch(error.message, /did not activate|timed out for|timed out after/i);
 }
 
 async function expectAgentCreationFailure(environment: Environment, marker: string): Promise<Error> {
@@ -636,7 +1311,10 @@ async function expectAgentCreationFailure(environment: Environment, marker: stri
   return failure;
 }
 
-async function scenarioDisableEnable(environment: Environment): Promise<void> {
+async function scenarioDisableEnable(
+  t: TestContext,
+  environment: Environment,
+): Promise<void> {
   await archiveAllAgents(environment);
   await resetDeniedFixtures(environment);
   const disabled = await execPaseo(environment.container, [
@@ -646,6 +1324,7 @@ async function scenarioDisableEnable(environment: Environment): Promise<void> {
   const disabledStatus = JSON.parse(disabled.stdout) as { status?: unknown; enabled?: unknown };
   assert.equal(disabledStatus.status, "disabled");
   assert.equal(disabledStatus.enabled, false);
+  t.diagnostic(`plugin disable result: ${JSON.stringify(disabledStatus)}`);
 
   try {
     await runDisabledTurn(environment);
@@ -658,7 +1337,14 @@ async function scenarioDisableEnable(environment: Environment): Promise<void> {
       "paseo", "plugin", "reload", "nono-paseo", "--home", DAEMON_HOME, "--json",
     ]);
     assert.equal(reloaded.exitCode, 0, `plugin reload failed: ${reloaded.stderr}`);
-    assert.equal((JSON.parse(reloaded.stdout) as { status?: unknown }).status, "running");
+    const reloadStatus = JSON.parse(reloaded.stdout) as { status?: unknown };
+    assert.equal(reloadStatus.status, "running");
+    t.diagnostic(
+      `plugin enable/reload result: ${JSON.stringify({
+        enable: JSON.parse(enabled.stdout),
+        reload: reloadStatus,
+      })}`,
+    );
   }
 
   await resetDeniedFixtures(environment);
@@ -699,7 +1385,7 @@ async function runReenabledTurn(environment: Environment): Promise<void> {
   assert.equal(server.hasNonoAncestor, true, "the re-enabled OpenCode server has no nono ancestor");
 }
 
-async function scenarioTeardown(environment: Environment): Promise<void> {
+async function scenarioTeardown(t: TestContext, environment: Environment): Promise<void> {
   await archiveAllAgents(environment);
   await waitFor(
     "all dedicated OpenCode servers to close",
@@ -722,6 +1408,14 @@ async function scenarioTeardown(environment: Environment): Promise<void> {
   await stopModelServer(environment.container);
   const processes = await execPaseo(environment.container, ["ps", "-eo", "args"]);
   assert.doesNotMatch(processes.stdout, /opencode serve|nono run|model-server\.mjs/);
+  t.diagnostic(
+    `teardown process tail: ${JSON.stringify(
+      processes.stdout
+        .split("\n")
+        .filter((line) => /opencode|nono|model-server|paseo daemon/.test(line))
+        .map((line) => line.slice(0, 200)),
+    )}`,
+  );
 }
 
 async function archiveAllAgents(environment: Environment): Promise<void> {
@@ -774,9 +1468,21 @@ function toolCallsFrom(entries: readonly TimelineEntry[]): ToolCallResult[] {
     const name = typeof item.name === "string" ? item.name : "";
     const command = typeof detail["command"] === "string" ? detail["command"] : "";
     const output = typeof detail["output"] === "string" ? detail["output"] : "";
-    const exit = typeof metadata["exit"] === "number" ? metadata["exit"] : null;
+    const detailExitCode = typeof detail["exitCode"] === "number" ? detail["exitCode"] : null;
+    const metadataExit = typeof metadata["exit"] === "number" ? metadata["exit"] : null;
     const error = typeof item.error === "string" ? item.error : null;
-    calls.push({ callId, name, command, output, exitCode: exit, error });
+    calls.push({
+      callId,
+      name,
+      command,
+      output,
+      exitCode: metadataExit,
+      detailExitCode,
+      metadataExit,
+      detailKeys: Object.keys(detail).sort(),
+      metadataKeys: Object.keys(metadata).sort(),
+      error,
+    });
   }
   return calls;
 }
@@ -840,6 +1546,7 @@ function parseServerProcess(value: unknown): ServerProcess {
     cmdline: (record["cmdline"] as unknown[]).filter((item): item is string => typeof item === "string"),
     marker: typeof record["marker"] === "string" ? record["marker"] : null,
     agentId: typeof record["agentId"] === "string" ? record["agentId"] : null,
+    opencodeConfig: typeof record["opencodeConfig"] === "string" ? record["opencodeConfig"] : null,
     parents: (record["parents"] as unknown[]).map((parent): ParentProcess => {
       const entry = asRecord(parent);
       return {
@@ -851,6 +1558,15 @@ function parseServerProcess(value: unknown): ServerProcess {
     }),
     hasNonoAncestor: record["hasNonoAncestor"] === true,
   };
+}
+
+function findNonoParent(server: ServerProcess): ParentProcess | undefined {
+  return server.parents.find(
+    (parent) =>
+      parent.comm === "nono" ||
+      (parent.exe !== null && parent.exe.endsWith("/nono")) ||
+      /(^|\/)nono(?:\s|$)/.test(parent.cmd),
+  );
 }
 
 async function findAgentServer(
@@ -893,6 +1609,24 @@ async function pathExists(container: StartedTestContainer, path: string): Promis
   const result = await execPaseo(container, ["node", "--input-type=module", "-e", EXISTS_SCRIPT, path]);
   assert.equal(result.exitCode, 0, `could not inspect ${path}: ${result.stderr}`);
   return result.stdout === "1";
+}
+
+async function removePath(container: StartedTestContainer, path: string): Promise<void> {
+  const result = await execPaseo(container, ["rm", "-f", "--", path]);
+  assert.equal(result.exitCode, 0, `could not remove ${path}: ${result.stderr}`);
+}
+
+async function removePathQuietly(container: StartedTestContainer, path: string): Promise<void> {
+  await removePath(container, path).catch(() => undefined);
+}
+
+async function removePathsQuietly(
+  container: StartedTestContainer,
+  paths: readonly string[],
+): Promise<void> {
+  for (const path of paths) {
+    await removePathQuietly(container, path);
+  }
 }
 
 async function stopModelServer(container: StartedTestContainer): Promise<void> {
@@ -946,6 +1680,10 @@ async function waitFor(
 
 function newToken(label: string): string {
   return `${label}-${randomBytes(6).toString("hex")}`;
+}
+
+function sha256(content: Buffer): string {
+  return createHash("sha256").update(content).digest("hex");
 }
 
 function escapeRegExp(value: string): string {
