@@ -1,3 +1,16 @@
+/**
+ * Deterministic OpenAI-compatible model endpoint for the integration suite.
+ *
+ * Inputs: `POST /v1/chat/completions` requests from the sandboxed OpenCode server. The suite
+ * scripts each turn with a user message containing `PROFILE_APPLICATION_TURN:` and a
+ * base64url-encoded `PROFILE_APPLICATION_PLAN_B64:` JSON plan of shell commands.
+ * Outputs: streaming or non-streaming assistant responses that replay the plan as `shell` tool
+ * calls and finish with `PROFILE_APPLICATION_DONE:<token>`. Every completion request appends one
+ * JSON line to `/work/model-logs/requests.jsonl` with the decoded turn token and offered tool
+ * names, so the suite can scope bridge assertions to the current turn.
+ * Invocation: `node /fixtures/model-server.mjs` inside the disposable container; listens on
+ * 127.0.0.1:45123.
+ */
 import { appendFileSync, mkdirSync } from "node:fs";
 import { createServer } from "node:http";
 
@@ -9,7 +22,6 @@ const TURN_PREFIX = "PROFILE_APPLICATION_TURN:";
 const PLAN_PREFIX = "PROFILE_APPLICATION_PLAN_B64:";
 
 mkdirSync(LOG_DIR, { recursive: true });
-const resultsFile = `${LOG_DIR}/tool-results.jsonl`;
 const requestsFile = `${LOG_DIR}/requests.jsonl`;
 
 function textFromContent(content) {
@@ -28,7 +40,15 @@ function textFromContent(content) {
   return "";
 }
 
-function decodePlan(messages) {
+/**
+ * Finds the most recent user message that carries a scripted turn plan.
+ *
+ * Scans the conversation backwards for `PROFILE_APPLICATION_TURN:` followed by a base64url
+ * `PROFILE_APPLICATION_PLAN_B64:` payload. Returns `{ messageIndex, plan }` for a well-formed
+ * `{ token, commands }` plan, or `null` when no plan is present. The message index tells the
+ * completion how many assistant tool calls already belong to this turn.
+ */
+function decodeScriptedTurnPlan(messages) {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index];
     if (!message || message.role !== "user") continue;
@@ -65,37 +85,19 @@ function toolCallsAfter(messages, messageIndex) {
   return calls;
 }
 
-function logToolResults(messages, decoded) {
-  if (!decoded) return;
-  const { plan } = decoded;
-  for (const message of messages) {
-    if (!message || message.role !== "tool") continue;
-    const toolCallId = typeof message.tool_call_id === "string" ? message.tool_call_id : "";
-    const prefix = `call_${plan.token}_`;
-    if (!toolCallId.startsWith(prefix)) continue;
-    const index = Number(toolCallId.slice(prefix.length));
-    const command = plan.commands[index];
-    if (typeof command !== "string") continue;
-    appendFileSync(
-      resultsFile,
-      `${JSON.stringify({
-        token: plan.token,
-        index,
-        command,
-        toolCallId,
-        content: textFromContent(message.content),
-      })}\n`,
-      "utf8",
-    );
-  }
-}
-
-function completionFor(messages) {
-  const decoded = decodePlan(messages);
+/**
+ * Produces the assistant response that advances a scripted turn.
+ *
+ * Replays `plan.commands` in order: each completion after the plan requests the next command as a
+ * `shell` tool call, advancing by the number of tool calls already present after the plan message.
+ * After the last command it returns `PROFILE_APPLICATION_DONE:<token>`. A request without a plan
+ * gets a static non-plan message.
+ */
+function scriptedCompletion(messages) {
+  const decoded = decodeScriptedTurnPlan(messages);
   if (!decoded) {
     return { text: "fixture model: no profile application turn", toolCall: null };
   }
-  logToolResults(messages, decoded);
   const completedCalls = toolCallsAfter(messages, decoded.messageIndex);
   const command = decoded.plan.commands[completedCalls];
   if (typeof command === "string") {
@@ -248,6 +250,19 @@ function readBody(request) {
   });
 }
 
+function logRequestTools(decoded, tools) {
+  appendFileSync(
+    requestsFile,
+    `${JSON.stringify({
+      token: decoded ? decoded.plan.token : null,
+      tools: Array.isArray(tools)
+        ? tools.map((tool) => tool?.function?.name ?? null)
+        : [],
+    })}\n`,
+    "utf8",
+  );
+}
+
 const server = createServer(async (request, response) => {
   try {
     if (request.method === "GET" && (request.url === "/health" || request.url === "/v1/health")) {
@@ -277,15 +292,8 @@ const server = createServer(async (request, response) => {
         sendJson(response, 400, { error: { message: "messages array is required" } });
         return;
       }
-      appendFileSync(
-        requestsFile,
-        `${JSON.stringify({
-          messages: body.messages.length,
-          tools: Array.isArray(body.tools) ? body.tools.map((tool) => tool?.function?.name ?? null) : [],
-        })}\n`,
-        "utf8",
-      );
-      const completion = completionFor(body.messages);
+      logRequestTools(decodeScriptedTurnPlan(body.messages), body.tools);
+      const completion = scriptedCompletion(body.messages);
       if (body.stream === true) {
         streamCompletion(response, completion);
       } else {

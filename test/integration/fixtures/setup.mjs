@@ -1,3 +1,14 @@
+/**
+ * Prepares the disposable integration fixtures inside the test container.
+ *
+ * Inputs: none; every path is fixed below `/work` and `/home/paseo`.
+ * Effects: creates a linked git worktree at `/work/worktrees/agent`, copies the fixture OpenCode
+ * config into it, symlinks the denied home fixture and `/tmp` into the worktree, writes nonempty
+ * denied home/sibling fixtures, and verifies that the unprivileged test user can read, modify, and
+ * restore those fixtures before any sandbox runs.
+ * Output: one `SETUP_RESULT:<json>` line with the fixture paths, tokens, and unconfined access
+ * checks; exits nonzero if any check fails.
+ */
 import { execFileSync } from "node:child_process";
 import {
   copyFileSync,
