@@ -3,7 +3,8 @@ import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { prepareNonoLaunch } from "../../../src/runtime-security/profile-application/nono.ts";
+import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const usableProfileDescription = JSON.stringify({
@@ -91,8 +92,10 @@ async function withDaemonPath<T>(pathValue: string, operation: () => Promise<T>)
 test("discovering nono on the daemon PATH yields its canonical absolute path", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
     const launch = await withDaemonPath(fixture.binDirectory, () =>
-      prepareNonoLaunch("/tmp"),
+      buildNonoLaunchCommand(scope),
     );
 
     assert.equal(launch[0], await realpath(fixture.executable));
@@ -105,7 +108,9 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
 test("checking the official OpenCode profile runs nono profile show without installing anything", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
-    await withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp"));
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    await withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope));
 
     assert.deepEqual(await readArgumentLog(fixture.argumentLog), [
       "profile",
@@ -120,10 +125,12 @@ test("checking the official OpenCode profile runs nono profile show without inst
 
 test("the OpenCode launch vector keeps each path as one literal argument", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
-  const scope = join(fixture.root, "work tree $draft; & cache");
+  const scopeDirectory = join(fixture.root, "work tree $draft; & cache");
   try {
+    await mkdir(scopeDirectory, { recursive: true });
+    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
     const launch = await withDaemonPath(fixture.binDirectory, () =>
-      prepareNonoLaunch(scope),
+      buildNonoLaunchCommand(scope),
     );
     const executable = await realpath(fixture.executable);
 
@@ -149,8 +156,10 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
 test("a missing nono installation prevents an OpenCode launch", async () => {
   const fixture = await createFixture();
   try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
     await assert.rejects(
-      withDaemonPath(join(fixture.root, "empty-bin"), () => prepareNonoLaunch("/tmp")),
+      withDaemonPath(join(fixture.root, "empty-bin"), () => buildNonoLaunchCommand(scope)),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /nono was not found on the daemon PATH/i);
@@ -169,8 +178,10 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
     exitCode: 1,
   });
   try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
     await assert.rejects(
-      withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp")),
+      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope)),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /nolabs-ai\/opencode/i);
@@ -186,8 +197,10 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
 test("an unparsable profile description prevents an OpenCode launch", async () => {
   const fixture = await createFixture({ stdout: "not json" });
   try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
     await assert.rejects(
-      withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp")),
+      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope)),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /unusable description/i);
@@ -205,8 +218,10 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
     stdout: JSON.stringify({ name: "opencode", description: "OpenCode" }),
   });
   try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
     await assert.rejects(
-      withDaemonPath(fixture.binDirectory, () => prepareNonoLaunch("/tmp")),
+      withDaemonPath(fixture.binDirectory, () => buildNonoLaunchCommand(scope)),
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /unusable description/i);
@@ -225,8 +240,9 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
   });
   const controller = new AbortController();
   try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withDaemonPath(fixture.binDirectory, () =>
-      prepareNonoLaunch("/tmp", { signal: controller.signal }),
+      buildNonoLaunchCommand(scope, { signal: controller.signal }),
     );
     setTimeout(() => controller.abort(), 100);
 
@@ -239,3 +255,9 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
     await fixture.cleanup();
   }
 });
+
+// Compile-time contract: `pnpm run typecheck` must reject an unchecked SDK directory string.
+function assertUncheckedDirectoryStringIsRejected(directory: string): void {
+  // @ts-expect-error Raw directory strings must be validated with resolveDirectoryPath.
+  void buildNonoLaunchCommand(directory);
+}

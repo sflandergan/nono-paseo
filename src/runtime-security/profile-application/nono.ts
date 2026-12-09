@@ -3,20 +3,21 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
+import type { DirectoryPath } from "./directory-path.ts";
 
 const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PROFILE_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
-/** Inputs for preparing a nono launch. */
-export interface PrepareNonoLaunchOptions {
+/** Inputs for building a nono launch command. */
+export interface BuildNonoLaunchCommandOptions {
   /** Aborts the prerequisite check when Paseo cancels the opening. */
   readonly signal?: AbortSignal;
 }
 
 /**
- * Prepares the executable and launch arguments that run an OpenCode harness under nono.
+ * Builds the executable and launch arguments that run an OpenCode harness under nono.
  *
  * The nono executable is discovered on the daemon `PATH` and canonicalized. The installed
  * `nolabs-ai/opencode` profile is inspected without installing anything; a missing executable, a
@@ -24,16 +25,16 @@ export interface PrepareNonoLaunchOptions {
  * The returned argument array passes the workspace scope explicitly and remains bounded by the
  * Paseo hook budget.
  */
-export async function prepareNonoLaunch(
-  scope: string,
-  options: PrepareNonoLaunchOptions = {},
+export async function buildNonoLaunchCommand(
+  scope: DirectoryPath,
+  options: BuildNonoLaunchCommandOptions = {},
 ): Promise<PluginLaunchWrap> {
   const executable = await findNonoExecutable();
   await assertOpenCodeProfileUsable(executable, options.signal);
   return buildNonoArguments(executable, scope);
 }
 
-function buildNonoArguments(executable: string, scope: string): PluginLaunchWrap {
+function buildNonoArguments(executable: string, scope: DirectoryPath): PluginLaunchWrap {
   return [
     executable,
     "run",

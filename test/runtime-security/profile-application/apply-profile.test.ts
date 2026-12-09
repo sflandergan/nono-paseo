@@ -287,6 +287,28 @@ test("an OpenCode agent without a workspace scopes the profile to its requested 
   }
 });
 
+test("a missing requested directory prevents an OpenCode launch", async () => {
+  const fixture = await createLaunchFixture(false);
+  try {
+    await withDaemonPath(fixture.binDirectory, async () => {
+      await assert.rejects(
+        applyProfile(
+          createRequest({ workspaceId: null, cwd: join(fixture.root, "missing") }),
+          createContext(),
+        ),
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /agent working directory/i);
+          assert.match(error.message, /does not exist/i);
+          return true;
+        },
+      );
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("unavailable workspace data prevents an OpenCode launch", async () => {
   const fixture = await createLaunchFixture(false);
   try {

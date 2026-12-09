@@ -1,6 +1,7 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { prepareNonoLaunch } from "./nono.ts";
-import { resolveProfileScope } from "./scope.ts";
+import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
+import { buildNonoLaunchCommand } from "./nono.ts";
+import { resolveWorkspaceScope } from "./scope.ts";
 
 const OPENCODE_PROVIDER = "opencode";
 
@@ -20,9 +21,10 @@ export async function applyProfile(
     return request;
   }
 
-  const workspaceDirectory = await resolveAttachedWorkspaceDirectory(request, context);
-  const scope = await resolveProfileScope(workspaceDirectory, request.cwd);
-  const launch = await prepareNonoLaunch(scope, { signal: context.signal });
+  const workspaceDirectory = await resolveWorkspaceDirectory(request, context);
+  const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
+  const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
+  const launch = await buildNonoLaunchCommand(scope, { signal: context.signal });
 
   if (request.wrap !== undefined) {
     if (!launchWrapsMatch(request.wrap, launch)) {
@@ -37,10 +39,10 @@ export async function applyProfile(
   return { ...request, wrap: launch };
 }
 
-async function resolveAttachedWorkspaceDirectory(
+async function resolveWorkspaceDirectory(
   request: PluginSessionOpenRequest,
   context: PluginHookContext,
-): Promise<string | null> {
+): Promise<DirectoryPath | null> {
   if (request.workspaceId === null) {
     return null;
   }
@@ -53,7 +55,7 @@ async function resolveAttachedWorkspaceDirectory(
         "Refresh the workspace or reopen the agent from a valid workspace directory.",
     );
   }
-  return workspace.workspaceDirectory;
+  return resolveDirectoryPath(workspace.workspaceDirectory, "workspace directory");
 }
 
 function launchWrapsMatch(existing: readonly string[], launch: readonly string[]): boolean {
