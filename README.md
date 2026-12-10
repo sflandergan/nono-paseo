@@ -28,13 +28,13 @@ script (`allowBuilds.esbuild: true`), which the build requires.
 
 ```sh
 pnpm install
-pnpm run build
+pnpm build
 paseo plugin install "$PWD/dist"
 paseo plugin reload nono-paseo
 paseo plugin ls
 ```
 
-`pnpm run build` bundles `src/index.server.ts` into `dist/index.server.ts` and copies
+`pnpm build` bundles `src/index.server.ts` into `dist/index.server.ts` and copies
 `dist/paseo-plugin.json`. `dist/` is generated, holds only those two files, and is the directory
 Paseo installs. Rebuild before installing; the integration suite refuses an artifact older than
 `src/`.
@@ -98,15 +98,9 @@ never creates directories or falls back to an ancestor, `/tmp`, or an unsandboxe
 
 ## Verification
 
-The repository gate runs `pnpm run typecheck`, `pnpm test`, `pnpm run build`, and
-`pnpm test:integration` in that order. The integration gate installs the built artifact into a
-disposable Docker daemon, requires the exact plugin to report `running` after reload and in the
-listing, and exercises a real sandboxed OpenCode turn against that daemon; unavailable Docker or
-kernel enforcement fails the gate rather than becoming a skipped check. See [Testing and
-Verification](docs/TESTING.md) for the gate and [review round 02
-evidence](plans/2026-12-06-opencode-nono-bootstrap/review-rounds/02/evidence.md) for the dated
-compatibility record. Only Docker-on-macOS Linux container behavior is verified; native macOS
-execution is not.
+For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm build`, and
+`pnpm test:integration` in that order. See [Testing and Verification](docs/TESTING.md) for the gate
+and test layout.
 
 ## Issues
 
