@@ -1,79 +1,35 @@
 # Architecture
 
-nono-paseo is a server-only Paseo plugin. It implements profile application for Paseo's built-in
-OpenCode agents: each covered launch runs through [nono](https://nono.sh/) and the official
-`nolabs-ai/opencode` profile, scoped to the agent's workspace or requested directory. Domain
-vocabulary and the context boundary live in the [Runtime Security
+nono-paseo is a server-only Paseo plugin. It contributes one `agent.open.before` hook that routes
+covered OpenCode launches through nono and its official `nolabs-ai/opencode` profile; Paseo starts
+the sandboxed server. Domain vocabulary lives in the [Runtime Security
 context](contexts/runtime-security/CONTEXT.md).
 
 ## Ownership
 
 | Owner | Responsibility |
 |---|---|
-| Paseo | Workspaces and agent identity, provider selection, the `agent.open.before` hook, the dedicated OpenCode server, session and process lifecycle, plugin enable/disable |
-| nono | The official `nolabs-ai/opencode` profile, capability resolution, pack preparation, OS enforcement |
-| nono-paseo | Selecting OpenCode openings, supplying the workspace scope and generated OpenCode runtime directory, checking installed prerequisites, refusing inconsistent launches, surfacing errors |
+| Paseo | Workspaces and agent identity, provider selection, the hook, server and process lifecycle, plugin enable/disable |
+| nono | Profile resolution, pack preparation, OS enforcement |
+| nono-paseo | Selecting covered openings, supplying the workspace scope and generated OpenCode runtime directory, checking prerequisites, refusing inconsistent launches |
 
 ## Hook boundary
 
-`src/index.server.ts` is the host-required server entrypoint. It registers one `agent.open.before`
-hook and returns the registration cleanup, so disabling the plugin removes its contribution.
-
-`applyProfile` in `src/runtime-security/profile-application/apply-profile.ts` is the hook operation.
-It changes only `opencode` openings: it resolves the workspace scope and the generated OpenCode
-runtime directory, then returns the request with the nono launch prefix attached. Other providers
-and every unrelated request field pass through unchanged. An identical existing `wrap` is left in
-place; a different existing `wrap` is refused rather than overwritten.
-
-## Components
-
-Profile application modules live in `src/runtime-security/profile-application/`; other paths are
-repository-relative.
-
-- `src/index.server.ts` — host-required server entrypoint; one `agent.open.before` registration.
-- `apply-profile.ts` — `applyProfile`, the hook operation and request pass-through rules.
-- `scope.ts` — `resolveWorkspaceScope` selects the attached workspace directory or the standalone
-  agent's requested directory and rejects a requested directory outside the workspace.
-- `bridge-directory.ts` — `resolveGeneratedOpenCodeRuntimeDirectory` resolves the generated
-  OpenCode runtime directory beneath the trusted `PASEO_HOME` and refuses missing, relative, or
-  redirected paths.
-- `directory-path.ts` — `DirectoryPath`, `resolveDirectoryPath`, and `isWithinDirectory`; the
-  branded type records canonical validation at construction, not ongoing enforcement.
-- `nono.ts` — `buildNonoLaunchCommand` discovers nono on the daemon `PATH`, checks the installed
-  profile with `nono profile show nolabs-ai/opencode --json`, and constructs the argument array.
-- `scripts/build.mjs` — bundles `src/index.server.ts` into `dist/index.server.ts` with esbuild and
-  copies `paseo-plugin.json`; `dist/` is the generated installable artifact.
-- `test/runtime-security/profile-application/` — unit tests per module; `test/integration/` — the
-  disposable Docker integration suite.
+The server entrypoint registers one hook and returns its cleanup: disabling the plugin removes its
+contribution. Profile application changes only covered openings, attaching the launch prefix and
+leaving other providers and unrelated request fields unchanged. The plugin starts no process and has
+no client runtime.
 
 ## Process and trust boundary
 
-The plugin is trusted, unsandboxed code on the Paseo daemon host. The sandbox covers the OpenCode
-server process Paseo starts through the returned launch prefix and that process's descendants.
-Paseo host tools, plugin-defined host operations, provider probes, catalog discovery, and other
-Paseo orchestration run outside the sandbox.
-
-The effective policy is the official pack's resolved policy plus the plugin's explicit grants:
-recursive read/write for the workspace scope and `/tmp`, and a read-only launch grant for the
-generated OpenCode runtime directory (`<PASEO_HOME>/runtime/opencode`). The read-only launch grant
-is additive: it adds no write access and does not remove access already granted by the workspace,
-`/tmp`, or the pack. Write denial inside that directory therefore holds only when the directory lies
-outside every write-capable grant. `/tmp` and the pack's temporary paths are shared, not private to
-an agent. Credentials reachable through the workspace, `/tmp`, inherited pack grants, or the process
-environment remain readable.
-
-A missing nono executable, an unusable profile, an invalid workspace, Paseo home, or generated
-runtime directory path, a redirected generated subtree, conflicting launch arguments, or sandbox
-startup failure refuses the covered launch. The plugin never widens access, installs software,
-switches providers, or retries unsandboxed. Paseo owns enable/disable and reopening: changes affect
-agents opened afterwards and do not resandbox processes already running. A `running` status alone
-proves neither that prerequisites are usable nor that a launch stayed under nono.
+The plugin is trusted code on the daemon host; the sandbox covers only the OpenCode server launched
+through the returned prefix and its descendants. Paseo host tools, plugin-defined host operations,
+and the rest of Paseo's orchestration are outside it. The plugin adds no write access and never
+retries unsandboxed. Paseo owns enable/disable and reopening, which affect agents opened afterwards.
 
 ## Source and installable artifact
 
-Source lives in `src/` with matching tests under `test/`. `dist/` is generated by `pnpm run build`,
-is not the source of truth, and contains only `index.server.ts` (bundled from the real entrypoint)
-and `paseo-plugin.json` (the copied manifest). The build externalizes host-provided `@getpaseo/*`
-modules. Integration tests copy that artifact into the disposable container and install it as
-`nono-paseo`, so packaging mistakes are exercised. Tests, fixtures, Docker tooling, and development
-dependencies are not part of the artifact.
+`src/` is the source of truth, with capability code under `src/runtime-security/` and matching tests
+under `test/`. `dist/` is generated by the build, contains only the bundled server entrypoint and
+the copied manifest, and is what Paseo installs. Host-provided `@getpaseo/*` modules are
+externalized; tests, fixtures, and build tooling are not part of the artifact.
