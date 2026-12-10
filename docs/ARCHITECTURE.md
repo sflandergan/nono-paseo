@@ -4,7 +4,7 @@ nono-paseo is a server-only Paseo plugin. It implements profile application for 
 OpenCode agents: each covered launch runs through [nono](https://nono.sh/) and the official
 `nolabs-ai/opencode` profile, scoped to the agent's workspace or requested directory. Domain
 vocabulary and the context boundary live in the [Runtime Security
-context](contexts/runtime-security/CONTEXT.md); this document does not redefine its terms.
+context](contexts/runtime-security/CONTEXT.md).
 
 ## Ownership
 
