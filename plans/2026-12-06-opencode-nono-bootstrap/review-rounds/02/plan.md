@@ -328,8 +328,8 @@ the helper is used, and approval to implement or write this plan does not author
 resolving threads.
 
 At handoff, review-owned artifacts under this round are committed on the scoped branch and published
-with the git-publish skill after maintainer review. No empty commit is created when no owned file
-changed.
+with the git-publish skill after final verification, per the implement workflow. No empty commit is
+created when no owned file changed.
 
 ## Supersession and final changed-code audit
 
