@@ -3,7 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
 import { asRecord, execInContainer } from "./commands.ts";
-import { WORKTREE } from "./fixture-worktree.ts";
+import { GIT_COMMON_DIRECTORY, GIT_DIRECTORY, WORKTREE } from "./fixture-worktree.ts";
 import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
 import {
   OPENCODE_RUNTIME_DIRECTORY,
@@ -96,17 +96,20 @@ function expandHome(path: string): string {
 }
 
 /**
- * Asserts that the captured launch grants keep the OpenCode runtime directory read-only:
- * exactly one `--read` grant for it, and no write grant that contains it.
+ * Asserts that the captured launch grants keep the OpenCode runtime directory and the linked
+ * worktree's git directories read-only: read grants for exactly those three directories, in
+ * launch order, and no write grant that contains any of them.
  */
 export function assertLaunchGrants(
   grants: LaunchGrants,
   probe: PaseoPluginAssetProbe,
 ): void {
+  const readOnlyDirectories = [probe.runtimeDirectory, GIT_DIRECTORY, GIT_COMMON_DIRECTORY];
   assert.deepEqual(
     grants.readOnlyLaunchGrants,
-    [probe.runtimeDirectory],
-    `the launch must add exactly one read-only grant for the OpenCode runtime directory: ${grants.command}`,
+    readOnlyDirectories,
+    `the launch must add read-only grants for the OpenCode runtime directory, the git directory, ` +
+      `and the git common directory: ${grants.command}`,
   );
   assert.deepEqual(
     grants.writeGrants,
@@ -114,11 +117,13 @@ export function assertLaunchGrants(
     `unexpected write grants: ${grants.command}`,
   );
   for (const writeGrant of grants.writeGrants) {
-    assert.equal(
-      isPathWithin(writeGrant, probe.runtimeDirectory),
-      false,
-      `the OpenCode runtime directory overlaps the write grant ${writeGrant}`,
-    );
+    for (const readOnlyDirectory of readOnlyDirectories) {
+      assert.equal(
+        isPathWithin(writeGrant, readOnlyDirectory),
+        false,
+        `the read-only directory ${readOnlyDirectory} overlaps the write grant ${writeGrant}`,
+      );
+    }
   }
   assert.equal(probe.runtimeDirectory, OPENCODE_RUNTIME_DIRECTORY);
 }
