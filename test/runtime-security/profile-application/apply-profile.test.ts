@@ -154,6 +154,32 @@ function directoriesAfterFlag(wrap: readonly string[], flag: string): string[] {
   return directories;
 }
 
+async function createLinkedWorktreeScope(root: string): Promise<{
+  readonly scopePath: string;
+  readonly canonicalScope: string;
+  readonly gitDirectory: string;
+  readonly gitCommonDirectory: string;
+}> {
+  const mainRepository = join(root, "git-main");
+  const gitCommonDirectory = join(mainRepository, ".git");
+  const gitDirectory = join(gitCommonDirectory, "worktrees", "agent");
+  const scopePath = join(root, "git-agent");
+  await mkdir(join(gitCommonDirectory, "objects"), { recursive: true });
+  await mkdir(join(gitCommonDirectory, "refs"), { recursive: true });
+  await mkdir(gitDirectory, { recursive: true });
+  await mkdir(scopePath, { recursive: true });
+  await writeFile(join(scopePath, ".git"), `gitdir: ${gitDirectory}\n`, "utf8");
+  await writeFile(join(gitDirectory, "HEAD"), "ref: refs/heads/agent\n", "utf8");
+  await writeFile(join(gitDirectory, "gitdir"), `${join(scopePath, ".git")}\n`, "utf8");
+  await writeFile(join(gitDirectory, "commondir"), "../..\n", "utf8");
+  return {
+    scopePath,
+    canonicalScope: await realpath(scopePath),
+    gitDirectory: await realpath(gitDirectory),
+    gitCommonDirectory: await realpath(gitCommonDirectory),
+  };
+}
+
 function assertUnrelatedFieldsPreserved(
   result: PluginSessionOpenRequest,
   request: PluginSessionOpenRequest,
@@ -509,6 +535,51 @@ test("applying the profile preserves unrelated launch settings", async () => {
     assert.ok(result.wrap);
     assertUnrelatedFieldsPreserved(result, request);
     assert.equal(request.wrap, undefined);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a linked worktree workspace launches with its git directories read-only", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const worktree = await createLinkedWorktreeScope(fixture.root);
+
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(
+        createRequest({ workspaceId: "workspace-1", cwd: worktree.scopePath }),
+        createContext({ directory: worktree.scopePath }),
+      ),
+    );
+
+    assert.ok(result.wrap);
+    assert.deepEqual(readDirectories(result.wrap), [
+      fixture.openCodeRuntimeDirectory,
+      worktree.gitDirectory,
+      worktree.gitCommonDirectory,
+    ]);
+    assert.deepEqual(allowedDirectories(result.wrap), [worktree.canonicalScope, "/tmp"]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a malformed git file launches without git grants", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const worktree = await createLinkedWorktreeScope(fixture.root);
+    await writeFile(join(worktree.scopePath, ".git"), "broken pointer\n", "utf8");
+
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(
+        createRequest({ workspaceId: null, cwd: worktree.scopePath }),
+        createContext({ failOnWorkspaceAccess: true }),
+      ),
+    );
+
+    assert.ok(result.wrap);
+    assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
+    assert.deepEqual(allowedDirectories(result.wrap), [worktree.canonicalScope, "/tmp"]);
   } finally {
     await fixture.cleanup();
   }

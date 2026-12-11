@@ -84,6 +84,18 @@ async function createOpenCodeRuntimeDirectory(root: string): Promise<DirectoryPa
   return resolveDirectoryPath(openCodeRuntimeDirectory, "OpenCode runtime directory");
 }
 
+async function createGitReadDirectories(root: string): Promise<readonly DirectoryPath[]> {
+  const gitDirectory = join(root, "main repo $draft; & cache", ".git", "worktrees", "agent");
+  const gitCommonDirectory = join(root, "main repo $draft; & cache", ".git");
+  await mkdir(gitDirectory, { recursive: true });
+  await mkdir(join(gitCommonDirectory, "objects"), { recursive: true });
+  await mkdir(join(gitCommonDirectory, "refs"), { recursive: true });
+  return [
+    await resolveDirectoryPath(gitDirectory, "git directory"),
+    await resolveDirectoryPath(gitCommonDirectory, "git common directory"),
+  ];
+}
+
 async function readArgumentLog(path: string): Promise<string[]> {
   const contents = await readFile(path, "utf8");
   return contents.trimEnd().split("\n");
@@ -215,7 +227,9 @@ function buildExpectedLaunchVector(
   executable: string,
   scope: DirectoryPath,
   openCodeRuntimeDirectory: DirectoryPath,
+  gitReadDirectories: readonly DirectoryPath[] = [],
 ): readonly string[] {
+  const gitReads = gitReadDirectories.flatMap((directory) => ["--read", directory]);
   return [
     executable,
     "run",
@@ -230,6 +244,7 @@ function buildExpectedLaunchVector(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
+    ...gitReads,
     "--",
   ];
 }
@@ -308,6 +323,72 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
       "/tmp",
       fixture.openCodeRuntimeDirectory,
     ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a linked worktree launch grants its git directories read-only", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scopeDirectory = join(fixture.root, "workspace");
+    await mkdir(scopeDirectory, { recursive: true });
+    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
+    const gitReadDirectories = await createGitReadDirectories(fixture.root);
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitReadDirectories,
+      }),
+    );
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+        gitReadDirectories,
+      ),
+    );
+    assert.deepEqual(grantedDirectories(launch), [
+      scope,
+      "/tmp",
+      fixture.openCodeRuntimeDirectory,
+      ...gitReadDirectories,
+    ]);
+    for (const directory of gitReadDirectories) {
+      assert.equal(launch[launch.indexOf(directory) - 1], "--read");
+    }
+    assert.equal(launch.includes("--write"), false);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a workspace without git directories keeps the launch vector unchanged", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitReadDirectories: [],
+      }),
+    );
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+      ),
+    );
   } finally {
     await fixture.cleanup();
   }
@@ -611,5 +692,14 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     scope: directory as DirectoryPath,
     // @ts-expect-error Raw OpenCode runtime directory strings must be validated with resolveDirectoryPath.
     openCodeRuntimeDirectory: directory,
+  });
+}
+
+function assertUncheckedGitReadDirectoryStringIsRejected(directory: string): void {
+  void buildNonoLaunchCommand({
+    scope: directory as DirectoryPath,
+    openCodeRuntimeDirectory: directory as DirectoryPath,
+    // @ts-expect-error Raw git read directory strings must be validated with resolveDirectoryPath.
+    gitReadDirectories: [directory],
   });
 }
