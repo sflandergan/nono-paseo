@@ -43,7 +43,7 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
     scenarioPaseoOpenCodePluginReadOnly(t, environment, agent, marker));
   await runStep(t, "reopening an agent preserves filesystem restrictions", () =>
     scenarioReopen(t, environment, agent, marker));
-  await runStep(t, "a missing nono pack prevents an OpenCode launch", () =>
+  await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
     scenarioMissingNonoPack(t, environment, agent));
   await runStep(t, "disabling the plugin removes profile application and re-enabling restores it", () =>
     scenarioDisableEnable(t, environment));

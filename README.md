@@ -5,20 +5,26 @@ A [Paseo](https://paseo.sh/) server plugin that runs Paseo's built-in OpenCode a
 
 ## Prerequisites
 
-All prerequisites are host-provided and installed by you; the plugin only checks them:
+You install these host prerequisites; the plugin resolves and checks them:
 
 - A Paseo installation that satisfies the bundled manifest's requirements.
 - A `nono` executable on the Paseo daemon's `PATH`; the plugin resolves it there.
-- The official OpenCode pack: `nono pull nolabs-ai/opencode`.
 - An OpenCode binary available to Paseo's built-in OpenCode provider.
 
-Installing the pack is trusted host setup, not sandboxed operation. `nono pull` fetches the pack, and
-the pack's installation and preparation can run hooks and add OpenCode plugin/skill wiring in user
-configuration. Review the upstream pack before installing it. The plugin only checks that the pack
-is installed and resolves.
+The official `nolabs-ai/opencode` pack does not need a separate setup step. On the first covered
+OpenCode launch where the profile is missing, the plugin runs a full
+`nono pull nolabs-ai/opencode` and rechecks before starting the agent. It does not update an
+already installed pack.
 
-When a prerequisite is missing, the plugin refuses the covered launch and reports the failed check
-with a corrective action.
+Enabling the plugin therefore authorizes a trusted host operation: `nono pull` fetches the signed
+pack, and its installation and preparation can run hooks and add OpenCode plugin/skill wiring in
+user configuration. Review the upstream pack before the first covered launch. The decision to
+bootstrap it automatically is recorded in
+[ADR 0001](docs/adr/0001-automatic-official-pack-bootstrap.md).
+
+A missing `nono` executable, a failed pull or recheck, or another unusable prerequisite refuses the
+covered launch and reports the failed check with a corrective action. The plugin never installs
+nono or OpenCode or retries unsandboxed.
 
 ## Build and install
 

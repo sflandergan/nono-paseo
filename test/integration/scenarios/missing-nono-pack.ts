@@ -9,18 +9,19 @@ import {
 import {
   asRecord,
   execInContainer,
+  waitFor,
   withTimeout,
 } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
 import {
-  hasNonoProcess,
-  inspectServers,
+  findAgentServer,
+  findNonoParent,
   waitForNoNonoServers,
 } from "../support/opencode-server-processes.ts";
 
 /**
- * Removes the official pack and proves a covered launch fails without starting a replacement
- * server or leaving a nono process, then restores the pack that was installed before removal.
+ * Removes the official pack and proves the first covered launch pulls it automatically and still
+ * starts the dedicated server under nono, then restores the pack version installed before removal.
  */
 export async function scenarioMissingNonoPack(
   t: TestContext,
@@ -32,9 +33,6 @@ export async function scenarioMissingNonoPack(
     environment.container,
     "the enabled runtime to release its nono server",
   );
-  const beforePids = (await inspectServers(environment.container))
-    .map((server) => server.pid)
-    .sort();
   const packVersion = await readInstalledPackVersion(
     environment.container,
     "nolabs-ai/opencode",
@@ -44,22 +42,76 @@ export async function scenarioMissingNonoPack(
       "nono", "remove", "nolabs-ai/opencode",
     ]);
     assert.equal(removed.exitCode, 0, `could not remove the pack: ${removed.stderr}`);
-    const error = await createAgentExpectingMissingPackFailure(environment, "missing-pack");
-    assertMissingPackError(error);
-    await assertNoReplacementServer(environment, beforePids);
-    t.diagnostic(
-      `missing-pack refusal: ${JSON.stringify({
-        message: error.message.slice(0, 1_000),
-        serverPidsBefore: beforePids,
-        serverPidsAfter: (await inspectServers(environment.container))
-          .map((server) => server.pid)
-          .sort(),
-        nonoProcessAfter: false,
-      })}`,
+    const beforePull = await execInContainer(environment.container, [
+      "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+    ]);
+    assert.notEqual(beforePull.exitCode, 0, "the pack was not removed before the covered launch");
+
+    const bootstrapped = await withTimeout(
+      createAgent(environment, "auto-pulled-pack", "automatic pack pull"),
+      60_000,
+      "automatic pack pull agent creation",
+    );
+    await assertAutomaticPullLaunch(t, environment, bootstrapped);
+    await archiveAgent(environment, bootstrapped.id);
+    await waitForNoNonoServers(
+      environment.container,
+      "the bootstrapped runtime to release its nono server",
     );
   } finally {
     await restoreOpenCodePack(environment.container, packVersion);
   }
+}
+
+async function assertAutomaticPullLaunch(
+  t: TestContext,
+  environment: Environment,
+  bootstrapped: PaseoAgentHandle,
+): Promise<void> {
+  await waitFor(
+    "the OpenCode server started after the automatic pack pull",
+    async () => {
+      try {
+        const server = await findAgentServer(
+          environment.container,
+          "auto-pulled-pack",
+          bootstrapped.id,
+        );
+        return server.hasNonoAncestor;
+      } catch {
+        return false;
+      }
+    },
+  );
+  const server = await findAgentServer(
+    environment.container,
+    "auto-pulled-pack",
+    bootstrapped.id,
+  );
+  const nono = findNonoParent(server);
+  assert.ok(nono, "the bootstrapped server has no nono parent");
+  assert.match(nono.cmd, /--profile nolabs-ai\/opencode/);
+  assert.ok(
+    await isPackInstalled(environment.container),
+    "a covered launch succeeded without restoring the official pack",
+  );
+  t.diagnostic(
+    `automatic pack pull: ${JSON.stringify({
+      restoredVersion: await readInstalledPackVersion(
+        environment.container,
+        "nolabs-ai/opencode",
+      ),
+      serverPid: server.pid,
+      nonoCommand: nono.cmd,
+    })}`,
+  );
+}
+
+async function isPackInstalled(container: StartedTestContainer): Promise<boolean> {
+  const shown = await execInContainer(container, [
+    "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+  ]);
+  return shown.exitCode === 0;
 }
 
 async function readInstalledPackVersion(
@@ -81,63 +133,16 @@ async function readInstalledPackVersion(
   return version;
 }
 
-async function assertNoReplacementServer(
-  environment: Environment,
-  beforePids: readonly number[],
-): Promise<void> {
-  const after = await inspectServers(environment.container);
-  assert.deepEqual(
-    after.map((server) => server.pid).sort(),
-    [...beforePids],
-    "a failed covered launch started a replacement OpenCode server",
-  );
-  assert.equal(after.some((server) => server.marker === "missing-pack"), false);
-  assert.equal(await hasNonoProcess(environment.container), false);
-}
-
 async function restoreOpenCodePack(
   container: StartedTestContainer,
   version: string,
 ): Promise<void> {
   const restored = await execInContainer(container, [
-    "nono", "pull", `nolabs-ai/opencode@${version}`,
+    "nono", "pull", `nolabs-ai/opencode@${version}`, "--force",
   ]);
   assert.equal(restored.exitCode, 0, `could not restore the pack: ${restored.stderr}`);
   const shown = await execInContainer(container, [
     "nono", "profile", "show", "nolabs-ai/opencode", "--json",
   ]);
   assert.equal(shown.exitCode, 0, `restored pack is unusable: ${shown.stderr}`);
-}
-
-function assertMissingPackError(error: Error): void {
-  assert.match(error.message, /Plugin nono-paseo agent\.open\.before failed/);
-  assert.match(
-    error.message,
-    /The official nono OpenCode profile "nolabs-ai\/opencode" is unavailable/,
-  );
-  assert.match(error.message, /nono: Profile not found: nolabs-ai\/opencode/);
-  assert.match(error.message, /nono pull nolabs-ai\/opencode/);
-  assert.doesNotMatch(error.message, /did not activate|timed out for|timed out after/i);
-}
-
-async function createAgentExpectingMissingPackFailure(
-  environment: Environment,
-  marker: string,
-): Promise<Error> {
-  let failure: unknown = null;
-  try {
-    const agent = await withTimeout(
-      createAgent(environment, marker, "missing pack attempt"),
-      60_000,
-      "missing-pack agent creation",
-    );
-    await archiveAgent(environment, agent.id);
-  } catch (error) {
-    failure = error;
-  }
-  assert.ok(
-    failure instanceof Error,
-    "agent creation unexpectedly succeeded without the official pack",
-  );
-  return failure;
 }

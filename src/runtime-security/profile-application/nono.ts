@@ -7,8 +7,10 @@ import type { DirectoryPath } from "./directory-path.ts";
 
 const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
+const HOOK_BUDGET_MS = 30_000;
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
-const PROFILE_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+const PACK_PULL_TIMEOUT_MS = 20_000;
+const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /** The validated directories that bound a nono launch. */
 export interface BuildNonoLaunchCommandInput {
@@ -24,21 +26,36 @@ export interface BuildNonoLaunchCommandOptions {
   readonly signal?: AbortSignal;
 }
 
+interface NonoOutput {
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+type ProfileInspection =
+  | { readonly status: "usable" }
+  | { readonly status: "missing" }
+  | { readonly status: "unusable"; readonly error: Error };
+
+/** One pull in progress, shared by concurrent covered openings. */
+let packPull: Promise<void> | undefined;
+
 /**
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
  *
  * The nono executable is discovered on the daemon `PATH` and canonicalized. The installed
- * `nolabs-ai/opencode` profile is inspected with `nono profile show`; a missing executable, a
- * failed check, or an unusable profile description refuses the launch with a corrective action.
- * The returned argument array passes the workspace scope and OpenCode runtime directory
- * explicitly, each as one literal argument, and remains bounded by the Paseo hook budget.
+ * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing,
+ * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
+ * pull, or an unusable profile description refuses the launch with a corrective action. The
+ * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
+ * each as one literal argument, and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
   options: BuildNonoLaunchCommandOptions = {},
 ): Promise<PluginLaunchWrap> {
   const executable = await findNonoExecutable();
-  await assertOpenCodeProfileUsable(executable, options.signal);
+  const deadline = Date.now() + HOOK_BUDGET_MS;
+  await ensureOpenCodePack(executable, options.signal, deadline);
   return buildNonoArguments(executable, input);
 }
 
@@ -87,55 +104,188 @@ async function findNonoExecutable(): Promise<string> {
   );
 }
 
-async function assertOpenCodeProfileUsable(
+async function ensureOpenCodePack(
   executable: string,
   signal: AbortSignal | undefined,
+  deadline: number,
 ): Promise<void> {
-  let stdout: string;
+  const beforePull = await inspectOpenCodeProfile(executable, signal, deadline);
+  if (beforePull.status === "usable") {
+    return;
+  }
+  if (beforePull.status === "unusable") {
+    throw beforePull.error;
+  }
+
+  await pullOpenCodePackOnce(executable, signal, deadline);
+  const afterPull = await inspectOpenCodeProfile(executable, signal, deadline);
+  if (afterPull.status === "usable") {
+    return;
+  }
+  if (afterPull.status === "unusable") {
+    throw new Error(
+      `The official nono OpenCode profile "${OPENCODE_PACK}" is unusable after the automatic ` +
+        `pull: ${afterPull.error.message}`,
+    );
+  }
+  throw new Error(
+    `nono still cannot find the official OpenCode pack "${OPENCODE_PACK}" after pulling it. ` +
+      `Inspect it with "nono profile show ${OPENCODE_PACK} --json" and repair it manually with ` +
+      `"nono pull ${OPENCODE_PACK}", then retry.`,
+  );
+}
+
+async function inspectOpenCodeProfile(
+  executable: string,
+  signal: AbortSignal | undefined,
+  deadline: number,
+): Promise<ProfileInspection> {
+  const timeout = remainingTimeout(PROFILE_CHECK_TIMEOUT_MS, deadline);
+  let output: NonoOutput;
   try {
-    stdout = await runNono(executable, ["profile", "show", OPENCODE_PACK, "--json"], signal);
+    output = await runNono(
+      executable,
+      ["profile", "show", OPENCODE_PACK, "--json"],
+      signal,
+      timeout,
+    );
+  } catch (error) {
+    if (signal?.aborted || isAbortError(error)) {
+      throw error;
+    }
+    if (isMissingPackMessage((error as Error & { stderr?: unknown }).stderr)) {
+      return { status: "missing" };
+    }
+    return { status: "unusable", error: profileUnavailableError(error) };
+  }
+
+  const problem = describeProfileProblem(output.stdout);
+  if (problem !== null) {
+    return { status: "unusable", error: profileDescriptionError(problem) };
+  }
+  return { status: "usable" };
+}
+
+function profileUnavailableError(error: unknown): Error {
+  return new Error(
+    `The official nono OpenCode profile "${OPENCODE_PACK}" is unavailable: ` +
+      `${describeCommandFailure(error)}. Install or repair the official pack with ` +
+      `"nono pull ${OPENCODE_PACK}" and retry.`,
+  );
+}
+
+function profileDescriptionError(problem: string): Error {
+  return new Error(
+    `nono returned an unusable description of the official OpenCode profile ` +
+      `"${OPENCODE_PACK}": ${problem}. Install or repair the official pack with ` +
+      `"nono pull ${OPENCODE_PACK}" and retry.`,
+  );
+}
+
+function isMissingPackMessage(stderr: unknown): boolean {
+  return (
+    typeof stderr === "string" &&
+    /profile not found/i.test(stderr) &&
+    stderr.includes(OPENCODE_PACK)
+  );
+}
+
+function pullOpenCodePackOnce(
+  executable: string,
+  signal: AbortSignal | undefined,
+  deadline: number,
+): Promise<void> {
+  packPull ??= runPackPull(executable, signal, deadline).finally(() => {
+    packPull = undefined;
+  });
+  return awaitPull(packPull, signal);
+}
+
+async function runPackPull(
+  executable: string,
+  signal: AbortSignal | undefined,
+  deadline: number,
+): Promise<void> {
+  signal?.throwIfAborted();
+  const timeout = remainingTimeout(PACK_PULL_TIMEOUT_MS, deadline);
+  try {
+    await runNono(executable, ["pull", OPENCODE_PACK], signal, timeout);
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) {
       throw error;
     }
     throw new Error(
-      `The official nono OpenCode profile "${OPENCODE_PACK}" is unavailable: ` +
-        `${describeCommandFailure(error)}. Install or repair the official pack with ` +
-        `"nono pull ${OPENCODE_PACK}" and retry.`,
+      `The automatic pull of the official OpenCode pack "${OPENCODE_PACK}" failed: ` +
+        `${describeCommandFailure(error)}. Check the registry connection and install or repair ` +
+        `the pack manually with "nono pull ${OPENCODE_PACK}", then retry.`,
     );
   }
+}
 
-  const problem = describeProfileProblem(stdout);
-  if (problem !== null) {
+function awaitPull(pull: Promise<void>, signal: AbortSignal | undefined): Promise<void> {
+  if (signal === undefined) {
+    return pull;
+  }
+  if (signal.aborted) {
+    return Promise.reject(createAbortError());
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(createAbortError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    void pull.then(
+      () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function createAbortError(): Error {
+  const error = new Error("The operation was aborted");
+  error.name = "AbortError";
+  return error;
+}
+
+function remainingTimeout(maximum: number, deadline: number): number {
+  const remaining = deadline - Date.now();
+  if (remaining <= 0) {
     throw new Error(
-      `nono returned an unusable description of the official OpenCode profile ` +
-        `"${OPENCODE_PACK}": ${problem}. Install or repair the official pack with ` +
-        `"nono pull ${OPENCODE_PACK}" and retry.`,
+      "The nono prerequisite check exceeded Paseo's 30-second hook budget. Retry the opening.",
     );
   }
+  return Math.min(maximum, remaining);
 }
 
 function runNono(
   executable: string,
   args: readonly string[],
   signal: AbortSignal | undefined,
-): Promise<string> {
+  timeout: number,
+): Promise<NonoOutput> {
   return new Promise((resolve, reject) => {
     execFile(
       executable,
       [...args],
       {
         encoding: "utf8",
-        timeout: PROFILE_CHECK_TIMEOUT_MS,
-        maxBuffer: PROFILE_OUTPUT_LIMIT_BYTES,
+        timeout,
+        maxBuffer: NONO_OUTPUT_LIMIT_BYTES,
         signal,
       },
-      (error, stdout) => {
+      (error, stdout, stderr) => {
         if (error) {
+          if (typeof (error as Error & { stderr?: unknown }).stderr !== "string") {
+            (error as Error & { stderr?: string }).stderr = stderr;
+          }
           reject(error);
           return;
         }
-        resolve(stdout);
+        resolve({ stdout, stderr });
       },
     );
   });

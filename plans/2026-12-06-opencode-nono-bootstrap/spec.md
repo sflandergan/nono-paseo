@@ -3,7 +3,9 @@
 Status: Initial design reviewed on 2026-12-06; F02 design amendment approved on 2026-12-09.
 Implementation is complete, and review round 01 passed ordinary daemon-home acceptance with the
 approved generated-bridge read grant on 2026-12-09. The earlier blocked run remains recorded in that
-round's evidence.
+round's evidence. On 2026-12-11 the maintainer approved R28: the plugin now pulls the official
+OpenCode pack automatically on the first covered launch when it is missing, replacing the
+user-installed prerequisite and fail-closed refusal for that case.
 This is a specification, not an implementation plan.
 
 ## Goal
@@ -29,7 +31,9 @@ read grant is additive; it does not remove write access supplied by another gran
 - Automatically granting external Git-worktree metadata, dependency stores, the whole daemon
   home, or other paths when project commands fail.
 - Installing or relocating Paseo's bridge, or modifying global OpenCode configuration.
-- Automatic installation or updates of nono, OpenCode, or nono packs.
+- Automatic installation or updates of nono or OpenCode, or automatic updates of an already
+  installed nono pack. Pulling the missing official OpenCode pack on first use is in scope; see
+  [Automatic official pack bootstrap](#automatic-official-pack-bootstrap).
 - Linux VM fallback infrastructure, a broad platform test matrix, npm publication, or
   submission to the Paseo registry.
 
@@ -90,12 +94,14 @@ ungranted target; the plugin does not implement filesystem interception.
 ### nono integration
 
 Use the fully qualified official pack `nolabs-ai/opencode`, not a new local copy of its policy.
-The initial tested pack release is `0.4.2`. Users install and update nono, OpenCode, and the
-pack themselves. Document the versions tested together and pin them in integration tests.
+The initial tested pack release is `0.4.2`. Users install and update nono and OpenCode
+themselves. When the official pack is missing, the plugin pulls the unversioned
+`nolabs-ai/opencode` reference on the first covered launch; it never updates an installed pack.
+Document the versions tested together and pin them in integration tests.
 Check prerequisite availability and whether the installed profile can be used, but do not
 reject an installation solely because its version differs from the tested baseline.
 Automatic upgrades of the tested baseline through GitHub Actions are later work; they do not
-make the plugin an installer or updater on the daemon host.
+make the plugin an installer or updater of nono or OpenCode on the daemon host.
 
 Discover the installed nono executable through the daemon's `PATH` and resolve it to an
 absolute path, as required by [Paseo's launch contract](https://paseo.sh/docs/plugins/hooks.md#launch-wraps).
@@ -144,6 +150,26 @@ Add recursive read/write access to the workspace scope and `/tmp` itself, not a 
 glob of existing temporary files. Retain the official pack's other grants and environment
 behavior, including its current temporary-directory settings. Do not claim per-agent temporary
 isolation: the pack's own temporary path is shared per user, and v1 explicitly permits `/tmp`.
+
+### Automatic official pack bootstrap
+
+The official pack is the one host-side installation the plugin performs. Trust remains with the
+operator's installed nono and its signed registry pack: a full `nono pull nolabs-ai/opencode` runs
+the pack's normal installation and may add OpenCode plugin/skill wiring in user configuration.
+Document that consequence; do not use `--fetch-only` or modify global configuration directly.
+
+Inspect the installed profile first with `nono profile show nolabs-ai/opencode --json`. Pull only
+when that command reports a missing `nolabs-ai/opencode` profile, then inspect it again. An
+installed profile, including one whose description is unusable, is never pulled or updated. Run
+one pull for concurrent covered openings and complete the check inside Paseo's 30-second hook
+budget, using the opening's abort signal for the pull as well as the inspections. The pull uses
+the same canonical executable discovered on the daemon `PATH` and an argument array, not a shell
+command.
+
+A failed pull, a still-missing profile, or an unusable profile after the pull refuses the covered
+launch with the failed operation, the nono diagnostic, and a manual `nono pull nolabs-ai/opencode`
+repair action. Never retry unsandboxed, install a different pack, or widen access to recover from a
+bootstrap failure. Reopening retries the inspection and can pull again while the pack is missing.
 
 ### Generated OpenCode bridge access
 
@@ -196,8 +222,9 @@ relocation field. Paseo's pre-existing managed bridge in OpenCode configuration 
 fresh-install prerequisite or a workaround this plugin installs. No new dependency, private
 Paseo import, installer, or global configuration mutation is introduced.
 
-R28's installation-responsibility reconsideration remains a separate open design item. Until
-separately approved, the current user-installed prerequisite and fail-closed behavior stays.
+R28's installation-responsibility reconsideration was approved on 2026-12-11: the first covered
+launch pulls the missing official pack as described above. Only that bootstrap is authorized;
+nono, OpenCode, pack updates, and global configuration changes remain outside this feature.
 
 ### OpenCode configuration compatibility
 
@@ -281,8 +308,8 @@ adapter frameworks, empty future-feature directories, extra distributable packag
 1. Paseo opens an agent and invokes the hook.
 2. The hook returns unchanged for providers other than built-in OpenCode.
 3. For OpenCode, obtain the applicable workspace scope, canonicalize and validate paths,
-   resolve the trusted daemon-home bridge directory, and check the installed prerequisites
-   without downloading or installing anything.
+   resolve the trusted daemon-home bridge directory, and check the installed prerequisites,
+   pulling the missing official pack once before rechecking.
 4. Construct `run --silent --profile nolabs-ai/opencode --workdir ROOT --allow ROOT
    --allow /tmp --read BRIDGE --` behind the absolute nono executable, using separate arguments. Return
    those arguments through the SDK field without changing read-only launch fields.
@@ -299,7 +326,8 @@ adapter frameworks, empty future-feature directories, extra distributable packag
   workspace/daemon-home/bridge path, redirected generated subtree, incompatible server
   configuration, conflicting launch arguments, or sandbox startup failure prevents the covered launch.
 - Errors identify the failed prerequisite or operation and provide a safe corrective action.
-  Do not silently widen access, install software, switch providers, or retry unsandboxed.
+  Do not silently widen access, install nono or OpenCode, update an installed pack, switch
+  providers, or retry unsandboxed. The authorized automatic pull is reported when it fails.
 - Preserve unrelated launch configuration and environment. Do not introduce credential
   filtering or proxy configuration under the guise of this filesystem-integration feature.
 - Use Paseo's existing plugin disable/enable controls. Disabling does not uninstall the
@@ -329,8 +357,11 @@ Use the repository's Node test runner and TDD. Cover:
   exist. Validate only the generated parent, not a future digest.
 - The exact launch vector includes a separate `--read BRIDGE`, never an additional daemon-home
   `--allow`. Keep the exact vector assertion at the nono owning layer.
-- Missing or unusable prerequisites and contextual errors, without downloads or rejection
-  solely for a version differing from the documented tested baseline.
+- Missing or unusable prerequisites and contextual errors, including a failed automatic pull,
+  without rejection solely for a version differing from the documented tested baseline.
+- Automatic pack bootstrap: a missing pack is pulled once and rechecked before launch, an
+  installed pack is not pulled, concurrent openings share one pull, an unusable profile is not
+  pulled, and cancellation stops the check. Bound the whole check by the hook budget.
 - Preservation of unrelated request fields. Verify registration cleanup through the installed
   plugin's disable/re-enable lifecycle below rather than a separate entrypoint-forwarding test.
 
@@ -368,7 +399,9 @@ Required observations:
 5. Confirm the OpenCode server is actually launched through nono and does not reuse an
    unsandboxed shared service.
 6. Close/reopen or resume the agent and repeat an enforcement assertion.
-7. A broken prerequisite fails a covered launch without creating a replacement running without nono.
+7. A broken prerequisite still fails a covered launch without creating a replacement running
+   without nono; the specific missing-pack case instead proves the automatic pull restores the
+   official pack and the launch proceeds under nono.
 8. Disable the plugin without uninstalling it; a subsequent launch no longer has this
    profile application, demonstrating that its contribution was removed. Re-enable and verify
    profile application returns.
@@ -412,8 +445,9 @@ lifecycle; no process already executing is retroactively resandboxed.
 - Document tested versions, Linux Docker requirements, current macOS expectations,
   effective filesystem access, and the difference between sandboxed harness execution and
   whole-workspace containment.
-- Explain the trust of upstream pack preparation and global plugin/skill wiring before the
-  user installs the pack. The plugin itself does not perform that setup automatically.
+- Explain the trust of upstream pack preparation and global plugin/skill wiring: if the pack is
+  missing, the plugin performs that setup automatically on the first covered launch by running a
+  full `nono pull`. It never installs nono or OpenCode or updates an installed pack.
 - State that enabling affects existing agents through Paseo's reopen behavior; it does not
   retroactively sandbox processes already executing.
 - Preserve the current repository verification conventions; do not implement the deferred
@@ -433,8 +467,9 @@ optional future work:
   prefix, the process enforcement boundary, and source versus installable artifact structure.
   Remove implementation instructions; keep the description structural and minimal, and leave
   volatile acceptance facts in the evidence artifact.
-- Rewrite `README.md` to lead with the initial OpenCode-only plugin release, user-installed
-  prerequisites, tested compatibility, setup, effective filesystem grants, and exclusions.
+- Rewrite `README.md` to lead with the initial OpenCode-only plugin release, user-installed nono
+  and OpenCode prerequisites, automatic first-use pack bootstrap, tested compatibility, setup,
+  effective filesystem grants, and exclusions.
   Describe Codex, Claude Code, private temporary storage, and credential protection as future
   work.
 
@@ -477,8 +512,9 @@ runtime acceptance are pending in review round 01.
 
 The terminology remains consistent with the Runtime Security glossary: the workspace supplies
 scope, nono supplies sandbox enforcement, and Paseo owns bridge generation and lifecycle.
-No new domain concept or hard-to-reverse architectural commitment requires a glossary entry
-or ADR. R28 remains open separately; the F02 amendment does not authorize automatic installation.
+No new domain concept requires a glossary entry. R28 is now resolved and authorization for the
+automatic pack pull is recorded in ADR 0001; its host-side setup trust is a deliberate reversal of
+the original user-installed prerequisite.
 
 ## References
 

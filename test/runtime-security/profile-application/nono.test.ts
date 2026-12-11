@@ -89,6 +89,118 @@ async function readArgumentLog(path: string): Promise<string[]> {
   return contents.trimEnd().split("\n");
 }
 
+interface AutoPullFixture extends Omit<NonoFixture, "argumentLog"> {
+  readonly invocationLog: string;
+  readonly marker: string;
+}
+
+interface AutoPullFixtureOptions {
+  readonly installedInitially?: boolean;
+  readonly profileOutput?: string;
+  readonly pullResult?: "install" | "fail";
+  readonly pullError?: string;
+  readonly pullSleepMilliseconds?: number;
+}
+
+/**
+ * A fake nono whose profile appears only after `nono pull` succeeds. Every invocation is recorded
+ * so tests can distinguish a missing pack, the automatic pull, and the recheck.
+ */
+async function createAutoPullFixture(
+  options: AutoPullFixtureOptions = {},
+): Promise<AutoPullFixture> {
+  await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
+  await chmod(fixtureParent, 0o700);
+  const root = await mkdtemp(join(fixtureParent, "nono-autopull-"));
+  const executableDirectory = join(root, "real");
+  const binDirectory = join(root, "bin");
+  await mkdir(executableDirectory, { recursive: true });
+  await mkdir(binDirectory, { recursive: true });
+  const executable = join(executableDirectory, "nono");
+  const invocationLog = join(root, "invocations.log");
+  const argumentLog = join(root, "arguments.log");
+  const marker = join(root, "pack-installed");
+  const openCodeRuntimeDirectory = await createOpenCodeRuntimeDirectory(root);
+  if (options.installedInitially === true) {
+    await writeFile(marker, "");
+  }
+
+  await writeFile(
+    executable,
+    buildAutoPullScript(options, { invocationLog, argumentLog, marker }).join("\n"),
+    { mode: 0o755 },
+  );
+  await chmod(executable, 0o755);
+  await symlink(executable, join(binDirectory, "nono"));
+
+  return {
+    root,
+    binDirectory,
+    executable,
+    invocationLog,
+    marker,
+    openCodeRuntimeDirectory,
+    cleanup: async () => {
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+function buildAutoPullScript(
+  options: AutoPullFixtureOptions,
+  paths: { readonly invocationLog: string; readonly argumentLog: string; readonly marker: string },
+): string[] {
+  const profileOutput = options.profileOutput ?? usableProfileDescription;
+  const pullError = options.pullError ?? "registry unreachable";
+  return [
+    "#!/bin/sh",
+    "PATH=/usr/bin:/bin",
+    `{ printf 'call\\n'; i=0; for arg in "$@"; do printf '%s\\t%s\\n' "$i" "$arg"; i=$((i+1)); done; } >> '${paths.invocationLog}'`,
+    `printf '%s\\n' "$@" > '${paths.argumentLog}'`,
+    "case \"$1\" in",
+    "  profile)",
+    `    if [ -f '${paths.marker}' ]; then printf '%s' '${profileOutput}'; exit 0; fi`,
+    "    printf '%s' 'nono: Profile not found: nolabs-ai/opencode' >&2; exit 1",
+    "    ;;",
+    "  pull)",
+    ...buildPullScriptLines(options, paths.marker, pullError),
+    "    ;;",
+    "esac",
+    "printf '%s' 'unexpected nono command' >&2",
+    "exit 1",
+  ];
+}
+
+function buildPullScriptLines(
+  options: AutoPullFixtureOptions,
+  marker: string,
+  pullError: string,
+): string[] {
+  const sleep =
+    options.pullSleepMilliseconds === undefined
+      ? []
+      : [`    sleep ${options.pullSleepMilliseconds / 1000}`];
+  const outcome =
+    options.pullResult === "fail"
+      ? [`    printf '%s' '${pullError}' >&2; exit 1`]
+      : [`    : > '${marker}'; exit 0`];
+  return [...sleep, ...outcome];
+}
+
+async function readInvocations(path: string): Promise<string[][]> {
+  const contents = await readFile(path, "utf8");
+  return contents
+    .trimEnd()
+    .split("call\n")
+    .filter((block) => block !== "")
+    .map((block) =>
+      block
+        .trimEnd()
+        .split("\n")
+        .map((line) => line.slice(line.indexOf("\t") + 1)),
+    );
+}
+
 function grantedDirectories(launch: readonly string[]): string[] {
   const directories: string[] = [];
   for (let index = 0; index < launch.length - 1; index += 1) {
@@ -322,6 +434,162 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
       assert.equal(error.name, "AbortError");
       return true;
     });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a missing official pack is pulled and rechecked before the covered launch", async () => {
+  const fixture = await createAutoPullFixture();
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+      }),
+    );
+
+    assert.deepEqual(await readInvocations(fixture.invocationLog), [
+      ["profile", "show", "nolabs-ai/opencode", "--json"],
+      ["pull", "nolabs-ai/opencode"],
+      ["profile", "show", "nolabs-ai/opencode", "--json"],
+    ]);
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an installed official pack is not pulled", async () => {
+  const fixture = await createAutoPullFixture({ installedInitially: true });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+      }),
+    );
+
+    assert.deepEqual(await readInvocations(fixture.invocationLog), [
+      ["profile", "show", "nolabs-ai/opencode", "--json"],
+    ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a failed automatic pull refuses the launch with a manual repair action", async () => {
+  const fixture = await createAutoPullFixture({ pullResult: "fail" });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    await assert.rejects(
+      withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+        buildNonoLaunchCommand({
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        }),
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof Error);
+        assert.match(error.message, /automatic pull/i);
+        assert.match(error.message, /registry unreachable/);
+        assert.match(error.message, /nono pull nolabs-ai\/opencode/);
+        return true;
+      },
+    );
+    assert.deepEqual(await readInvocations(fixture.invocationLog), [
+      ["profile", "show", "nolabs-ai/opencode", "--json"],
+      ["pull", "nolabs-ai/opencode"],
+    ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("concurrent covered openings share one automatic pack pull", async () => {
+  const fixture = await createAutoPullFixture({ pullSleepMilliseconds: 1000 });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    const launches = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      Promise.all([
+        buildNonoLaunchCommand({
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        }),
+        buildNonoLaunchCommand({
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        }),
+      ]),
+    );
+
+    assert.equal(launches.length, 2);
+    const invocations = await readInvocations(fixture.invocationLog);
+    assert.equal(
+      invocations.filter((invocation) => invocation[0] === "pull").length,
+      1,
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("cancelling during the automatic pack pull stops the prerequisite check", async () => {
+  const fixture = await createAutoPullFixture({ pullSleepMilliseconds: 5000 });
+  const controller = new AbortController();
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+    const launch = withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand(
+        { scope, openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory },
+        { signal: controller.signal },
+      ),
+    );
+    setTimeout(() => controller.abort(), 100);
+
+    await assert.rejects(launch, (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.name, "AbortError");
+      return true;
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an installed but unusable profile is not pulled", async () => {
+  const fixture = await createAutoPullFixture({
+    installedInitially: true,
+    profileOutput: "not json",
+  });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+
+    await assert.rejects(
+      withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+        buildNonoLaunchCommand({
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        }),
+      ),
+      /unusable description/i,
+    );
+    assert.deepEqual(await readInvocations(fixture.invocationLog), [
+      ["profile", "show", "nolabs-ai/opencode", "--json"],
+    ]);
   } finally {
     await fixture.cleanup();
   }

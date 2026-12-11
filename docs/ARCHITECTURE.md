@@ -10,22 +10,25 @@ context](contexts/runtime-security/CONTEXT.md).
 | Owner | Responsibility |
 |---|---|
 | Paseo | Workspaces and agent identity, provider selection, the hook, server and process lifecycle, plugin enable/disable |
-| nono | Profile resolution, pack preparation, OS enforcement |
-| nono-paseo | Selecting covered openings, supplying the workspace scope and OpenCode runtime directory, checking prerequisites, refusing inconsistent launches |
+| nono | Pack download and installation, profile resolution, pack preparation, OS enforcement |
+| nono-paseo | Selecting covered openings, supplying the workspace scope and OpenCode runtime directory, checking prerequisites, pulling the missing official pack once, refusing inconsistent launches |
 
 ## Hook boundary
 
 The server entrypoint registers one hook and returns its cleanup: disabling the plugin removes its
 contribution. Profile application changes only covered openings, attaching the launch prefix and
-leaving other providers and unrelated request fields unchanged. The plugin starts no process and has
-no client runtime.
+leaving other providers and unrelated request fields unchanged. Checking prerequisites runs `nono`
+as a short-lived host process; when the official pack is missing, that check includes one full
+`nono pull` before the launch. The plugin has no client runtime.
 
 ## Process and trust boundary
 
 The plugin is trusted code on the daemon host; the sandbox covers only the OpenCode server launched
 through the returned prefix and its descendants. Paseo host tools, plugin-defined host operations,
-and the rest of Paseo's orchestration are outside it. The plugin adds no write access and never
-retries unsandboxed. Paseo owns enable/disable and reopening, which affect agents opened afterwards.
+and the rest of Paseo's orchestration are outside it. The automatic pack pull is also trusted host
+execution: it can run pack hooks and change OpenCode plugin/skill configuration. The launch itself
+adds no write access and never retries unsandboxed. Paseo owns enable/disable and reopening, which
+affect agents opened afterwards.
 
 ## Source and installable artifact
 
