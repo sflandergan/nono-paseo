@@ -30,7 +30,8 @@ A nono policy describing the capabilities available to sandboxed execution, incl
 inherited from other policies.
 
 **Profile application**:
-The association of a nono profile and a workspace scope with a harness launch.
+The association of a nono profile and a validated directory scope — the workspace directory, or
+the requested directory for an agent without a workspace — with a harness launch.
 
 **Profile management**:
 The selection and maintenance of nono policies and their resource-access rules.
