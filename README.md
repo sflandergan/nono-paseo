@@ -93,6 +93,21 @@ the home, joins `runtime/opencode`, canonicalizes that directory, and requires i
 joined path. Paseo creates that directory during provider initialization; a redirect of `runtime` or
 `opencode` is refused rather than granted. Missing or invalid paths refuse the launch.
 
+## Compatibility with other plugins
+
+A Paseo agent process can sit behind only one launch wrap. The plugin supplies nono's launch prefix
+through the `wrap` field of `agent.open.before`, so it cannot be combined with another plugin that
+wraps the built-in `opencode` provider's launch, such as another sandbox, container runner, or
+tracing launcher. Opening an OpenCode agent fails when such a plugin supplies a different `wrap`,
+whichever hook runs first:
+
+- If the other plugin's hook runs earlier, this plugin refuses the opening rather than replace the
+  other wrap or run without nono.
+- If it runs later, Paseo fails the opening because a later hook may not change an existing wrap.
+
+An identical wrap is accepted. Plugins that do not set `wrap` for `opencode` are unaffected. To use
+such a plugin, disable one of the two and reopen the agent.
+
 ## Verification
 
 For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm build`, and
