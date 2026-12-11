@@ -1,9 +1,9 @@
-import { PASEO_HOME, USER_HOME } from "./constants.ts";
+import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
 import { runQuietly } from "./commands.ts";
-import type { ContainerHandle } from "./types.ts";
+import type { ContainerHandle } from "./container.ts";
 
 /** Collects bounded container, process, plugin, model-server, and OpenCode diagnostics. */
-export async function collectDiagnostics(handle: ContainerHandle): Promise<string> {
+export async function collectContainerFailureDiagnostics(handle: ContainerHandle): Promise<string> {
   const sections: string[] = [];
   sections.push(`container logs:\n${handle.logs.join("")}`);
   sections.push(

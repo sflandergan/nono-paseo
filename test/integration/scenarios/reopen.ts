@@ -2,21 +2,21 @@ import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import {
-  DENIED_HOME,
-  WORKTREE,
-} from "../support/constants.ts";
-import {
-  newToken,
   readContainerFile,
   waitFor,
   withTimeout,
 } from "../support/commands.ts";
-import { findAgentServer, inspectServers } from "../support/processes.ts";
+import type { Environment } from "../support/environment.ts";
+import {
+  DENIED_HOME,
+  uniqueName,
+  WORKTREE,
+} from "../support/fixture-worktree.ts";
+import { findAgentServer, inspectServers } from "../support/opencode-server-processes.ts";
 import {
   assertDeniedRead,
   runScriptedTurn,
-} from "../support/timeline.ts";
-import type { Environment } from "../support/types.ts";
+} from "../support/sandboxed-turn.ts";
 
 /** Reopens the agent and proves identity, fresh server ancestry, and denial survive the reopen. */
 export async function scenarioReopen(
@@ -27,7 +27,7 @@ export async function scenarioReopen(
 ): Promise<void> {
   await reopenAgent(t, environment, agent, marker);
 
-  const token = newToken("reopened");
+  const token = uniqueName("reopened");
   const output = `${WORKTREE}/reopened-result-${token}`;
   const beforeContent = await readContainerFile(environment.container, DENIED_HOME);
   const calls = await runScriptedTurn(environment, agent, token, [`cat ${DENIED_HOME} > ${output}`]);

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
-import { WORKTREE } from "../support/constants.ts";
 import { escapeRegExp } from "../support/commands.ts";
+import type { Environment } from "../support/environment.ts";
+import { WORKTREE } from "../support/fixture-worktree.ts";
 import {
   findAgentServer,
   findNonoParent,
-} from "../support/processes.ts";
-import type { Environment } from "../support/types.ts";
+} from "../support/opencode-server-processes.ts";
 
 /** Confirms the dedicated OpenCode server is an `opencode serve` descendant of nono. */
 export async function scenarioNonoServer(

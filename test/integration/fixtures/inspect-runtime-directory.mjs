@@ -1,5 +1,5 @@
 /**
- * Lists the generated OpenCode runtime directory beneath the Paseo home.
+ * Lists the OpenCode runtime directory beneath the Paseo home.
  *
  * Inputs: `process.argv[2]`, the Paseo home path; the program lists `<home>/runtime/opencode`.
  * Output: one JSON object on stdout with `directory`, `entries`, and `error`. Each entry has

@@ -1,8 +1,13 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import type { StartedTestContainer } from "testcontainers";
-import { PROCESS_TIMEOUT_MS } from "./constants.ts";
-import type { CommandResult } from "./types.ts";
+import { PROCESS_TIMEOUT_MS } from "./opencode-server-processes.ts";
+
+export interface CommandResult {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+}
 
 const READ_FILE_SCRIPT =
   "import { readFileSync } from 'node:fs'; process.stdout.write(readFileSync(process.argv[1]).toString('base64'));";
@@ -145,10 +150,6 @@ export async function waitFor(
     await delay(250);
   }
   throw new Error(`timed out waiting for ${label}${lastError ? `: ${String(lastError)}` : ""}`);
-}
-
-export function newToken(label: string): string {
-  return `${label}-${randomBytes(6).toString("hex")}`;
 }
 
 export function sha256(content: Buffer): string {

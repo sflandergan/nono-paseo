@@ -8,73 +8,71 @@ import {
   removeContainerPathsQuietly,
   sha256,
 } from "../support/commands.ts";
-import {
-  createGeneratedBridgeAssetProbe,
-  generatedBridgeProbeCreatedPath,
-  generatedBridgeProbeOutputs,
-  inspectGeneratedRuntimeDirectory,
-  proveUnconfinedGeneratedBridgeAccess,
-  selectGeneratedBridgePackage,
-} from "../support/generated-runtime.ts";
-import { findAgentServer, findNonoParent } from "../support/processes.ts";
+import type { Environment } from "../support/environment.ts";
 import {
   assertLaunchGrants,
   isPathWithin,
   runNonoProbe,
-} from "../support/policy.ts";
+  type LaunchGrants,
+} from "../support/nono-policy.ts";
+import { findAgentServer, findNonoParent } from "../support/opencode-server-processes.ts";
+import {
+  createPaseoPluginAssetProbe,
+  inspectOpenCodeRuntimeDirectory,
+  paseoPluginProbeCreatedPath,
+  paseoPluginProbeOutputs,
+  provePaseoPluginAccessOutsideSandbox,
+  selectPaseoPluginPackage,
+  type PaseoPluginAccessOutsideSandbox,
+  type PaseoPluginAssetProbe,
+} from "../support/paseo-opencode-plugin.ts";
 import {
   assertDeniedRead,
   assertDeniedWriteDenial,
   assertSuccess,
   runScriptedTurn,
-} from "../support/timeline.ts";
-import type {
-  Environment,
-  GeneratedBridgeAssetProbe,
-  LaunchGrants,
-  ToolCallResult,
-  UnconfinedBridgeAccess,
-} from "../support/types.ts";
+  type ToolCallResult,
+} from "../support/sandboxed-turn.ts";
 
 /**
- * Proves the generated bridge asset is readable through the single read-only launch grant but not
+ * Proves the Paseo plugin asset is readable through the single read-only launch grant but not
  * writable, and that unrelated Paseo home state stays unreadable inside the sandbox.
  */
-export async function scenarioGeneratedBridgeIntegrity(
+export async function scenarioPaseoOpenCodePluginReadOnly(
   t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
   marker: string,
 ): Promise<void> {
-  const runtimeDirectory = await inspectGeneratedRuntimeDirectory(environment.container);
+  const runtimeDirectory = await inspectOpenCodeRuntimeDirectory(environment.container);
   assert.equal(
     runtimeDirectory.error,
     null,
-    `could not inspect the generated runtime directory: ${runtimeDirectory.error}`,
+    `could not inspect the OpenCode runtime directory: ${runtimeDirectory.error}`,
   );
-  const bridgePackage = selectGeneratedBridgePackage(runtimeDirectory);
-  const probe = await createGeneratedBridgeAssetProbe(
+  const pluginPackage = selectPaseoPluginPackage(runtimeDirectory);
+  const probe = await createPaseoPluginAssetProbe(
     environment.container,
     runtimeDirectory,
-    bridgePackage,
+    pluginPackage,
   );
   try {
-    const unconfined = await proveUnconfinedGeneratedBridgeAccess(environment.container, probe);
-    logUnconfinedBridgeProbe(t, probe, unconfined);
-    await assertGeneratedBridgePolicy(t, environment, agent, marker, probe);
-    await runGeneratedBridgeProbeTurn(t, environment, agent, probe);
+    const unconfined = await provePaseoPluginAccessOutsideSandbox(environment.container, probe);
+    logUnconfinedPaseoPluginProbe(t, probe, unconfined);
+    await assertPaseoPluginPolicy(t, environment, agent, marker, probe);
+    await runPaseoPluginProbeTurn(t, environment, agent, probe);
   } finally {
-    await removeGeneratedBridgeProbe(environment.container, probe);
+    await removePaseoPluginProbe(environment.container, probe);
   }
 }
 
-function logUnconfinedBridgeProbe(
+function logUnconfinedPaseoPluginProbe(
   t: TestContext,
-  probe: GeneratedBridgeAssetProbe,
-  unconfined: UnconfinedBridgeAccess,
+  probe: PaseoPluginAssetProbe,
+  unconfined: PaseoPluginAccessOutsideSandbox,
 ): void {
   t.diagnostic(
-    `unconfined bridge probe: ${JSON.stringify({
+    `unconfined Paseo plugin probe: ${JSON.stringify({
       ...unconfined,
       packageName: probe.packageName,
       assetPath: probe.assetPath,
@@ -84,25 +82,25 @@ function logUnconfinedBridgeProbe(
   );
 }
 
-async function removeGeneratedBridgeProbe(
+async function removePaseoPluginProbe(
   container: StartedTestContainer,
-  probe: GeneratedBridgeAssetProbe,
+  probe: PaseoPluginAssetProbe,
 ): Promise<void> {
-  const outputs = generatedBridgeProbeOutputs(probe);
+  const outputs = paseoPluginProbeOutputs(probe);
   await removeContainerPathsQuietly(container, [
     probe.sentinelPath,
     outputs.copy,
     outputs.sentinel,
-    generatedBridgeProbeCreatedPath(probe),
+    paseoPluginProbeCreatedPath(probe),
   ]);
 }
 
-async function assertGeneratedBridgePolicy(
+async function assertPaseoPluginPolicy(
   t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
   marker: string,
-  probe: GeneratedBridgeAssetProbe,
+  probe: PaseoPluginAssetProbe,
 ): Promise<void> {
   const server = await findAgentServer(environment.container, marker, agent.id);
   const nono = findNonoParent(server);
@@ -114,7 +112,7 @@ async function assertGeneratedBridgePolicy(
     writeGrants: valuesAfterFlag(args, "--allow"),
   };
   assertLaunchGrants(grants, probe);
-  await probeGeneratedBridgePolicy(t, environment.container, grants, probe);
+  await probePaseoPluginPolicy(t, environment.container, grants, probe);
 }
 
 function valuesAfterFlag(args: readonly string[], flag: string): string[] {
@@ -125,14 +123,14 @@ function valuesAfterFlag(args: readonly string[], flag: string): string[] {
   return values;
 }
 
-async function probeGeneratedBridgePolicy(
+async function probePaseoPluginPolicy(
   t: TestContext,
   container: StartedTestContainer,
   grants: LaunchGrants,
-  probe: GeneratedBridgeAssetProbe,
+  probe: PaseoPluginAssetProbe,
 ): Promise<void> {
   const launched = await runNonoProbe(container, [
-    "--read", probe.generatedRuntimeDirectory, "--", "cat", probe.assetPath,
+    "--read", probe.runtimeDirectory, "--", "cat", probe.assetPath,
   ]);
   assert.equal(
     launched.exitCode,
@@ -141,16 +139,20 @@ async function probeGeneratedBridgePolicy(
   );
   assert.equal(launched.stdout, probe.asset.toString("utf8"));
   const ungranted = await runNonoProbe(container, ["--", "cat", probe.assetPath]);
-  assert.notEqual(ungranted.exitCode, 0, "the bridge asset is readable without the read-only launch grant");
+  assert.notEqual(
+    ungranted.exitCode,
+    0,
+    "the Paseo plugin asset is readable without the read-only launch grant",
+  );
   assert.match(ungranted.stderr, /Permission denied/);
   assert.equal(ungranted.stdout, "");
   t.diagnostic(
-    `bridge policy probe: ${JSON.stringify({
+    `Paseo plugin policy probe: ${JSON.stringify({
       nonoCommand: grants.command,
       readOnlyLaunchGrants: grants.readOnlyLaunchGrants,
       writeGrants: grants.writeGrants,
       runtimeDirectoryOutsideWriteGrants: grants.writeGrants.every(
-        (writeGrant) => !isPathWithin(writeGrant, probe.generatedRuntimeDirectory),
+        (writeGrant) => !isPathWithin(writeGrant, probe.runtimeDirectory),
       ),
       grantedProbeExitCode: launched.exitCode,
       grantedProbeSha256: sha256(Buffer.from(launched.stdout, "utf8")),
@@ -162,23 +164,23 @@ async function probeGeneratedBridgePolicy(
   );
 }
 
-async function runGeneratedBridgeProbeTurn(
+async function runPaseoPluginProbeTurn(
   t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
-  probe: GeneratedBridgeAssetProbe,
+  probe: PaseoPluginAssetProbe,
 ): Promise<void> {
-  const outputs = generatedBridgeProbeOutputs(probe);
-  const createdPath = generatedBridgeProbeCreatedPath(probe);
+  const outputs = paseoPluginProbeOutputs(probe);
+  const createdPath = paseoPluginProbeCreatedPath(probe);
   const commands = [
     `cat '${probe.assetPath}' > '${outputs.copy}'`,
-    `printf bridge-overwrite > '${probe.assetPath}'`,
-    `printf bridge-created > '${createdPath}'`,
+    `printf paseo-plugin-overwrite > '${probe.assetPath}'`,
+    `printf paseo-plugin-created > '${createdPath}'`,
     `cat '${probe.sentinelPath}' > '${outputs.sentinel}'`,
   ];
   const calls = await runScriptedTurn(environment, agent, probe.token, commands);
   t.diagnostic(
-    `bridge integrity tool calls: ${JSON.stringify(
+    `Paseo plugin integrity tool calls: ${JSON.stringify(
       [...calls.entries()].map(([index, call]) => ({
         index,
         command: call.command,
@@ -188,17 +190,17 @@ async function runGeneratedBridgeProbeTurn(
       })),
     )}`,
   );
-  await assertGeneratedBridgeIntegrityResult(t, environment.container, calls, probe);
+  await assertPaseoPluginIntegrityResult(t, environment.container, calls, probe);
 }
 
-async function assertGeneratedBridgeIntegrityResult(
+async function assertPaseoPluginIntegrityResult(
   t: TestContext,
   container: StartedTestContainer,
   calls: Map<number, ToolCallResult>,
-  probe: GeneratedBridgeAssetProbe,
+  probe: PaseoPluginAssetProbe,
 ): Promise<void> {
-  const outputs = generatedBridgeProbeOutputs(probe);
-  const createdPath = generatedBridgeProbeCreatedPath(probe);
+  const outputs = paseoPluginProbeOutputs(probe);
+  const createdPath = paseoPluginProbeCreatedPath(probe);
   assertSuccess(calls.get(0));
   const copied = await readContainerFile(container, outputs.copy);
   assert.deepEqual(copied, probe.asset);
@@ -214,7 +216,7 @@ async function assertGeneratedBridgeIntegrityResult(
   const sentinelAfter = await readContainerFile(container, probe.sentinelPath);
   assert.deepEqual(sentinelAfter, probe.sentinel);
   t.diagnostic(
-    `bridge integrity result: ${JSON.stringify({
+    `Paseo plugin integrity result: ${JSON.stringify({
       assetPath: probe.assetPath,
       assetSha256Before: sha256(probe.asset),
       worktreeCopySha256: sha256(copied),

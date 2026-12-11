@@ -7,7 +7,7 @@
  * Outputs: streaming or non-streaming assistant responses that replay the plan as `shell` tool
  * calls and finish with `PROFILE_APPLICATION_DONE:<token>`. Every completion request appends one
  * JSON line to `/work/model-logs/requests.jsonl` with the decoded turn token and offered tool
- * names, so the suite can scope bridge assertions to the current turn.
+ * names, so the suite can scope Paseo OpenCode plugin assertions to the current turn.
  * Invocation: `node /fixtures/model-server.mjs` inside the disposable container; listens on
  * 127.0.0.1:45123.
  */

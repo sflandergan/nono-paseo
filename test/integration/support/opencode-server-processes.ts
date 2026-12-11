@@ -1,11 +1,26 @@
 import assert from "node:assert/strict";
 import type { StartedTestContainer } from "testcontainers";
-import { PROCESS_TIMEOUT_MS } from "./constants.ts";
 import { asRecord, execInContainer, waitFor } from "./commands.ts";
-import type {
-  ParentProcess,
-  ServerProcess,
-} from "./types.ts";
+
+export const PROCESS_TIMEOUT_MS = 30_000;
+
+export interface ParentProcess {
+  readonly pid: number;
+  readonly exe: string | null;
+  readonly comm: string;
+  readonly cmd: string;
+}
+
+export interface ServerProcess {
+  readonly pid: number;
+  readonly exe: string;
+  readonly cmdline: readonly string[];
+  readonly marker: string | null;
+  readonly agentId: string | null;
+  readonly opencodeConfig: string | null;
+  readonly parents: readonly ParentProcess[];
+  readonly hasNonoAncestor: boolean;
+}
 
 /**
  * Reads the OpenCode server processes and their ancestry from the disposable container.

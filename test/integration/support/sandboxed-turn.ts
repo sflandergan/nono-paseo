@@ -1,14 +1,31 @@
 import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { StartedTestContainer } from "testcontainers";
-import { TURN_TIMEOUT_MS } from "./constants.ts";
 import { asRecord, readContainerFile } from "./commands.ts";
-import type {
-  Environment,
-  TimelineEntry,
-  ToolCallResult,
-  TurnToolNames,
-} from "./types.ts";
+import type { Environment } from "./environment.ts";
+
+export const TURN_TIMEOUT_MS = 180_000;
+
+export interface ToolCallResult {
+  readonly callId: string;
+  readonly name: string;
+  readonly command: string;
+  /** The pinned timeline producer reports a shell command's status in `metadata.exit`. */
+  readonly exitCode: number | null;
+  readonly detailKeys: readonly string[];
+  readonly metadataKeys: readonly string[];
+  readonly output: string;
+  readonly error: string | null;
+}
+
+export interface TurnToolNames {
+  readonly requestCount: number;
+  readonly toolNames: readonly string[];
+}
+
+type TimelineEntry = Awaited<
+  ReturnType<PaseoAgentHandle["timeline"]["refetch"]>
+>["entries"][number];
 
 /**
  * Runs one scripted turn and returns the shell tool calls that belong to it.
@@ -106,7 +123,8 @@ export function assertDeniedWriteDenial(
  * Reads the model tool names offered during one scripted turn.
  *
  * The fixture model server records the decoded turn token beside every request's tool list, so a
- * bridge assertion is scoped to the current turn rather than any earlier request in the log.
+ * Paseo OpenCode plugin assertion is scoped to the current turn rather than any earlier request in
+ * the log.
  */
 export async function readTurnToolNames(
   container: StartedTestContainer,

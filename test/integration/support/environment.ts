@@ -1,27 +1,51 @@
 import assert from "node:assert/strict";
 import { createPaseoClient } from "@getpaseo/client";
+import type { PaseoClient, PaseoWorkspaceHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
-import {
-  DAEMON_PORT,
-  FIXTURE_MODEL_PORT,
-  HOME_LINK,
-  PASEO_HOME,
-  PROCESS_TIMEOUT_MS,
-  TMP_LINK,
-  WORKTREE,
-} from "./constants.ts";
 import {
   execInContainer,
   waitFor,
 } from "./commands.ts";
-import { inspectGeneratedRuntimeDirectory } from "./generated-runtime.ts";
-import { logEffectivePackPolicy } from "./policy.ts";
-import type {
-  ContainerHandle,
-  Environment,
-  SetupResult,
-} from "./types.ts";
+import type { ContainerHandle } from "./container.ts";
+import {
+  FIXTURE_MODEL_PORT,
+  HOME_LINK,
+  TMP_LINK,
+  WORKTREE,
+} from "./fixture-worktree.ts";
+import { logEffectivePackPolicy } from "./nono-policy.ts";
+import { PROCESS_TIMEOUT_MS } from "./opencode-server-processes.ts";
+import { inspectOpenCodeRuntimeDirectory } from "./paseo-opencode-plugin.ts";
+import { DAEMON_PORT, PASEO_HOME } from "./paseo-daemon.ts";
+
+export interface SetupResult {
+  readonly worktree: string;
+  readonly source: string;
+  readonly sibling: string;
+  readonly insideToken: string;
+  readonly deniedHome: string;
+  readonly deniedSibling: string;
+  readonly deniedHomeToken: string;
+  readonly deniedSiblingToken: string;
+  readonly homeLink: string;
+  readonly tmpLink: string;
+  readonly unconfined: {
+    readonly homeReadable: boolean;
+    readonly homeWritable: boolean;
+    readonly homeRestored: boolean;
+    readonly siblingReadable: boolean;
+    readonly siblingWritable: boolean;
+    readonly siblingRestored: boolean;
+  };
+}
+
+export interface Environment extends ContainerHandle {
+  readonly client: PaseoClient;
+  readonly workspace: PaseoWorkspaceHandle;
+  readonly setup: SetupResult;
+  readonly agents: Set<string>;
+}
 
 /**
  * Verifies the pinned toolchain, prepares the fixture worktree and model endpoint, installs the
@@ -35,8 +59,8 @@ export async function createEnvironment(
   await logEffectivePackPolicy(t, handle.container);
   const setup = await prepareFixtures(handle.container);
   await startModelServer(handle.container);
-  const generatedRuntime = await inspectGeneratedRuntimeDirectory(handle.container);
-  t.diagnostic(`Paseo home generated runtime directory: ${JSON.stringify(generatedRuntime)}`);
+  const runtimeDirectory = await inspectOpenCodeRuntimeDirectory(handle.container);
+  t.diagnostic(`Paseo home OpenCode runtime directory: ${JSON.stringify(runtimeDirectory)}`);
   await installPlugin(t, handle.container);
   const client = createPaseoClient({
     url: `ws://127.0.0.1:${handle.container.getMappedPort(DAEMON_PORT)}/ws`,

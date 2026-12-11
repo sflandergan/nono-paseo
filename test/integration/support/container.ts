@@ -1,20 +1,26 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { GenericContainer, Wait } from "testcontainers";
+import { fileURLToPath } from "node:url";
+import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
 import { stopModelServerQuietly } from "./commands.ts";
 import {
   DAEMON_CONFIG,
   DAEMON_PORT,
-  DIST_DIR,
-  FIXTURES_DIR,
-  INTEGRATION_DIR,
   PASEO_HOME,
   PASEO_HOME_VARIABLE,
-  REPOSITORY_ROOT,
   USER_HOME,
-} from "./constants.ts";
-import type { ContainerHandle } from "./types.ts";
+} from "./paseo-daemon.ts";
+
+export const INTEGRATION_DIR = fileURLToPath(new URL("..", import.meta.url));
+export const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+export const FIXTURES_DIR = join(INTEGRATION_DIR, "fixtures");
+export const DIST_DIR = join(REPOSITORY_ROOT, "dist");
+
+export interface ContainerHandle {
+  readonly container: StartedTestContainer;
+  readonly logs: string[];
+}
 
 /**
  * Builds the disposable image, starts the daemon as the unprivileged fixture user, and registers

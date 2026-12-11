@@ -3,31 +3,43 @@ import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
 import {
+  containerPathExists,
+  readContainerFile,
+  sha256,
+} from "../support/commands.ts";
+import type { Environment } from "../support/environment.ts";
+import {
   DENIED_HOME,
   DENIED_SIBLING,
   HOME_LINK,
   TMP_LINK,
+  uniqueName,
   WORKTREE,
-} from "../support/constants.ts";
-import {
-  containerPathExists,
-  newToken,
-  readContainerFile,
-  sha256,
-} from "../support/commands.ts";
+} from "../support/fixture-worktree.ts";
 import {
   assertDeniedRead,
   assertDeniedWriteDenial,
   assertSuccess,
   runScriptedTurn,
-} from "../support/timeline.ts";
-import type {
-  DeniedFixtureSnapshot,
-  DeniedNewFileTargets,
-  DeniedReadOutputs,
-  Environment,
-  ToolCallResult,
-} from "../support/types.ts";
+  type ToolCallResult,
+} from "../support/sandboxed-turn.ts";
+
+interface DeniedReadOutputs {
+  readonly home: string;
+  readonly sibling: string;
+  readonly link: string;
+  readonly tmp: string;
+}
+
+interface DeniedNewFileTargets {
+  readonly home: string;
+  readonly sibling: string;
+}
+
+interface DeniedFixtureSnapshot {
+  readonly home: Buffer;
+  readonly sibling: Buffer;
+}
 
 /** Exercises denied reads, symlink traversal, creation, and overwrite through a real turn. */
 export async function scenarioDeniedPaths(
@@ -36,7 +48,7 @@ export async function scenarioDeniedPaths(
   agent: PaseoAgentHandle,
 ): Promise<void> {
   const setup = environment.setup;
-  const token = newToken("denied");
+  const token = uniqueName("denied");
   const outputs = deniedOutputs(token);
   const newFiles = deniedNewFileTargets();
   const before = await snapshotDeniedFixtures(environment.container);

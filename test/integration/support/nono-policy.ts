@@ -2,17 +2,19 @@ import assert from "node:assert/strict";
 import { isAbsolute, relative, sep } from "node:path";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
-import {
-  GENERATED_OPEN_CODE_RUNTIME_DIRECTORY,
-  PASEO_HOME,
-  USER_HOME,
-  WORKTREE,
-} from "./constants.ts";
 import { asRecord, execInContainer } from "./commands.ts";
-import type {
-  GeneratedBridgeAssetProbe,
-  LaunchGrants,
-} from "./types.ts";
+import { WORKTREE } from "./fixture-worktree.ts";
+import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
+import {
+  OPENCODE_RUNTIME_DIRECTORY,
+  type PaseoPluginAssetProbe,
+} from "./paseo-opencode-plugin.ts";
+
+export interface LaunchGrants {
+  readonly command: string;
+  readonly readOnlyLaunchGrants: readonly string[];
+  readonly writeGrants: readonly string[];
+}
 
 /**
  * Records the effective pack policy and expands the home-related groups, rejecting any grant that
@@ -31,7 +33,7 @@ export async function logEffectivePackPolicy(
   t.diagnostic(
     `effective pack policy: ${JSON.stringify({
       paseoHome: PASEO_HOME,
-      generatedRuntimeDirectory: GENERATED_OPEN_CODE_RUNTIME_DIRECTORY,
+      runtimeDirectory: OPENCODE_RUNTIME_DIRECTORY,
       filesystem,
       includedGroups: asRecord(profile["groups"])["include"] ?? [],
     })}`,
@@ -94,17 +96,17 @@ function expandHome(path: string): string {
 }
 
 /**
- * Asserts that the captured launch grants keep the generated OpenCode runtime directory
- * read-only: exactly one `--read` grant for it, and no write grant that contains it.
+ * Asserts that the captured launch grants keep the OpenCode runtime directory read-only:
+ * exactly one `--read` grant for it, and no write grant that contains it.
  */
 export function assertLaunchGrants(
   grants: LaunchGrants,
-  probe: GeneratedBridgeAssetProbe,
+  probe: PaseoPluginAssetProbe,
 ): void {
   assert.deepEqual(
     grants.readOnlyLaunchGrants,
-    [probe.generatedRuntimeDirectory],
-    `the launch must add exactly one read-only grant for the generated runtime directory: ${grants.command}`,
+    [probe.runtimeDirectory],
+    `the launch must add exactly one read-only grant for the OpenCode runtime directory: ${grants.command}`,
   );
   assert.deepEqual(
     grants.writeGrants,
@@ -113,12 +115,12 @@ export function assertLaunchGrants(
   );
   for (const writeGrant of grants.writeGrants) {
     assert.equal(
-      isPathWithin(writeGrant, probe.generatedRuntimeDirectory),
+      isPathWithin(writeGrant, probe.runtimeDirectory),
       false,
-      `the generated runtime directory overlaps the write grant ${writeGrant}`,
+      `the OpenCode runtime directory overlaps the write grant ${writeGrant}`,
     );
   }
-  assert.equal(probe.generatedRuntimeDirectory, GENERATED_OPEN_CODE_RUNTIME_DIRECTORY);
+  assert.equal(probe.runtimeDirectory, OPENCODE_RUNTIME_DIRECTORY);
 }
 
 /** Runs a trusted-driver nono probe with the same profile and write grants as the covered launch. */

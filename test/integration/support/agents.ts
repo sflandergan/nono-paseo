@@ -1,7 +1,7 @@
 import type { PaseoAgentHandle } from "@getpaseo/client";
-import { PROVIDER, WORKTREE } from "./constants.ts";
 import { withTimeout } from "./commands.ts";
-import type { Environment } from "./types.ts";
+import type { Environment } from "./environment.ts";
+import { PROVIDER, WORKTREE } from "./fixture-worktree.ts";
 
 /** Creates a scripted-model OpenCode agent in the fixture worktree and tracks it for cleanup. */
 export async function createAgent(

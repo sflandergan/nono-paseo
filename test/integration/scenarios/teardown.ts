@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import {
-  PASEO_HOME,
-  PROCESS_TIMEOUT_MS,
-} from "../support/constants.ts";
+import { archiveAllAgents } from "../support/agents.ts";
 import {
   execInContainer,
   stopModelServer,
   waitFor,
 } from "../support/commands.ts";
-import { archiveAllAgents } from "../support/agents.ts";
-import { waitForNoNonoServers } from "../support/processes.ts";
-import type { Environment } from "../support/types.ts";
+import type { Environment } from "../support/environment.ts";
+import { waitForNoNonoServers, PROCESS_TIMEOUT_MS } from "../support/opencode-server-processes.ts";
+import { PASEO_HOME } from "../support/paseo-daemon.ts";
 
 /** Stops every agent and the disposable daemon, then proves no OpenCode, nono, or model process remains. */
 export async function scenarioTeardown(

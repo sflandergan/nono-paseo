@@ -1,34 +1,34 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import {
-  DENIED_HOME,
-  DENIED_SIBLING,
-  PASEO_HOME,
-  WORKTREE,
-} from "../support/constants.ts";
-import {
-  execInContainer,
-  newToken,
-  readContainerFile,
-  writeContainerFile,
-} from "../support/commands.ts";
-import {
   archiveAgent,
   archiveAllAgents,
   createAgent,
 } from "../support/agents.ts";
 import {
+  execInContainer,
+  readContainerFile,
+  writeContainerFile,
+} from "../support/commands.ts";
+import type { Environment } from "../support/environment.ts";
+import {
+  DENIED_HOME,
+  DENIED_SIBLING,
+  uniqueName,
+  WORKTREE,
+} from "../support/fixture-worktree.ts";
+import {
   findAgentServer,
   hasNonoProcess,
   inspectServers,
   waitForNoNonoServers,
-} from "../support/processes.ts";
+} from "../support/opencode-server-processes.ts";
+import { PASEO_HOME } from "../support/paseo-daemon.ts";
 import {
   assertDeniedRead,
   assertSuccess,
   runScriptedTurn,
-} from "../support/timeline.ts";
-import type { Environment } from "../support/types.ts";
+} from "../support/sandboxed-turn.ts";
 
 /**
  * Disables the plugin without uninstalling it, proves profile application is gone, then enables
@@ -94,7 +94,7 @@ async function runPluginStateTurn(
   options: PluginStateTurnOptions,
 ): Promise<void> {
   const agent = await createAgent(environment, options.marker, options.title);
-  const token = newToken(options.tokenLabel);
+  const token = uniqueName(options.tokenLabel);
   const output = `${WORKTREE}/${options.tokenLabel}-result-${token}`;
   const expected = await readContainerFile(environment.container, DENIED_HOME);
   const calls = await runScriptedTurn(environment, agent, token, [`cat ${DENIED_HOME} > ${output}`]);

@@ -1,17 +1,16 @@
 import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
-import { WORKTREE } from "../support/constants.ts";
 import {
-  newToken,
   readContainerFile,
   writeContainerFile,
 } from "../support/commands.ts";
+import type { Environment } from "../support/environment.ts";
+import { uniqueName, WORKTREE } from "../support/fixture-worktree.ts";
 import {
   assertSuccess,
   runScriptedTurn,
-} from "../support/timeline.ts";
-import type { Environment } from "../support/types.ts";
+} from "../support/sandboxed-turn.ts";
 
 /** Proves an allowed workspace write through the sandboxed shell and the trusted driver. */
 export async function scenarioAllowedWorktree(
@@ -19,7 +18,7 @@ export async function scenarioAllowedWorktree(
   environment: Environment,
   agent: PaseoAgentHandle,
 ): Promise<void> {
-  const token = newToken("allowed");
+  const token = uniqueName("allowed");
   const content = Buffer.from(`inside-${token}\n`, "utf8");
   await writeContainerFile(environment.container, `${WORKTREE}/inside.txt`, content.toString("utf8"));
   const output = `${WORKTREE}/allowed-result-${token}`;

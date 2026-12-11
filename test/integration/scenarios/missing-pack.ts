@@ -3,19 +3,19 @@ import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
 import {
-  execInContainer,
-  withTimeout,
-} from "../support/commands.ts";
-import {
   archiveAgent,
   createAgent,
 } from "../support/agents.ts";
 import {
+  execInContainer,
+  withTimeout,
+} from "../support/commands.ts";
+import type { Environment } from "../support/environment.ts";
+import {
   hasNonoProcess,
   inspectServers,
   waitForNoNonoServers,
-} from "../support/processes.ts";
-import type { Environment } from "../support/types.ts";
+} from "../support/opencode-server-processes.ts";
 
 /**
  * Removes the official pack and proves a covered launch fails without starting a replacement
