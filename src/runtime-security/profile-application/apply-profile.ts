@@ -33,6 +33,8 @@ export async function applyProfile(
     { signal: context.signal },
   );
 
+  // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
+  // to return the same wrap or fail the opening.
   if (request.wrap !== undefined) {
     if (!launchWrapsMatch(request.wrap, launch)) {
       throw new Error(

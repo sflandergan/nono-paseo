@@ -211,7 +211,7 @@ test("a missing Paseo home prevents an OpenCode launch", async () => {
   }
 });
 
-test("an invalid Paseo home prevents an OpenCode launch and is not created", async () => {
+test("an invalid Paseo home prevents an OpenCode launch", async () => {
   const fixture = await createLaunchFixture();
   const missingHome = join(fixture.root, "missing-paseo-home");
   try {
@@ -264,7 +264,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
   }
 });
 
-test("every OpenCode opening reason and purpose applies the profile", async () => {
+test("an OpenCode launch gets the profile for every opening reason and purpose", async () => {
   const fixture = await createLaunchFixture();
   const workspace = join(fixture.root, "workspace");
   const requested = join(workspace, "src");
@@ -439,9 +439,10 @@ test("an agent directory outside its workspace prevents launch", async () => {
   }
 });
 
-// The public Paseo SDK hook chain lets an earlier `agent.open.before` hook or the caller set
-// `wrap`; `PluginLaunchWrap` requires a later hook to return the same wrap or fail the open.
-test("a wrap set by an earlier hook or caller makes the OpenCode launch fail", async () => {
+// The public Paseo SDK's launch-wrap contract (in `@getpaseo/plugin` `dist/server/lifecycle.d.ts`)
+// lets an earlier `agent.open.before` hook set `wrap`; a later hook may omit it or return the same
+// wrap, and a different wrap fails the opening.
+test("a different wrap set by an earlier hook prevents an OpenCode launch", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
