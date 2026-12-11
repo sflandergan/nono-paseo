@@ -22,7 +22,7 @@ interface LaunchFixture {
   readonly binDirectory: string;
   readonly executable: string;
   readonly paseoHome: string;
-  readonly generatedOpenCodeRuntimeDirectory: string;
+  readonly openCodeRuntimeDirectory: string;
   cleanup(): Promise<void>;
 }
 
@@ -34,9 +34,9 @@ async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
   await mkdir(binDirectory, { recursive: true });
   const executable = join(binDirectory, "nono");
   const paseoHome = join(root, "Paseo Home $draft; & cache");
-  const generatedRuntimeDirectory = join(paseoHome, "runtime", "opencode");
-  await mkdir(generatedRuntimeDirectory, { recursive: true });
-  const generatedOpenCodeRuntimeDirectory = await realpath(generatedRuntimeDirectory);
+  const runtimeDirectory = join(paseoHome, "runtime", "opencode");
+  await mkdir(runtimeDirectory, { recursive: true });
+  const openCodeRuntimeDirectory = await realpath(runtimeDirectory);
 
   if (includeNono) {
     const argumentLog = join(root, "arguments.log");
@@ -56,7 +56,7 @@ async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
     binDirectory,
     executable,
     paseoHome,
-    generatedOpenCodeRuntimeDirectory,
+    openCodeRuntimeDirectory,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
@@ -257,7 +257,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
     assert.ok(result.wrap);
     assert.equal(
       argumentAfter(result.wrap, "--read"),
-      fixture.generatedOpenCodeRuntimeDirectory,
+      fixture.openCodeRuntimeDirectory,
     );
   } finally {
     await fixture.cleanup();
@@ -315,7 +315,7 @@ test("an agent attached to a local workspace scopes the profile to the workspace
     assert.ok(result.wrap);
     assert.equal(argumentAfter(result.wrap, "--workdir"), canonicalWorkspace);
     assert.deepEqual(allowedDirectories(result.wrap), [canonicalWorkspace, "/tmp"]);
-    assert.deepEqual(readDirectories(result.wrap), [fixture.generatedOpenCodeRuntimeDirectory]);
+    assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
     assert.ok(!allowedDirectories(result.wrap).includes(await realpath(requested)));
   } finally {
     await fixture.cleanup();

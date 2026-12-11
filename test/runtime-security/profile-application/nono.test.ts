@@ -25,7 +25,7 @@ interface NonoFixture {
   readonly binDirectory: string;
   readonly executable: string;
   readonly argumentLog: string;
-  readonly generatedOpenCodeRuntimeDirectory: DirectoryPath;
+  readonly openCodeRuntimeDirectory: DirectoryPath;
   cleanup(): Promise<void>;
 }
 
@@ -46,7 +46,7 @@ async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture
   await mkdir(binDirectory, { recursive: true });
   const executable = join(executableDirectory, "nono");
   const argumentLog = join(root, "arguments.log");
-  const generatedOpenCodeRuntimeDirectory = await createGeneratedRuntimeDirectory(root);
+  const openCodeRuntimeDirectory = await createOpenCodeRuntimeDirectory(root);
 
   const lines = [
     "#!/bin/sh",
@@ -70,18 +70,18 @@ async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture
     binDirectory,
     executable,
     argumentLog,
-    generatedOpenCodeRuntimeDirectory,
+    openCodeRuntimeDirectory,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
   };
 }
 
-async function createGeneratedRuntimeDirectory(root: string): Promise<DirectoryPath> {
+async function createOpenCodeRuntimeDirectory(root: string): Promise<DirectoryPath> {
   const paseoHome = join(root, "Paseo Home $draft; & cache");
-  const generatedRuntimeDirectory = join(paseoHome, "runtime", "opencode");
-  await mkdir(generatedRuntimeDirectory, { recursive: true });
-  return resolveDirectoryPath(generatedRuntimeDirectory, "generated OpenCode runtime directory");
+  const openCodeRuntimeDirectory = join(paseoHome, "runtime", "opencode");
+  await mkdir(openCodeRuntimeDirectory, { recursive: true });
+  return resolveDirectoryPath(openCodeRuntimeDirectory, "OpenCode runtime directory");
 }
 
 async function readArgumentLog(path: string): Promise<string[]> {
@@ -102,7 +102,7 @@ function grantedDirectories(launch: readonly string[]): string[] {
 function buildExpectedLaunchVector(
   executable: string,
   scope: DirectoryPath,
-  generatedOpenCodeRuntimeDirectory: DirectoryPath,
+  openCodeRuntimeDirectory: DirectoryPath,
 ): readonly string[] {
   return [
     executable,
@@ -117,7 +117,7 @@ function buildExpectedLaunchVector(
     "--allow",
     "/tmp",
     "--read",
-    generatedOpenCodeRuntimeDirectory,
+    openCodeRuntimeDirectory,
     "--",
   ];
 }
@@ -130,7 +130,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
-        generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       }),
     );
 
@@ -149,7 +149,7 @@ test("checking the official OpenCode profile runs nono profile show", async () =
     await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
-        generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       }),
     );
 
@@ -173,7 +173,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
-        generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       }),
     );
     const executable = await realpath(fixture.executable);
@@ -181,20 +181,20 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     assert.equal(
       launch.includes("--read"),
       true,
-      "the launch must grant the generated OpenCode runtime directory read access",
+      "the launch must grant the OpenCode runtime directory read access",
     );
     assert.deepEqual(
       launch,
       buildExpectedLaunchVector(
         executable,
         scope,
-        fixture.generatedOpenCodeRuntimeDirectory,
+        fixture.openCodeRuntimeDirectory,
       ),
     );
     assert.deepEqual(grantedDirectories(launch), [
       scope,
       "/tmp",
-      fixture.generatedOpenCodeRuntimeDirectory,
+      fixture.openCodeRuntimeDirectory,
     ]);
   } finally {
     await fixture.cleanup();
@@ -210,7 +210,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
       withPluginEnvironment({ PATH: join(fixture.root, "empty-bin") }, () =>
         buildNonoLaunchCommand({
           scope,
-          generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         }),
       ),
       (error: unknown) => {
@@ -237,7 +237,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
-          generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         }),
       ),
       (error: unknown) => {
@@ -261,7 +261,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
-          generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         }),
       ),
       (error: unknown) => {
@@ -287,7 +287,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
-          generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         }),
       ),
       (error: unknown) => {
@@ -311,7 +311,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand(
-        { scope, generatedOpenCodeRuntimeDirectory: fixture.generatedOpenCodeRuntimeDirectory },
+        { scope, openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory },
         { signal: controller.signal },
       ),
     );
@@ -334,14 +334,14 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     // @ts-expect-error Raw scope strings must be validated with resolveDirectoryPath.
     scope: directory,
-    generatedOpenCodeRuntimeDirectory: directory as DirectoryPath,
+    openCodeRuntimeDirectory: directory as DirectoryPath,
   });
 }
 
-function assertUncheckedGeneratedRuntimeStringIsRejected(directory: string): void {
+function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     scope: directory as DirectoryPath,
-    // @ts-expect-error Raw generated runtime directory strings must be validated with resolveDirectoryPath.
-    generatedOpenCodeRuntimeDirectory: directory,
+    // @ts-expect-error Raw OpenCode runtime directory strings must be validated with resolveDirectoryPath.
+    openCodeRuntimeDirectory: directory,
   });
 }

@@ -17,7 +17,7 @@ export type DirectoryRole =
   | "agent working directory"
   | "workspace directory"
   | "Paseo home directory"
-  | "generated OpenCode runtime directory";
+  | "OpenCode runtime directory";
 
 /** A candidate directory tested for containment within a scope directory. */
 export interface DirectoryContainment {
