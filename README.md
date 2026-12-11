@@ -18,8 +18,7 @@ configuration. Review the upstream pack before installing it. The plugin only ch
 is installed and resolves.
 
 When a prerequisite is missing, the plugin refuses the covered launch and reports the failed check
-with a corrective action rather than downloading software, switching providers, widening access, or
-retrying unsandboxed.
+with a corrective action.
 
 ## Build and install
 
@@ -56,11 +55,11 @@ proves neither that prerequisites are usable nor that an agent launch stayed und
 ## Effective filesystem access
 
 For a covered opening the plugin adds this launch prefix, where `ROOT` is the canonical workspace
-scope and `GENERATED_RUNTIME_DIRECTORY` is Paseo's canonical generated OpenCode runtime directory:
+scope and `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --read GENERATED_RUNTIME_DIRECTORY --
+  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY --
 ```
 
 Effective filesystem access is the union of:
@@ -69,21 +68,20 @@ Effective filesystem access is the union of:
   paths; `~/.claude`, `~/.codex`, and `~/.npm`; nono packages, profiles, and drafts; `~/.opencode`
   and `~/.agents`; and toolchain and cache groups.
 - Recursive read/write access to `ROOT` and to all of `/tmp`.
-- Read-only access to `GENERATED_RUNTIME_DIRECTORY`, Paseo's generated
+- Read-only access to `OPENCODE_RUNTIME_DIRECTORY`, Paseo's
   `<PASEO_HOME>/runtime/opencode` directory.
 
 The read-only launch grant is additive. It adds no write access and does not remove write access
-already granted by the workspace, `/tmp`, or the pack. Write denial inside the generated runtime
+already granted by the workspace, `/tmp`, or the pack. Write denial inside the OpenCode runtime
 directory therefore holds only when that directory lies outside every write-capable grant; the
-tested ordinary layout places it outside them. No whole-Paseo-home, whole-`runtime`, or
-`opencode-home` grant is made.
+tested ordinary layout places it outside them.
 
 `/tmp` and the pack's temporary paths are shared, not private to an agent. The sandbox covers the
 OpenCode server process and its descendants; Paseo host tools, provider probes, and orchestration
 run outside it. Credentials reachable through the workspace, `/tmp`, inherited pack grants, or the
 process environment remain readable by the sandboxed server.
 
-## Paseo home and the generated OpenCode runtime directory
+## Paseo home and the OpenCode runtime directory
 
 The plugin reads `PASEO_HOME` only from its own trusted process environment and requires a nonempty,
 absolute path. Standard Paseo launchers supply the selected absolute home, including a custom
@@ -93,8 +91,7 @@ select this path.
 The Paseo home must exist and be a directory; a symlinked home is accepted. The plugin canonicalizes
 the home, joins `runtime/opencode`, canonicalizes that directory, and requires it to equal the fixed
 joined path. Paseo creates that directory during provider initialization; a redirect of `runtime` or
-`opencode` is refused rather than granted. Missing or invalid paths refuse the launch. The plugin
-never creates directories or falls back to an ancestor, `/tmp`, or an unsandboxed retry.
+`opencode` is refused rather than granted. Missing or invalid paths refuse the launch.
 
 ## Verification
 
