@@ -110,7 +110,7 @@ where applicable. Deleted declarations are recorded against the file that replac
 ### Deleted catch-all declarations
 
 `test/integration/support/types.ts` (17 exports) and `test/integration/support/constants.ts`
-(19 exports) are deleted. Every declaration has a final owner, recorded above, except:
+(21 exports) are deleted. Every declaration has a final owner, recorded above, except:
 
 | Deleted declaration | Disposition |
 |---|---|
