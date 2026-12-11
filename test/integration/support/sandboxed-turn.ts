@@ -66,9 +66,8 @@ function toolCallsFrom(entries: readonly TimelineEntry[]): ToolCallResult[] {
     if (!("type" in item) || item.type !== "tool_call") continue;
     const detail = asRecord(item.detail);
     const metadata = asRecord(item.metadata);
-    // The pinned Paseo 0.18.2 / OpenCode 2.3.2 producer reports shell exit status as
-    // `metadata.exit`; the protocol's optional `detail.exitCode` is absent, so assertions use
-    // this single field.
+    // The timeline producer reports shell exit status as `metadata.exit`; the protocol's
+    // optional `detail.exitCode` is absent, so assertions use this single field.
     const exitCode = typeof metadata["exit"] === "number" ? metadata["exit"] : null;
     calls.push({
       callId: typeof item.callId === "string" ? item.callId : "",

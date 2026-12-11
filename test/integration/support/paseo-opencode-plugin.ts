@@ -19,8 +19,8 @@ export const PASEO_PLUGIN_PACKAGE = /^paseo-v2-[0-9a-f]{64}$/;
 
 /**
  * Paseo's plugin tools that the current scripted turn must offer to the model.
- * These names were observed from the pinned Paseo 0.18.2 plugin; requiring several keeps the
- * assertion about plugin registration rather than a single incidental tool name.
+ * These names were observed from the Paseo plugin; requiring several keeps the assertion about
+ * plugin registration rather than a single incidental tool name.
  */
 export const REQUIRED_PASEO_TOOLS = [
   "paseo_create_agent",

@@ -7,6 +7,7 @@ import {
   createAgent,
 } from "../support/agents.ts";
 import {
+  asRecord,
   execInContainer,
   withTimeout,
 } from "../support/commands.ts";
@@ -19,9 +20,9 @@ import {
 
 /**
  * Removes the official pack and proves a covered launch fails without starting a replacement
- * server or leaving a nono process, then restores the pinned pack.
+ * server or leaving a nono process, then restores the pack that was installed before removal.
  */
-export async function scenarioMissingPack(
+export async function scenarioMissingNonoPack(
   t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
@@ -34,12 +35,16 @@ export async function scenarioMissingPack(
   const beforePids = (await inspectServers(environment.container))
     .map((server) => server.pid)
     .sort();
+  const packVersion = await readInstalledPackVersion(
+    environment.container,
+    "nolabs-ai/opencode",
+  );
   try {
     const removed = await execInContainer(environment.container, [
       "nono", "remove", "nolabs-ai/opencode",
     ]);
     assert.equal(removed.exitCode, 0, `could not remove the pack: ${removed.stderr}`);
-    const error = await expectAgentCreationFailure(environment, "missing-pack");
+    const error = await createAgentExpectingMissingPackFailure(environment, "missing-pack");
     assertMissingPackError(error);
     await assertNoReplacementServer(environment, beforePids);
     t.diagnostic(
@@ -53,8 +58,27 @@ export async function scenarioMissingPack(
       })}`,
     );
   } finally {
-    await restoreOpenCodePack(environment.container);
+    await restoreOpenCodePack(environment.container, packVersion);
   }
+}
+
+async function readInstalledPackVersion(
+  container: StartedTestContainer,
+  packName: string,
+): Promise<string> {
+  const listed = await execInContainer(container, ["nono", "list", "--installed", "--json"]);
+  assert.equal(listed.exitCode, 0, `could not list the installed packs: ${listed.stderr}`);
+  const packages = asRecord(asRecord(JSON.parse(listed.stdout))["packages"]);
+  assert.ok(
+    Object.hasOwn(packages, packName),
+    `installed pack ${packName} is absent from nono list --installed: ${listed.stdout}`,
+  );
+  const version = asRecord(packages[packName])["version"];
+  assert.ok(
+    typeof version === "string" && version.length > 0,
+    `installed pack ${packName} has no version in nono list --installed: ${listed.stdout}`,
+  );
+  return version;
 }
 
 async function assertNoReplacementServer(
@@ -71,9 +95,12 @@ async function assertNoReplacementServer(
   assert.equal(await hasNonoProcess(environment.container), false);
 }
 
-async function restoreOpenCodePack(container: StartedTestContainer): Promise<void> {
+async function restoreOpenCodePack(
+  container: StartedTestContainer,
+  version: string,
+): Promise<void> {
   const restored = await execInContainer(container, [
-    "nono", "pull", "nolabs-ai/opencode@0.4.2",
+    "nono", "pull", `nolabs-ai/opencode@${version}`,
   ]);
   assert.equal(restored.exitCode, 0, `could not restore the pack: ${restored.stderr}`);
   const shown = await execInContainer(container, [
@@ -93,7 +120,7 @@ function assertMissingPackError(error: Error): void {
   assert.doesNotMatch(error.message, /did not activate|timed out for|timed out after/i);
 }
 
-async function expectAgentCreationFailure(
+async function createAgentExpectingMissingPackFailure(
   environment: Environment,
   marker: string,
 ): Promise<Error> {

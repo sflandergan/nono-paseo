@@ -48,14 +48,13 @@ export interface Environment extends ContainerHandle {
 }
 
 /**
- * Verifies the pinned toolchain, prepares the fixture worktree and model endpoint, installs the
- * plugin, and connects the Paseo client to the disposable daemon.
+ * Prepares the fixture worktree and model endpoint, installs the plugin, and connects the Paseo
+ * client to the disposable daemon.
  */
 export async function createEnvironment(
   t: TestContext,
   handle: ContainerHandle,
 ): Promise<Environment> {
-  await verifyToolVersions(handle.container);
   await logEffectivePackPolicy(t, handle.container);
   const setup = await prepareFixtures(handle.container);
   await startModelServer(handle.container);
@@ -72,21 +71,6 @@ export async function createEnvironment(
   const workspace = await client.workspaces.open(setup.worktree);
   assert.equal(workspace.directory, setup.worktree);
   return { ...handle, client, workspace, setup, agents: new Set() };
-}
-
-async function verifyToolVersions(container: StartedTestContainer): Promise<void> {
-  const opencode = await execInContainer(container, ["opencode", "--version"]);
-  assert.equal(opencode.exitCode, 0, `OpenCode version check failed: ${opencode.stderr}`);
-  assert.match(opencode.stdout, /v2\.3\.2/);
-  const nono = await execInContainer(container, ["nono", "--version"]);
-  assert.equal(nono.exitCode, 0, `nono version check failed: ${nono.stderr}`);
-  assert.match(nono.stdout, /0\.83\.0/);
-  const paseo = await execInContainer(container, ["paseo", "--version"]);
-  assert.equal(paseo.exitCode, 0, `Paseo version check failed: ${paseo.stderr}`);
-  assert.equal(paseo.stdout.trim(), "0.18.2");
-  const packs = await execInContainer(container, ["nono", "list", "--installed", "--json"]);
-  assert.equal(packs.exitCode, 0, `nono pack listing failed: ${packs.stderr}`);
-  assert.match(packs.stdout, /0\.4\.2/);
 }
 
 async function prepareFixtures(container: StartedTestContainer): Promise<SetupResult> {

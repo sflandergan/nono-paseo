@@ -9,7 +9,7 @@ import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
 import { scenarioReopen } from "./scenarios/reopen.ts";
-import { scenarioMissingPack } from "./scenarios/missing-pack.ts";
+import { scenarioMissingNonoPack } from "./scenarios/missing-nono-pack.ts";
 import { scenarioDisableEnable } from "./scenarios/disable-enable.ts";
 import { scenarioTeardown } from "./scenarios/teardown.ts";
 
@@ -43,8 +43,8 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
     scenarioPaseoOpenCodePluginReadOnly(t, environment, agent, marker));
   await runStep(t, "reopening an agent preserves filesystem restrictions", () =>
     scenarioReopen(t, environment, agent, marker));
-  await runStep(t, "a missing official pack prevents an OpenCode launch", () =>
-    scenarioMissingPack(t, environment, agent));
+  await runStep(t, "a missing nono pack prevents an OpenCode launch", () =>
+    scenarioMissingNonoPack(t, environment, agent));
   await runStep(t, "disabling the plugin removes profile application and re-enabling restores it", () =>
     scenarioDisableEnable(t, environment));
   await runStep(t, "agents and the disposable daemon stop cleanly", () =>
