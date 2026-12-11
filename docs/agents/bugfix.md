@@ -8,6 +8,7 @@
   `docs/contexts/<context>/CONTEXT.md` glossaries when they exist, for bounded context boundaries
   and domain terms
 - `docs/adr/index.md` for documented decisions
+- `docs/features/index.md` for implemented capabilities and the capability maps it links
 - Area docs relevant to the bug location
 
 Ask for clarification before a concrete task depends on an architectural or domain decision the
