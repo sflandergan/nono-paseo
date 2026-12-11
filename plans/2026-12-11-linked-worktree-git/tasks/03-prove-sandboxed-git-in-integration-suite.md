@@ -2,7 +2,7 @@
 
 **Objective:** Add a Docker integration scenario proving a sandboxed agent in the fixture linked worktree can run `git rev-parse HEAD` and `git log`, update the exact-grant assertions for the two added read grants, and record the observed `git status` behaviour under read-only grants for Task 04.
 
-**Dependencies:** Task 02 (the launch vector now carries `--read <git directory>` then `--read <git common directory>` for a validated linked worktree).
+**Dependencies:** Task 02 (the launch vector now carries a `--read` for the git directory and one for the git common directory of a linked worktree).
 
 **Files:**
 
@@ -13,7 +13,7 @@
 
 **Interfaces:**
 
-- Consumes: the launch-vector grant order from Task 02 (`--read` values: OpenCode runtime directory, git directory, git common directory); `runScriptedTurn(environment, agent, token, commands)` and `assertSuccess(call)` from `test/integration/support/sandboxed-turn.ts`; `execInContainer` / `readContainerFile` from `test/integration/support/commands.ts`; `WORKTREE` from `fixture-worktree.ts`. The fixture layout from `test/integration/fixtures/setup.mjs` (source checkout `/work/source`, linked worktree `/work/worktrees/agent` on branch `profile-application`, seed commit message `fixture: seed source checkout`).
+- Consumes: the `--read` grants Task 02 emits, in the order it emits them (OpenCode runtime directory, git directory, git common directory), which `assertLaunchGrants` compares as an exact list; `runScriptedTurn(environment, agent, token, commands)` and `assertSuccess(call)` from `test/integration/support/sandboxed-turn.ts`; `execInContainer` / `readContainerFile` from `test/integration/support/commands.ts`; `WORKTREE` from `fixture-worktree.ts`. The fixture layout from `test/integration/fixtures/setup.mjs` (source checkout `/work/source`, linked worktree `/work/worktrees/agent` on branch `profile-application`, seed commit message `fixture: seed source checkout`).
 - Produces: exported constants `GIT_DIRECTORY = "/work/source/.git/worktrees/agent"` and `GIT_COMMON_DIRECTORY = "/work/source/.git"` in `fixture-worktree.ts`; `scenarioLinkedWorktreeGit(t: TestContext, environment: Environment, agent: PaseoAgentHandle): Promise<void>` in `scenarios/linked-worktree-git.ts`; a `t.diagnostic` JSON line beginning `linked worktree git status probe:` with fields `exitCode` (number), `stdout`, `stderr` (each truncated to 500 characters) — Task 04 consumes this diagnostic. No change to `setup.mjs` is needed: it already builds the real linked worktree, and the scenario asserts the constants against the fixture's actual `.git` file contents before trusting them.
 
 - [ ] **Step 1: Add the git path constants, the scenario, and its registration**
@@ -259,7 +259,7 @@ Leave `runNonoProbe` unchanged: probes pass their own explicit trailing grants, 
 Run: `pnpm run typecheck && pnpm test && pnpm build && pnpm test:integration`
 Expected: PASS for every command, including the new `"a linked worktree agent can run read-only git commands"` step and the updated read-only-plugin step.
 
-From the integration output, copy the diagnostic line beginning `linked worktree git status probe:` verbatim into your task report. Task 04's README wording depends on its `exitCode`/`stderr` fields; include the full JSON in the report so the choice is auditable.
+From the integration output, copy the diagnostic line beginning `linked worktree git status probe:` verbatim into your task report. Task 04's README wording depends on its `exitCode`/`stderr` fields; include the full JSON in the report and in the body of this task's commit (Step 5) so the choice is auditable from the repository history.
 
 Changed-code audit: no production declarations change in this task. The only changed exported declarations are test-support exports (`GIT_DIRECTORY`, `GIT_COMMON_DIRECTORY` constants; `scenarioLinkedWorktreeGit`); confirm no new function-like body over 40 physical lines (`scenarioLinkedWorktreeGit` is ~35 lines including signature) and record the audit outcome in your task report.
 
@@ -267,5 +267,5 @@ Changed-code audit: no production declarations change in this task. The only cha
 
 ```bash
 git add test/integration/support/fixture-worktree.ts test/integration/support/nono-policy.ts test/integration/scenarios/linked-worktree-git.ts test/integration/profile-application.test.ts
-git commit -m "test: prove sandboxed read-only git in linked worktrees"
+git commit -m "test: prove sandboxed read-only git in linked worktrees" -m "linked worktree git status probe: <the JSON copied in Step 4>"
 ```

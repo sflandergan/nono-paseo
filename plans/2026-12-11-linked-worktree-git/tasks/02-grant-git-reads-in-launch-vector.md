@@ -1,12 +1,12 @@
 # Task 02 — Grant git reads in the launch vector
 
-**Objective:** Pass the discovered git directories from `applyProfile` into `buildNonoLaunchCommand` so each validated directory gains a `--read` grant after the OpenCode runtime directory grant, with exact-vector tests at both layers.
+**Objective:** Pass the discovered git directories from `applyProfile` into `buildNonoLaunchCommand` so each one adds a `--read` pair to the launch vector, with exact-vector tests at both layers.
 
 **Dependencies:** Task 01 (`resolveGitReadDirectories` exported from `git-directory.ts`; `DirectoryRole` includes `"git directory"` / `"git common directory"`).
 
 **Files:**
 
-- Modify: `src/runtime-security/profile-application/nono.ts:6`, `src/runtime-security/profile-application/nono.ts:15-21`, `src/runtime-security/profile-application/nono.ts:42-51`, `src/runtime-security/profile-application/nono.ts:62-82`
+- Modify: `src/runtime-security/profile-application/nono.ts:15-21`, `src/runtime-security/profile-application/nono.ts:42-51`, `src/runtime-security/profile-application/nono.ts:62-82`
 - Modify: `src/runtime-security/profile-application/apply-profile.ts:1-5`, `src/runtime-security/profile-application/apply-profile.ts:9-18`, `src/runtime-security/profile-application/apply-profile.ts:30-34`
 - Modify (test): `test/runtime-security/profile-application/nono.test.ts` (helper at lines 214–235, new tests after line 314, compile-time contract at end of file)
 - Modify (test): `test/runtime-security/profile-application/apply-profile.test.ts` (new helper + tests after line 155 / at end of file)
@@ -14,7 +14,7 @@
 **Interfaces:**
 
 - Consumes: `resolveGitReadDirectories(scope: DirectoryPath): Promise<readonly DirectoryPath[]>` from Task 01.
-- Produces: `BuildNonoLaunchCommandInput` gains `readonly gitReadDirectories?: readonly DirectoryPath[]` in `nono.ts`. `buildNonoArguments` appends `--read <path>` for each entry, in order, after the OpenCode runtime directory grant and before `--`, skipping any entry already within `scope`; it gains no filesystem access. `applyProfile` resolves the scope as today, then calls `resolveOpenCodeRuntimeDirectory()` and `resolveGitReadDirectories(scope)` and passes both results in. The returned `request.wrap` shape is unchanged; a launch with no discovered git directories produces today's exact vector.
+- Produces: `BuildNonoLaunchCommandInput` gains `readonly gitReadDirectories?: readonly DirectoryPath[]` in `nono.ts`. `buildNonoArguments` adds a `--read <path>` pair for each entry; it gains no filesystem access and does no containment check (discovery already returns only directories outside `scope`). `applyProfile` resolves the scope as today, then calls `resolveOpenCodeRuntimeDirectory()` and `resolveGitReadDirectories(scope)` and passes both results in. The returned `request.wrap` shape is unchanged; a launch with no discovered git directories produces today's exact vector.
 
 - [ ] **Step 1: Write the failing tests**
 
@@ -64,10 +64,10 @@ function buildExpectedLaunchVector(
 }
 ```
 
-Then insert these three tests after the test `"the OpenCode launch vector keeps each path as one literal argument"` (which ends at line 314):
+Then insert these two tests after the test `"the OpenCode launch vector keeps each path as one literal argument"` (which ends at line 314):
 
 ```ts
-test("validated git directories gain read access after the OpenCode runtime directory", async () => {
+test("a linked worktree launch grants its git directories read-only", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scopeDirectory = join(fixture.root, "workspace");
@@ -107,41 +107,7 @@ test("validated git directories gain read access after the OpenCode runtime dire
   }
 });
 
-test("a git directory inside the workspace scope gains no extra launch argument", async () => {
-  const fixture = await createFixture({ stdout: usableProfileDescription });
-  try {
-    const scopeDirectory = join(fixture.root, "workspace");
-    await mkdir(scopeDirectory, { recursive: true });
-    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
-    const gitReadDirectories = await createGitReadDirectories(fixture.root);
-    const insideDirectory = join(scopeDirectory, "inside-scope-git");
-    await mkdir(insideDirectory, { recursive: true });
-    const insideScope = await resolveDirectoryPath(insideDirectory, "git directory");
-
-    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-      buildNonoLaunchCommand({
-        scope,
-        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitReadDirectories: [insideScope, ...gitReadDirectories],
-      }),
-    );
-
-    assert.deepEqual(
-      launch,
-      buildExpectedLaunchVector(
-        await realpath(fixture.executable),
-        scope,
-        fixture.openCodeRuntimeDirectory,
-        gitReadDirectories,
-      ),
-    );
-    assert.equal(launch.includes(insideScope), false);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("an empty git directory list keeps the OpenCode launch vector unchanged", async () => {
+test("a workspace without git directories keeps the launch vector unchanged", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
@@ -214,7 +180,7 @@ async function createLinkedWorktreeScope(root: string): Promise<{
 Then append these two tests at the end of `apply-profile.test.ts`:
 
 ```ts
-test("a linked worktree workspace gains read access to its git directory and git common directory", async () => {
+test("a linked worktree workspace launches with its git directories read-only", async () => {
   const fixture = await createLaunchFixture();
   try {
     const worktree = await createLinkedWorktreeScope(fixture.root);
@@ -238,7 +204,7 @@ test("a linked worktree workspace gains read access to its git directory and git
   }
 });
 
-test("a workspace with a malformed git file opens without extra git read access", async () => {
+test("a malformed git file launches without git grants", async () => {
   const fixture = await createLaunchFixture();
   try {
     const worktree = await createLinkedWorktreeScope(fixture.root);
@@ -265,23 +231,11 @@ The pre-existing test `"an agent attached to a worktree workspace uses the workt
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `node --test test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/apply-profile.test.ts`
-Expected: FAIL — the new `nono.test.ts` cases fail because `gitReadDirectories` is not yet a field of `BuildNonoLaunchCommandInput` (typecheck-level mismatch surfacing as wrong vectors at runtime), and `"a linked worktree workspace gains read access…"` fails because `applyProfile` does not yet pass git directories. Also run `pnpm run typecheck`; expected FAIL with errors naming `gitReadDirectories` (unknown property / missing export usage). The malformed-file test should already pass (it asserts today's behavior), which is correct — it guards the fail-soft contract.
+Expected: FAIL — the new `nono.test.ts` cases fail because `gitReadDirectories` is not yet a field of `BuildNonoLaunchCommandInput` (typecheck-level mismatch surfacing as wrong vectors at runtime), and `"a linked worktree workspace launches with its git directories read-only"` fails because `applyProfile` does not yet pass git directories. Also run `pnpm run typecheck`; expected FAIL with errors naming `gitReadDirectories` (unknown property / missing export usage). The malformed-file test should already pass (it asserts today's behavior), which is correct — it guards the fail-soft contract.
 
 - [ ] **Step 3: Write the minimal implementation**
 
-In `src/runtime-security/profile-application/nono.ts`, change line 6 from
-
-```ts
-import type { DirectoryPath } from "./directory-path.ts";
-```
-
-to
-
-```ts
-import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
-```
-
-Replace the interface at lines 15–21:
+In `src/runtime-security/profile-application/nono.ts`, replace the interface at lines 15–21 (the import on line 6 stays unchanged):
 
 ```ts
 /** The validated directories that bound a nono launch. */
@@ -303,8 +257,8 @@ export interface BuildNonoLaunchCommandInput {
   /** Paseo's OpenCode runtime directory, which receives read access only. */
   readonly openCodeRuntimeDirectory: DirectoryPath;
   /**
-   * Validated git directories outside the scope, which receive read access only. Omitted or
-   * empty means no git grants, producing exactly the vector without them.
+   * Git directories outside the scope, which receive read access only. Omitted or empty means
+   * no git grants, producing exactly the vector without them.
    */
   readonly gitReadDirectories?: readonly DirectoryPath[];
 }
@@ -321,8 +275,8 @@ with
 
 ```ts
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, followed by any validated git directories as read-only grants,
- * and remains bounded by the Paseo hook budget.
+ * each as one literal argument, plus a read-only grant for each git directory, and remains
+ * bounded by the Paseo hook budget.
 ```
 
 Replace `buildNonoArguments` (lines 62–82):
@@ -358,13 +312,6 @@ function buildNonoArguments(
   executable: string,
   { scope, openCodeRuntimeDirectory, gitReadDirectories = [] }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
-  const gitReads: string[] = [];
-  for (const directory of gitReadDirectories) {
-    if (isWithinDirectory({ scope, candidate: directory })) {
-      continue;
-    }
-    gitReads.push("--read", directory);
-  }
   return [
     executable,
     "run",
@@ -379,13 +326,13 @@ function buildNonoArguments(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
-    ...gitReads,
+    ...gitReadDirectories.flatMap((directory) => ["--read", directory]),
     "--",
   ];
 }
 ```
 
-This stays a pure mapping from validated directories to argv: the containment check is textual over already-canonical paths and touches no filesystem.
+This stays a pure mapping from directories to argv and touches no filesystem. It does no containment check: discovery (Task 01) already returns only directories outside the scope.
 
 In `src/runtime-security/profile-application/apply-profile.ts`, add the import after line 2 (`opencode-runtime-directory.ts` import):
 
@@ -396,8 +343,8 @@ import { resolveGitReadDirectories } from "./git-directory.ts";
 Extend the `applyProfile` JSDoc (lines 9–18) by inserting this sentence before `Other providers, and every unrelated request field, pass through unchanged.`:
 
 ```ts
- * A linked worktree's validated git directory and git common directory, when they lie outside
- * that scope, are added as read-only grants so read-only git works in the sandbox; degraded
+ * A linked worktree's git directory and git common directory are added as read-only grants when
+ * discovery finds them outside that scope, so read-only git works in the sandbox; failed
  * discovery adds nothing and never refuses the opening.
 ```
 
@@ -425,7 +372,7 @@ with:
 - [ ] **Step 4: Run tests to verify they pass, and complete the changed-code audit**
 
 Run: `node --test test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/apply-profile.test.ts`
-Expected: PASS (all tests in both files, including the three new `nono.test.ts` cases and the two new `apply-profile.test.ts` cases).
+Expected: PASS (all tests in both files, including the two new `nono.test.ts` cases and the two new `apply-profile.test.ts` cases).
 
 Run: `pnpm run typecheck`
 Expected: PASS (exit 0) — in particular the `@ts-expect-error` contract for `gitReadDirectories` must still be an error, or typecheck fails with "unused '@ts-expect-error' directive".
@@ -433,7 +380,7 @@ Expected: PASS (exit 0) — in particular the `@ts-expect-error` contract for `g
 Run: `pnpm test`
 Expected: PASS — the whole unit suite.
 
-Changed-code audit: enumerate each changed exported declaration — `BuildNonoLaunchCommandInput` (new optional field) in `nono.ts`; `applyProfile`'s contract sentence is documentation-only. Confirm no changed function-like body exceeds 40 physical lines (`buildNonoArguments` grows by the 6-line loop only; `applyProfile` by one line); record "no body over 40 lines, no exception needed" in your task report.
+Changed-code audit: enumerate each changed exported declaration — `BuildNonoLaunchCommandInput` (new optional field) in `nono.ts`; `applyProfile`'s contract sentence is documentation-only. Confirm no changed function-like body exceeds 40 physical lines (`buildNonoArguments` grows by one line; `applyProfile` by one line); record "no body over 40 lines, no exception needed" in your task report.
 
 - [ ] **Step 5: Commit**
 

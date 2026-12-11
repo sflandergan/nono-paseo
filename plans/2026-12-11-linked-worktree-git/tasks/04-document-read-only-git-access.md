@@ -19,7 +19,7 @@
 
 - [ ] **Step 1: Read the probe outcome and choose the README status sentence**
 
-From Task 03's report, take the `linked worktree git status probe:` JSON.
+From Task 03's report (or, if the report is unavailable, the body of Task 03's commit), take the `linked worktree git status probe:` JSON.
 
 - If `exitCode` is `0` **and** `stderr` is empty, `git status` works cleanly under the read-only grants. Use sentence **A** in Step 6.
 - Otherwise (non-zero exit, or a warning on stderr such as an index-refresh failure), `git status` is unreliable under the read-only grants. Use sentence **B** in Step 6.
@@ -47,8 +47,8 @@ Status: Accepted 2026-12-11.
 
 ## Context
 
-Issue #15 reported that a sandboxed OpenCode agent in a linked git worktree could not read git
-metadata. The launch grants the workspace scope read-write, but a linked worktree's `.git` is a
+Issue #15 reported that a sandboxed OpenCode agent in a linked git worktree could not access its
+git directories. The launch grants the workspace scope read-write, but a linked worktree's `.git` is a
 file pointing at a per-worktree git directory under the main repository, whose shared git common
 directory lies outside the scope. Both directories were unreachable inside the sandbox, so even
 `git rev-parse` and `git log` failed. The plugin can already append repeatable `--read` launch
@@ -60,34 +60,35 @@ the host, outside the sandbox, which is exactly the trust boundary this plugin e
 
 ## Decision
 
-Before a covered launch, the plugin inspects only the scope directory's own `.git` file on the
-trusted host. It grants read access to the git directory and the git common directory — in that
-order, after the OpenCode runtime directory grant — only when git corroborates the layout: the
-`.git` file is a regular file whose `gitdir:` pointer resolves to an existing directory, that
-directory holds a `HEAD` file and a back-pointer to this scope's `.git` file, and either its
+Before a covered launch, the plugin inspects only the scope directory's own `.git` on the trusted
+host. It grants read access to the git directory and the git common directory only when all of
+these hold: `.git` is a plain file, not a symbolic link, because the sandboxed agent can write
+to the scope and a link could borrow another worktree's `.git` file; its `gitdir:` pointer
+resolves to an existing directory; that directory holds a `HEAD` file and a `gitdir` file naming
+this scope's `.git` as its owner, which git writes when it creates the worktree; and either its
 `commondir` file names a git common directory holding `objects/` and `refs/` with the git
 directory exactly one level under its `worktrees/` folder, or there is no `commondir` file and
 the git directory itself holds `objects/` and `refs/`. Granting is read-only: no `--allow` or
 `--write` argument is ever produced for git paths, and a directory already inside the scope gets
-no extra argument. Any malformed, missing, or unvalidated input — including IO errors — grants
-nothing and never refuses the launch; the launch proceeds with today's vector. Scope selection is
-unchanged, and a normal repo-root workspace keeps its existing exposure.
+no extra argument. Any malformed or missing input, failed check, or IO error grants nothing and
+never refuses the launch; the launch proceeds with today's vector. Scope selection is unchanged,
+and a normal repo-root workspace keeps its existing exposure.
 
 ## Consequences
 
 - Read-only git operations (`rev-parse`, `log`, `diff`, …) work for a sandboxed agent in a
-  validated linked worktree; git write operations (`add`, `commit`, checkout, stash, …) remain
+  linked worktree whose git directory names the workspace as its owner; git write operations (`add`, `commit`, checkout, stash, …) remain
   denied there. This asymmetry with a normal repo-root workspace — whose `.git` directory already
   sits inside the read-write scope grant — is deliberate and is documented as a limitation in the
   README. `git status` behaviour under the read-only grants was probed in the integration suite
   and is described in the README; it is not part of the acceptance criteria either way.
 - Residual exposure is accepted: read access to the same repository's full history and shared git
   configuration, which can contain credential-bearing remote URLs. This is the same exposure
-  class a normal repo-root workspace already grants via the scope, narrowed here to validated
-  in-repo directories and read-only access.
-- A hand-written `.git` file cannot aim a grant at an unrelated directory: without git's own
-  back-pointer and directory structure, discovery grants nothing.
-- Rollback is a plain revert. Discovery writes no state, and repositories without a validated
+  class a normal repo-root workspace already grants via the scope, narrowed here to the directories
+  that name this workspace as their owner, with read-only access.
+- A hand-written `.git` file or a `.git` symbolic link cannot aim a grant at an unrelated
+  directory: without git's own back-pointer and directory structure, discovery grants nothing.
+- Rollback is a plain revert. Discovery writes no state, and repositories without a usable
   `.git` file produce byte-identical launch vectors.
 ```
 
@@ -114,7 +115,7 @@ In `docs/contexts/runtime-security/CONTEXT.md`, insert the following two entries
 **Git directory**:
 The directory holding one worktree's git state, as reported by `git rev-parse --git-dir`. For a
 linked worktree it is a per-worktree directory under the git common directory's `worktrees/`
-folder, such as `<main-repository>/.git/worktrees/<name>`.
+folder, such as `<main-repository>/.git/worktrees/<name>`. It is not the workspace directory.
 
 **Git common directory**:
 The shared git state directory for a repository and its linked worktrees, as reported by
@@ -138,9 +139,9 @@ with:
 ```markdown
 Profile application routes covered built-in OpenCode openings through nono's official OpenCode
 profile with a validated directory scope and read access to Paseo's OpenCode runtime directory.
-For a linked-worktree workspace whose `.git` file passes validation, it also grants read-only
+For a linked-worktree workspace whose git directory names it as owner, it also grants read-only
 access to the git directory and git common directory outside the scope, so read-only git commands
-work in the sandbox; degraded discovery grants nothing and never refuses the launch. Paseo owns
+work in the sandbox; failed discovery grants nothing and never refuses the launch. Paseo owns
 workspace and agent lifecycle, nono owns profile resolution and OS enforcement, and this plugin
 selects covered openings and supplies launch arguments through Paseo's hook.
 ```
@@ -165,8 +166,9 @@ And append this bullet under "Non-obvious Decisions", after the ADR 0001 bullet:
 
 ```markdown
 - [ADR 0002](../adr/0002-read-only-git-access-for-linked-worktrees.md) — a linked worktree's
-  validated git directory and git common directory are granted read-only (never read-write);
-  degraded discovery grants nothing rather than refusing the launch.
+  git directory and git common directory are granted read-only (never read-write), only when the
+  git directory names the workspace as its owner; failed discovery grants nothing rather than
+  refusing the launch.
 ```
 
 - [ ] **Step 6: Update the README effective-access section**
@@ -187,7 +189,7 @@ Effective filesystem access is the union of:
 - Recursive read/write access to `ROOT` and to all of `/tmp`.
 - Read-only access to `OPENCODE_RUNTIME_DIRECTORY`, Paseo's
   `<PASEO_HOME>/runtime/opencode` directory.
-- For a linked-worktree workspace whose `.git` file passes validation, read-only access to
+- For a linked-worktree workspace whose git directory names it as owner, read-only access to
   `GIT_DIRECTORY` and `GIT_COMMON_DIRECTORY`, its git directory and git common directory outside
   `ROOT` (the bracketed grants in the launch prefix). A git directory without a `commondir` file
   gains the single `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
@@ -199,7 +201,7 @@ tested ordinary layout places it outside them. The same holds for `GIT_DIRECTORY
 `GIT_COMMON_DIRECTORY`: they are never covered by a write grant added for git access.
 
 Git write operations (`add`, `commit`, checkout, stash, …) stay denied inside the sandbox for a
-linked-worktree workspace, because its git metadata is granted read-only; read operations such as
+linked-worktree workspace, because its git directory and git common directory are granted read-only; read operations such as
 `rev-parse`, `log`, and `diff` work. `git status` also succeeds under the read-only grants. A
 normal repo-root workspace keeps today's broader access, because its `.git` directory already sits
 inside `ROOT`.

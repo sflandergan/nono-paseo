@@ -1,6 +1,6 @@
-# Task 01 — Discover validated git read directories
+# Task 01 — Discover git read directories
 
-**Objective:** Add the fail-soft resolver that returns the validated git directory / git common directory outside a linked-worktree scope (or nothing), with the full discovery test matrix.
+**Objective:** Add the fail-soft resolver that returns the git directory and git common directory outside a linked-worktree scope when the git directory names that workspace as its owner (or nothing), with the discovery test matrix.
 
 **Dependencies:** None. This is the first task; Tasks 02–04 build on its interface.
 
@@ -15,9 +15,11 @@
 - Consumes: `resolveDirectoryPath(directory: string, directoryRole: DirectoryRole): Promise<DirectoryPath>` and `isWithinDirectory({ scope, candidate }: DirectoryContainment): boolean` from `src/runtime-security/profile-application/directory-path.ts`; `type DirectoryPath` / `type DirectoryRole` from the same module.
 - Produces: `resolveGitReadDirectories(scope: DirectoryPath): Promise<readonly DirectoryPath[]>` exported from `src/runtime-security/profile-application/git-directory.ts` — zero, one, or two canonical paths, git directory first, all outside `scope`; never rejects for discovery problems. Also produces `DirectoryRole` gains `"git directory"` and `"git common directory"` members, so tests and Task 02 fixtures can canonicalize git directories through the same helper.
 
+**Typing rule:** inside `git-directory.ts`, no function takes or returns a file path as `string`. Directories are `DirectoryPath`; files and folders are named by the literal unions `GitFileName` and `GitFolderName`. The only strings are pointer text read from a file (untrusted, resolved to a `DirectoryPath` or compared at the single place it is read) and the temp-directory root in tests.
+
 - [ ] **Step 1: Write the failing tests**
 
-Create `test/runtime-security/profile-application/git-directory.test.ts` with exactly this content. The fixture builder hand-creates the topology `git worktree add` produces (the spec requires temp-directory fixtures, and hand-built layouts can express the malformed cases real git never writes). Assertions compare canonical `DirectoryPath` values, so macOS temp-dir symlink chains cannot flake them.
+Create `test/runtime-security/profile-application/git-directory.test.ts` with exactly this content. The fixture hand-creates the topology `git worktree add` produces (the spec requires temp-directory fixtures, and hand-built layouts can express the malformed cases real git never writes). Each test groups cases that must produce the same result as subtests, and each subtest name states its situation. Assertions compare canonical `DirectoryPath` values, so macOS temp-dir symlink chains cannot flake them.
 
 ```ts
 import assert from "node:assert/strict";
@@ -25,343 +27,304 @@ import { execFileSync } from "node:child_process";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 import {
   type DirectoryPath,
+  type DirectoryRole,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { resolveGitReadDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 
-interface GitDirectoryFixture {
+/**
+ * A linked worktree layout under a fresh temp `root`: the workspace `scope`, its git
+ * `directory` (`<commonDirectory>/worktrees/agent`), and the git `commonDirectory`
+ * (`<root>/main/.git`, or `<scope>/shared` for the "inside scope" layout).
+ */
+interface GitFixture {
   readonly root: string;
-  readonly mainRepository: string;
-  readonly scopePath: string;
-  readonly gitFile: string;
-  readonly gitDirectoryPath: string;
-  readonly gitCommonDirectoryPath: string;
   readonly scope: DirectoryPath;
-  readonly gitDirectory: DirectoryPath;
-  readonly gitCommonDirectory: DirectoryPath;
+  readonly directory: DirectoryPath;
+  readonly commonDirectory: DirectoryPath;
   cleanup(): Promise<void>;
 }
 
-/**
- * Builds a valid linked-worktree layout under a fresh temp root:
- * `<root>/main/.git` is the git common directory holding `objects/` and `refs/`,
- * `<root>/agent` is the workspace whose `.git` file points at
- * `<root>/main/.git/worktrees/agent`, which carries `HEAD`, the back-pointer file
- * `gitdir`, and `commondir` containing `../..`.
- */
-async function createLinkedWorktreeFixture(): Promise<GitDirectoryFixture> {
+type Layout = "outside scope" | "inside scope";
+
+async function createDirectory(path: string, role: DirectoryRole): Promise<DirectoryPath> {
+  await mkdir(path, { recursive: true });
+  return resolveDirectoryPath(path, role);
+}
+
+async function createRepository(path: string): Promise<DirectoryPath> {
+  await mkdir(join(path, "objects"), { recursive: true });
+  await mkdir(join(path, "refs"), { recursive: true });
+  return resolveDirectoryPath(path, "git common directory");
+}
+
+/** Writes what git writes for a linked worktree: the `.git` pointer file, and `HEAD`, `gitdir`, `commondir` in the git directory. */
+async function linkWorktree(scope: DirectoryPath, directory: DirectoryPath): Promise<void> {
+  await writeFile(join(scope, ".git"), `gitdir: ${directory}\n`, "utf8");
+  await writeFile(join(directory, "HEAD"), "ref: refs/heads/agent\n", "utf8");
+  await writeFile(join(directory, "gitdir"), `${join(scope, ".git")}\n`, "utf8");
+  await writeFile(join(directory, "commondir"), "../..\n", "utf8");
+}
+
+async function createLinkedWorktreeFixture(layout: Layout = "outside scope"): Promise<GitFixture> {
   await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
   await chmod(fixtureParent, 0o700);
   const root = await mkdtemp(join(fixtureParent, "git-directory-"));
-  const mainRepository = join(root, "main");
-  const gitCommonDirectoryPath = join(mainRepository, ".git");
-  const gitDirectoryPath = join(gitCommonDirectoryPath, "worktrees", "agent");
-  const scopePath = join(root, "agent");
-  const gitFile = join(scopePath, ".git");
-  await mkdir(join(gitCommonDirectoryPath, "objects"), { recursive: true });
-  await mkdir(join(gitCommonDirectoryPath, "refs"), { recursive: true });
-  await mkdir(gitDirectoryPath, { recursive: true });
-  await mkdir(scopePath, { recursive: true });
-  await writeFile(gitFile, `gitdir: ${gitDirectoryPath}\n`, "utf8");
-  await writeFile(join(gitDirectoryPath, "HEAD"), "ref: refs/heads/agent\n", "utf8");
-  await writeFile(join(gitDirectoryPath, "gitdir"), `${gitFile}\n`, "utf8");
-  await writeFile(join(gitDirectoryPath, "commondir"), "../..\n", "utf8");
+  const scope = await createDirectory(join(root, "agent"), "workspace directory");
+  const commonDirectory = await createRepository(
+    layout === "inside scope" ? join(scope, "shared") : join(root, "main", ".git"),
+  );
+  const directory = await createDirectory(
+    join(commonDirectory, "worktrees", "agent"),
+    "git directory",
+  );
+  await linkWorktree(scope, directory);
   return {
     root,
-    mainRepository,
-    scopePath,
-    gitFile,
-    gitDirectoryPath,
-    gitCommonDirectoryPath,
-    scope: await resolveDirectoryPath(scopePath, "workspace directory"),
-    gitDirectory: await resolveDirectoryPath(gitDirectoryPath, "git directory"),
-    gitCommonDirectory: await resolveDirectoryPath(gitCommonDirectoryPath, "git common directory"),
+    scope,
+    directory,
+    commonDirectory,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
   };
 }
 
-test("a linked worktree workspace gains read access to its git directory and git common directory", async () => {
-  const fixture = await createLinkedWorktreeFixture();
+async function withFixture(
+  run: (fixture: GitFixture) => Promise<void>,
+  layout?: Layout,
+): Promise<void> {
+  const fixture = await createLinkedWorktreeFixture(layout);
   try {
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, [fixture.gitDirectory, fixture.gitCommonDirectory]);
+    await run(fixture);
   } finally {
     await fixture.cleanup();
   }
-});
+}
 
-test("a linked worktree addressed by a relative git directory pointer gains read access to its git directory and git common directory", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await writeFile(fixture.gitFile, "gitdir: ../main/.git/worktrees/agent\n", "utf8");
+interface DiscoveryCase {
+  readonly situation: string;
+  readonly arrange: (fixture: GitFixture) => Promise<void>;
+}
 
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, [fixture.gitDirectory, fixture.gitCommonDirectory]);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a linked worktree reached through a symbolic link gains read access to the canonical git directories", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    const alias = join(fixture.root, "main-alias");
-    await symlink(fixture.mainRepository, alias);
-    await writeFile(
-      fixture.gitFile,
-      `gitdir: ${join(alias, ".git", "worktrees", "agent")}\n`,
-      "utf8",
+async function assertDiscovery(
+  t: TestContext,
+  cases: readonly DiscoveryCase[],
+  expected: (fixture: GitFixture) => readonly DirectoryPath[],
+): Promise<void> {
+  for (const { situation, arrange } of cases) {
+    await t.test(situation, () =>
+      withFixture(async (fixture) => {
+        await arrange(fixture);
+        assert.deepEqual(await resolveGitReadDirectories(fixture.scope), expected(fixture));
+      }),
     );
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, [fixture.gitDirectory, fixture.gitCommonDirectory]);
-  } finally {
-    await fixture.cleanup();
   }
+}
+
+const grantsBoth = (fixture: GitFixture): readonly DirectoryPath[] => [
+  fixture.directory,
+  fixture.commonDirectory,
+];
+const grantsNothing = (): readonly DirectoryPath[] => [];
+
+test("a linked worktree is granted its git directories", async (t) => {
+  await assertDiscovery(
+    t,
+    [
+      { situation: "the pointer is absolute", arrange: async () => {} },
+      {
+        situation: "the pointer is relative",
+        arrange: async (fixture) => {
+          await writeFile(
+            join(fixture.scope, ".git"),
+            "gitdir: ../main/.git/worktrees/agent\n",
+            "utf8",
+          );
+        },
+      },
+      {
+        situation: "the pointer goes through a symbolic link to the repository",
+        arrange: async (fixture) => {
+          const alias = join(fixture.root, "main-alias");
+          await symlink(join(fixture.root, "main"), alias);
+          await writeFile(
+            join(fixture.scope, ".git"),
+            `gitdir: ${join(alias, ".git", "worktrees", "agent")}\n`,
+            "utf8",
+          );
+        },
+      },
+    ],
+    grantsBoth,
+  );
 });
 
-test("a workspace whose git directory holds the shared objects and refs gains read access to that directory alone", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(join(fixture.gitDirectoryPath, "commondir"));
-    await mkdir(join(fixture.gitDirectoryPath, "objects"), { recursive: true });
-    await mkdir(join(fixture.gitDirectoryPath, "refs"), { recursive: true });
+test("a git directory with shared objects is granted alone", async () => {
+  await withFixture(async (fixture) => {
+    await rm(join(fixture.directory, "commondir"));
+    await mkdir(join(fixture.directory, "objects"), { recursive: true });
+    await mkdir(join(fixture.directory, "refs"), { recursive: true });
 
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, [fixture.gitDirectory]);
-  } finally {
-    await fixture.cleanup();
-  }
+    assert.deepEqual(await resolveGitReadDirectories(fixture.scope), [fixture.directory]);
+  });
 });
 
-test("a workspace whose git directories lie inside its scope gains no extra read access", async () => {
-  await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
-  await chmod(fixtureParent, 0o700);
-  const root = await mkdtemp(join(fixtureParent, "git-directory-inside-"));
-  try {
-    const scopePath = join(root, "workspace");
-    const gitCommonDirectoryPath = join(scopePath, "shared");
-    const gitDirectoryPath = join(gitCommonDirectoryPath, "worktrees", "meta");
-    await mkdir(join(gitCommonDirectoryPath, "objects"), { recursive: true });
-    await mkdir(join(gitCommonDirectoryPath, "refs"), { recursive: true });
-    await mkdir(gitDirectoryPath, { recursive: true });
-    const gitFile = join(scopePath, ".git");
-    await writeFile(gitFile, `gitdir: ${gitDirectoryPath}\n`, "utf8");
-    await writeFile(join(gitDirectoryPath, "HEAD"), "ref: refs/heads/meta\n", "utf8");
-    await writeFile(join(gitDirectoryPath, "gitdir"), `${gitFile}\n`, "utf8");
-    await writeFile(join(gitDirectoryPath, "commondir"), "../..\n", "utf8");
-    const scope = await resolveDirectoryPath(scopePath, "workspace directory");
-
-    const resolved = await resolveGitReadDirectories(scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
+test("git directories inside the workspace are not granted", async () => {
+  await withFixture(async (fixture) => {
+    assert.deepEqual(await resolveGitReadDirectories(fixture.scope), []);
+  }, "inside scope");
 });
 
-test("a workspace with a git directory gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(fixture.gitFile);
-    await mkdir(fixture.gitFile);
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
+test("a .git that is not a plain file grants nothing", async (t) => {
+  await assertDiscovery(
+    t,
+    [
+      {
+        situation: "there is no .git",
+        arrange: async (fixture) => {
+          await rm(join(fixture.scope, ".git"));
+        },
+      },
+      {
+        situation: "it is a directory",
+        arrange: async (fixture) => {
+          await rm(join(fixture.scope, ".git"));
+          await mkdir(join(fixture.scope, ".git"));
+        },
+      },
+      {
+        situation: "it is a symbolic link to another worktree's .git file",
+        arrange: async (fixture) => {
+          const otherScope = await createDirectory(join(fixture.root, "other"), "workspace directory");
+          const otherDirectory = await createDirectory(
+            join(fixture.commonDirectory, "worktrees", "other"),
+            "git directory",
+          );
+          await linkWorktree(otherScope, otherDirectory);
+          await rm(join(fixture.scope, ".git"));
+          await symlink(join(otherScope, ".git"), join(fixture.scope, ".git"));
+        },
+      },
+      {
+        situation: "it is a dangling symbolic link",
+        arrange: async (fixture) => {
+          await rm(join(fixture.scope, ".git"));
+          await symlink(join(fixture.root, "missing-target"), join(fixture.scope, ".git"));
+        },
+      },
+      {
+        situation: "it is a fifo",
+        arrange: async (fixture) => {
+          await rm(join(fixture.scope, ".git"));
+          execFileSync("mkfifo", [join(fixture.scope, ".git")]);
+        },
+      },
+    ],
+    grantsNothing,
+  );
 });
 
-test("a workspace without a git directory gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(fixture.gitFile);
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
+test("an unusable git pointer grants nothing", async (t) => {
+  await assertDiscovery(
+    t,
+    [
+      {
+        situation: "the first line is not a gitdir pointer",
+        arrange: async (fixture) => {
+          await writeFile(join(fixture.scope, ".git"), "not a gitdir pointer\n", "utf8");
+        },
+      },
+      {
+        situation: "the pointer is empty",
+        arrange: async (fixture) => {
+          await writeFile(join(fixture.scope, ".git"), "gitdir:   \n", "utf8");
+        },
+      },
+      {
+        situation: "the pointer names a missing directory",
+        arrange: async (fixture) => {
+          await writeFile(
+            join(fixture.scope, ".git"),
+            `gitdir: ${join(fixture.root, "missing-gitdir")}\n`,
+            "utf8",
+          );
+        },
+      },
+    ],
+    grantsNothing,
+  );
 });
 
-test("a workspace whose git file is not a git directory pointer gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await writeFile(fixture.gitFile, "not a gitdir pointer\n", "utf8");
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
+test("a git directory not pointing back to the workspace grants nothing", async (t) => {
+  await assertDiscovery(
+    t,
+    [
+      {
+        situation: "the git directory has no back-pointer",
+        arrange: async (fixture) => {
+          await rm(join(fixture.directory, "gitdir"));
+        },
+      },
+      {
+        situation: "the back-pointer names a different workspace",
+        arrange: async (fixture) => {
+          const other = await createDirectory(join(fixture.root, "other"), "workspace directory");
+          await writeFile(join(other, ".git"), "gitdir: elsewhere\n", "utf8");
+          await writeFile(join(fixture.directory, "gitdir"), `${join(other, ".git")}\n`, "utf8");
+        },
+      },
+    ],
+    grantsNothing,
+  );
 });
 
-test("a workspace whose git file has an empty git directory pointer gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await writeFile(fixture.gitFile, "gitdir:   \n", "utf8");
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a workspace whose git file points at a missing directory gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await writeFile(fixture.gitFile, `gitdir: ${join(fixture.root, "missing-gitdir")}\n`, "utf8");
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git directory that does not point back to the workspace gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(join(fixture.gitDirectoryPath, "gitdir"));
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git directory pointing back to a different workspace gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    const otherGitFile = join(fixture.root, "other", ".git");
-    await mkdir(join(fixture.root, "other"), { recursive: true });
-    await writeFile(otherGitFile, "gitdir: elsewhere\n", "utf8");
-    await writeFile(join(fixture.gitDirectoryPath, "gitdir"), `${otherGitFile}\n`, "utf8");
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git directory without a HEAD file gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(join(fixture.gitDirectoryPath, "HEAD"));
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git common directory without shared objects gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(join(fixture.gitCommonDirectoryPath, "objects"), { recursive: true });
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git common directory without shared refs gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(join(fixture.gitCommonDirectoryPath, "refs"), { recursive: true });
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git directory outside its common directory's worktrees folder gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    const elsewhere = join(fixture.gitCommonDirectoryPath, "elsewhere", "agent");
-    await mkdir(elsewhere, { recursive: true });
-    await writeFile(join(elsewhere, "HEAD"), "ref: refs/heads/agent\n", "utf8");
-    await writeFile(join(elsewhere, "gitdir"), `${fixture.gitFile}\n`, "utf8");
-    await writeFile(join(elsewhere, "commondir"), "../..\n", "utf8");
-    await writeFile(fixture.gitFile, `gitdir: ${elsewhere}\n`, "utf8");
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a git directory without shared objects or refs and no common directory file gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(join(fixture.gitDirectoryPath, "commondir"));
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a workspace whose git file is a dangling symbolic link gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(fixture.gitFile);
-    await symlink(join(fixture.root, "missing-target"), fixture.gitFile);
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a workspace whose git file is neither a regular file nor a directory gains no extra read access", async () => {
-  const fixture = await createLinkedWorktreeFixture();
-  try {
-    await rm(fixture.gitFile);
-    execFileSync("mkfifo", [fixture.gitFile]);
-
-    const resolved = await resolveGitReadDirectories(fixture.scope);
-
-    assert.deepEqual(resolved, []);
-  } finally {
-    await fixture.cleanup();
-  }
+test("a git directory lacking git's worktree structure grants nothing", async (t) => {
+  await assertDiscovery(
+    t,
+    [
+      {
+        situation: "the git directory has no HEAD",
+        arrange: async (fixture) => {
+          await rm(join(fixture.directory, "HEAD"));
+        },
+      },
+      {
+        situation: "the git common directory has no objects",
+        arrange: async (fixture) => {
+          await rm(join(fixture.commonDirectory, "objects"), { recursive: true });
+        },
+      },
+      {
+        situation: "the git common directory has no refs",
+        arrange: async (fixture) => {
+          await rm(join(fixture.commonDirectory, "refs"), { recursive: true });
+        },
+      },
+      {
+        situation: "the git directory is not under the common directory's worktrees folder",
+        arrange: async (fixture) => {
+          const elsewhere = await createDirectory(
+            join(fixture.commonDirectory, "elsewhere", "agent"),
+            "git directory",
+          );
+          await linkWorktree(fixture.scope, elsewhere);
+        },
+      },
+      {
+        situation: "there is no commondir file and the git directory has no objects or refs",
+        arrange: async (fixture) => {
+          await rm(join(fixture.directory, "commondir"));
+        },
+      },
+    ],
+    grantsNothing,
+  );
 });
 ```
 
@@ -396,12 +359,11 @@ export type DirectoryRole =
   | "git common directory";
 ```
 
-Then create `src/runtime-security/profile-application/git-directory.ts` with exactly this content. Note the structure mirrors the spec's algorithm step for step: `.git` must be a regular file; the `gitdir:` pointer must parse and resolve to an existing directory; `HEAD` must exist as a file and the `gitdir` back-pointer must canonicalize to this scope's `.git` file; the common directory comes from `commondir` (git directory exactly one level under `<common>/worktrees/`, with `objects/` and `refs/`) or is the git directory itself when there is no `commondir` file (then it must itself hold `objects/` and `refs/`). Every failure path returns no grant; the exported function additionally catches anything unexpected. No helper exceeds 40 physical lines, so no decomposition exception is needed — confirm this in the changed-code audit (Step 4).
+Then create `src/runtime-security/profile-application/git-directory.ts` with exactly this content. It follows the spec's algorithm step for step: `.git` must be a plain file (`lstat`, so a symbolic link fails); its `gitdir:` pointer must resolve to an existing directory; that directory must hold a plain `HEAD` file and a `gitdir` back-pointer equal to `<scope>/.git`; the common directory comes from `commondir` (git directory exactly one level under `<common>/worktrees/`, with `objects/` and `refs/`) or is the git directory itself when there is no `commondir` file (then it must itself hold `objects/` and `refs/`). Every failure path returns no grant; the exported function additionally catches anything unexpected. No helper exceeds 40 physical lines, so no decomposition exception is needed — confirm this in the changed-code audit (Step 4).
 
 ```ts
-import type { Stats } from "node:fs";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   type DirectoryPath,
   type DirectoryRole,
@@ -409,18 +371,26 @@ import {
   resolveDirectoryPath,
 } from "./directory-path.ts";
 
+/** Files that discovery reads or checks inside a scope or a git directory. */
+type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
+
+/** Folders that discovery checks inside a git directory or git common directory. */
+type GitFolderName = "objects" | "refs" | "worktrees";
+
 /**
  * Resolves the git directories a linked-worktree scope needs read-only access to.
  *
- * The scope's own `.git` file is repo-controlled input, so a directory earns a grant only when
- * git itself corroborates the layout: the git directory holds a `HEAD` file and a back-pointer
- * to this scope's `.git` file, and the git common directory holds `objects/` and `refs/` with
- * the git directory exactly one level under its `worktrees/` folder — or is the git directory
- * itself when there is no `commondir` file. Any malformed, missing, or unvalidated input,
- * including IO errors while inspecting the scope, yields no directories. Degraded discovery
- * never refuses the launch: the caller proceeds with today's launch vector. Returned
- * directories are canonical, unique, in git-directory then git-common-directory order, and
- * outside the scope; a directory already inside the scope needs no extra grant.
+ * The scope's `.git` file is repo-controlled input, and the sandboxed agent can write it, so it
+ * is not trusted on its own. A directory is returned only when `.git` is a plain file (not a
+ * symbolic link), the git directory it names records this scope's `.git` as its owner in its
+ * `gitdir` file, and both directories have the structure git creates: `HEAD` in the git
+ * directory; `objects/` and `refs/` in the git common directory; the git directory directly
+ * under the common directory's `worktrees/` folder, or the git directory itself holding
+ * `objects/` and `refs/` when there is no `commondir` file. Any malformed or missing input,
+ * failed check, or IO error yields no directories. Degraded discovery never refuses the launch:
+ * the caller proceeds with today's launch vector. Returned directories are canonical, unique,
+ * in git-directory then git-common-directory order, and outside the scope; a directory already
+ * inside the scope needs no extra grant.
  */
 export async function resolveGitReadDirectories(
   scope: DirectoryPath,
@@ -436,19 +406,14 @@ export async function resolveGitReadDirectories(
 async function discoverGitReadDirectories(
   scope: DirectoryPath,
 ): Promise<readonly DirectoryPath[]> {
-  const gitFile = join(scope, ".git");
-  const gitFileEntry = await statOrNull(gitFile);
-  if (gitFileEntry === null || !gitFileEntry.isFile()) {
-    return [];
-  }
-  const gitDirectory = await resolveGitDirectory(gitFile, scope);
+  const gitDirectory = await resolveGitDirectory(scope);
   if (gitDirectory === null) {
     return [];
   }
-  if (!(await isFileAt(join(gitDirectory, "HEAD")))) {
+  if (!(await isPlainFile(gitDirectory, "HEAD"))) {
     return [];
   }
-  if (!(await pointsBackToGitFile(gitFile, gitDirectory))) {
+  if (!(await namesWorkspaceAsOwner(scope, gitDirectory))) {
     return [];
   }
   const gitCommonDirectory = await resolveGitCommonDirectory(gitDirectory);
@@ -458,112 +423,83 @@ async function discoverGitReadDirectories(
   return outsideScope(scope, [gitDirectory, gitCommonDirectory]);
 }
 
-async function resolveGitDirectory(
-  gitFile: string,
-  scope: DirectoryPath,
-): Promise<DirectoryPath | null> {
-  const pointer = await parseGitdirPointer(gitFile, scope);
-  if (pointer === null) {
-    return null;
-  }
-  return resolveExistingDirectory(pointer, "git directory");
-}
-
-async function parseGitdirPointer(gitFile: string, scope: DirectoryPath): Promise<string | null> {
-  const firstLine = await readFirstLine(gitFile);
+async function resolveGitDirectory(scope: DirectoryPath): Promise<DirectoryPath | null> {
+  const firstLine = await readFirstLine(scope, ".git");
   if (firstLine === null || !firstLine.startsWith("gitdir:")) {
     return null;
   }
-  const remainder = firstLine.slice("gitdir:".length).trim();
-  if (remainder === "") {
-    return null;
-  }
-  return isAbsolute(remainder) ? remainder : join(scope, remainder);
+  return resolvePointedDirectory(scope, firstLine.slice("gitdir:".length), "git directory");
 }
 
-async function pointsBackToGitFile(
-  gitFile: string,
+async function namesWorkspaceAsOwner(
+  scope: DirectoryPath,
   gitDirectory: DirectoryPath,
 ): Promise<boolean> {
-  const pointer = await parsePlainPointer(join(gitDirectory, "gitdir"), gitDirectory);
-  if (pointer === null) {
+  const pointer = (await readFirstLine(gitDirectory, "gitdir"))?.trim();
+  if (pointer === undefined || pointer === "") {
     return false;
   }
-  const [canonicalPointer, canonicalGitFile] = await Promise.all([
-    canonicalPathOrNull(pointer),
-    canonicalPathOrNull(gitFile),
-  ]);
-  return canonicalPointer !== null && canonicalPointer === canonicalGitFile;
+  try {
+    return (await realpath(resolve(gitDirectory, pointer))) === fileIn(scope, ".git");
+  } catch {
+    return false;
+  }
 }
 
 async function resolveGitCommonDirectory(
   gitDirectory: DirectoryPath,
 ): Promise<DirectoryPath | null> {
-  const commondirFile = join(gitDirectory, "commondir");
-  if (!(await entryExists(commondirFile))) {
-    return (await hasObjectsAndRefs(gitDirectory)) ? gitDirectory : null;
+  if (!(await entryExists(gitDirectory, "commondir"))) {
+    return (await hasFolders(gitDirectory, ["objects", "refs"])) ? gitDirectory : null;
   }
-  const pointer = await parsePlainPointer(commondirFile, gitDirectory);
+  const pointer = await readFirstLine(gitDirectory, "commondir");
   if (pointer === null) {
     return null;
   }
-  const gitCommonDirectory = await resolveExistingDirectory(pointer, "git common directory");
+  const gitCommonDirectory = await resolvePointedDirectory(
+    gitDirectory,
+    pointer,
+    "git common directory",
+  );
   if (gitCommonDirectory === null) {
     return null;
   }
-  if (dirname(gitDirectory) !== join(gitCommonDirectory, "worktrees")) {
+  if (dirname(gitDirectory) !== folderIn(gitCommonDirectory, "worktrees")) {
     return null;
   }
-  if (!(await hasObjectsAndRefs(gitCommonDirectory))) {
-    return null;
-  }
-  return gitCommonDirectory;
+  return (await hasFolders(gitCommonDirectory, ["objects", "refs"])) ? gitCommonDirectory : null;
 }
 
-async function parsePlainPointer(path: string, baseDirectory: string): Promise<string | null> {
-  const firstLine = await readFirstLine(path);
-  if (firstLine === null) {
-    return null;
-  }
-  const pointer = firstLine.trim();
+/** Resolves untrusted pointer text, relative to `base` when not absolute, to an existing directory. */
+async function resolvePointedDirectory(
+  base: DirectoryPath,
+  pointerText: string,
+  directoryRole: DirectoryRole,
+): Promise<DirectoryPath | null> {
+  const pointer = pointerText.trim();
   if (pointer === "") {
     return null;
   }
-  return isAbsolute(pointer) ? pointer : join(baseDirectory, pointer);
+  try {
+    return await resolveDirectoryPath(resolve(base, pointer), directoryRole);
+  } catch {
+    return null;
+  }
 }
 
-async function readFirstLine(path: string): Promise<string | null> {
-  const entry = await statOrNull(path);
-  if (entry === null || !entry.isFile()) {
+async function readFirstLine(directory: DirectoryPath, name: GitFileName): Promise<string | null> {
+  if (!(await isPlainFile(directory, name))) {
     return null;
   }
   let contents: string;
   try {
-    contents = await readFile(path, "utf8");
+    contents = await readFile(fileIn(directory, name), "utf8");
   } catch {
     return null;
   }
   const newlineIndex = contents.indexOf("\n");
   const firstLine = newlineIndex === -1 ? contents : contents.slice(0, newlineIndex);
   return firstLine.endsWith("\r") ? firstLine.slice(0, -1) : firstLine;
-}
-
-async function resolveExistingDirectory(
-  path: string,
-  directoryRole: DirectoryRole,
-): Promise<DirectoryPath | null> {
-  try {
-    return await resolveDirectoryPath(path, directoryRole);
-  } catch {
-    return null;
-  }
-}
-
-async function hasObjectsAndRefs(directory: DirectoryPath): Promise<boolean> {
-  return (
-    (await isDirectoryAt(join(directory, "objects"))) &&
-    (await isDirectoryAt(join(directory, "refs")))
-  );
 }
 
 function outsideScope(
@@ -583,46 +519,54 @@ function outsideScope(
   return granted;
 }
 
-async function isFileAt(path: string): Promise<boolean> {
-  const entry = await statOrNull(path);
-  return entry !== null && entry.isFile();
+function fileIn(directory: DirectoryPath, name: GitFileName): string {
+  return join(directory, name);
 }
 
-async function isDirectoryAt(path: string): Promise<boolean> {
-  const entry = await statOrNull(path);
-  return entry !== null && entry.isDirectory();
+function folderIn(directory: DirectoryPath, name: GitFolderName): string {
+  return join(directory, name);
 }
 
-async function entryExists(path: string): Promise<boolean> {
+/** A plain file is a regular file that is not reached through a symbolic link. */
+async function isPlainFile(directory: DirectoryPath, name: GitFileName): Promise<boolean> {
   try {
-    await lstat(path);
+    return (await lstat(fileIn(directory, name))).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** True for any entry, including a dangling symbolic link. */
+async function entryExists(directory: DirectoryPath, name: GitFileName): Promise<boolean> {
+  try {
+    await lstat(fileIn(directory, name));
     return true;
   } catch {
     return false;
   }
 }
 
-async function statOrNull(path: string): Promise<Stats | null> {
-  try {
-    return await stat(path);
-  } catch {
-    return null;
+async function hasFolders(
+  directory: DirectoryPath,
+  names: readonly GitFolderName[],
+): Promise<boolean> {
+  for (const name of names) {
+    try {
+      if (!(await stat(folderIn(directory, name))).isDirectory()) {
+        return false;
+      }
+    } catch {
+      return false;
+    }
   }
-}
-
-async function canonicalPathOrNull(path: string): Promise<string | null> {
-  try {
-    return await realpath(path);
-  } catch {
-    return null;
-  }
+  return true;
 }
 ```
 
 - [ ] **Step 4: Run tests to verify they pass, and complete the changed-code audit**
 
 Run: `node --test test/runtime-security/profile-application/git-directory.test.ts`
-Expected: PASS (all tests in the file).
+Expected: PASS (all tests and subtests in the file).
 
 Run: `pnpm run typecheck`
 Expected: PASS (exit 0, no output).
@@ -630,11 +574,11 @@ Expected: PASS (exit 0, no output).
 Run: `pnpm test`
 Expected: PASS — the whole unit suite, including the pre-existing files unchanged.
 
-Changed-code audit (`docs/CODING_GUIDELINES.md`): enumerate each changed exported declaration — `resolveGitReadDirectories` in `git-directory.ts`, and the `DirectoryRole` union widening in `directory-path.ts` (new members `"git directory"`, `"git common directory"`). Confirm every new function-like body is at most 40 physical lines (`discoverGitReadDirectories` is the longest at ~26 lines); record "no body over 40 lines, no exception needed" in your task report.
+Changed-code audit (`docs/CODING_GUIDELINES.md`): enumerate each changed exported declaration — `resolveGitReadDirectories` in `git-directory.ts`, and the `DirectoryRole` union widening in `directory-path.ts` (new members `"git directory"`, `"git common directory"`). Confirm every new function-like body is at most 40 physical lines (`resolveGitCommonDirectory` is the longest at ~27 lines); record "no body over 40 lines, no exception needed" in your task report.
 
 - [ ] **Step 5: Commit**
 
 ```bash
 git add src/runtime-security/profile-application/git-directory.ts src/runtime-security/profile-application/directory-path.ts test/runtime-security/profile-application/git-directory.test.ts
-git commit -m "feat: discover validated git read directories for linked worktrees"
+git commit -m "feat: discover git read directories for linked worktrees"
 ```
