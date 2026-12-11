@@ -5,7 +5,6 @@ This file is the minimal entry point for AI agents working in this repository. K
 ## Project Context
 
 nono-paseo is a TypeScript Paseo plugin that integrates nono agent runtime security into Paseo.
-Feature information lives in the [feature index](docs/features/index.md); do not duplicate it here.
 
 ## Always Follow
 

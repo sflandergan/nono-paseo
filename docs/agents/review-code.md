@@ -11,6 +11,7 @@
 - `CONTEXT-MAP.md` and `docs/contexts/README.md`, plus relevant
   `docs/contexts/<context>/CONTEXT.md` glossaries when they exist, to check domain language;
   `docs/adr/index.md` for documented decisions
+- `docs/features/index.md` for implemented capabilities and the capability maps it links
 - Area docs listed below when the diff touches that area
 - `docs/ARCHITECTURE.md` when the change crosses package or ownership boundaries
 

@@ -8,6 +8,7 @@
   `docs/contexts/<context>/CONTEXT.md` glossaries when they exist, for bounded contexts and domain
   terms
 - `docs/adr/index.md` for documented decisions
+- `docs/features/index.md` for implemented capabilities and the capability maps it links
 - `docs/LOGGING.md` for logging rules
 - `docs/TESTING.md` for testing rules
 - `docs/CODING_GUIDELINES.md` for code changes
