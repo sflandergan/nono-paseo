@@ -1,7 +1,7 @@
 # ADR 0001 — Automatically bootstrap the missing official OpenCode pack
 
-Status: Accepted 2026-12-11. Supersedes the user-installed-pack prerequisite and the first
-fail-closed behavior for a missing pack in the original specification.
+Status: Accepted 2026-12-11 during this first feature PR. This amends the initial design for this
+feature: the official pack was to be user-installed, and a missing pack would fail the launch.
 
 ## Context
 

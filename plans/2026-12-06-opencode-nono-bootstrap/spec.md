@@ -513,8 +513,8 @@ runtime acceptance are pending in review round 01.
 The terminology remains consistent with the Runtime Security glossary: the workspace supplies
 scope, nono supplies sandbox enforcement, and Paseo owns bridge generation and lifecycle.
 No new domain concept requires a glossary entry. R28 is now resolved and authorization for the
-automatic pack pull is recorded in ADR 0001; its host-side setup trust is a deliberate reversal of
-the original user-installed prerequisite.
+automatic pack pull is recorded in ADR 0001; its host-side setup trust amends the initial design's
+user-installed prerequisite.
 
 ## References
 
