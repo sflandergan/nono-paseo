@@ -5,11 +5,6 @@ This file is the minimal entry point for AI agents working in this repository. K
 ## Project Context
 
 nono-paseo is a TypeScript Paseo plugin that integrates nono agent runtime security into Paseo.
-It will run the Claude Code, OpenCode, and Codex harnesses inside a nono sandbox that locks each
-harness to its git worktree and a dedicated temporary directory. A later phase will further
-restrict authentication with external systems so credentials never reach the sandboxed process.
-The repository is at the setup stage: the toolkit is installed, and the plugin itself is not
-implemented yet.
 
 ## Always Follow
 
@@ -37,9 +32,8 @@ Reference issue numbers in branch names and commit messages where relevant.
 
 ## Verification Baseline
 
-Code changes require `pnpm run typecheck` and `pnpm test`. Once the plugin exists, also run
-`paseo plugin reload nono-paseo` and `paseo plugin ls` and require the exact plugin to reach `running`.
-Changes that affect sandbox behavior also require a real sandboxed agent turn before handoff.
+Code changes require `pnpm run typecheck` and `pnpm test`. Plugin reload/status and a real
+sandboxed agent turn are verified by the Docker integration suite; see `docs/TESTING.md`.
 Documentation-only changes need no verification. If the user explicitly requests narrower
 verification, follow that request and state what was not run.
 

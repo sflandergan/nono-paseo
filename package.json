@@ -2,12 +2,19 @@
   "name": "nono-paseo",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.21.0",
+  "packageManager": "pnpm@12.26.0",
   "scripts": {
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test"
+    "test": "node --test test/runtime-security/profile-application/*.test.ts",
+    "test:integration": "node --test test/integration/profile-application.test.ts"
   },
   "devDependencies": {
-    "typescript": "^7.0.2"
+    "@getpaseo/client": "0.18.2",
+    "@getpaseo/plugin": "0.18.2",
+    "@types/node": "26.6.11",
+    "esbuild": "0.28.2",
+    "testcontainers": "12.2.2",
+    "typescript": "7.0.2"
   }
 }

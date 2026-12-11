@@ -1,7 +1,5 @@
 # Feature index
 
-No plugin capabilities are implemented or mapped yet.
-
-Add a capability map only when it materially helps engineers extend an implemented capability. Keep
-package/entrypoint links synchronized with the implementation; do not create placeholder feature
-maps.
+- [Profile application](profile-application.md) — applies the official nono OpenCode profile to
+  Paseo's built-in OpenCode agents, scoped to the agent's workspace or requested directory, and
+  bootstraps the official pack with `nono pull` when it is missing.
