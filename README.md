@@ -76,7 +76,7 @@ Effective filesystem access is the union of:
 - Recursive read/write access to `ROOT` and to all of `/tmp`.
 - Read-only access to `OPENCODE_RUNTIME_DIRECTORY`, Paseo's
   `<PASEO_HOME>/runtime/opencode` directory.
-- For a linked-worktree workspace whose git directory names it as owner, read-only access to
+- For a linked-worktree workspace whose git directory links back to it, read-only access to
   `GIT_DIRECTORY` and `GIT_COMMON_DIRECTORY`, its git directory and git common directory outside
   `ROOT` (the bracketed grants in the launch prefix). A git directory without a `commondir` file
   gains the single `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
@@ -88,10 +88,10 @@ tested ordinary layout places it outside them. The same holds for `GIT_DIRECTORY
 `GIT_COMMON_DIRECTORY`: they are never covered by a write grant added for git access.
 
 Git write operations (`add`, `commit`, checkout, stash, …) stay denied inside the sandbox for a
-linked-worktree workspace, because its git directory and git common directory are granted read-only; read operations such as
-`rev-parse`, `log`, and `diff` work. `git status` also succeeds under the read-only grants. A
-normal repo-root workspace keeps today's broader access, because its `.git` directory already sits
-inside `ROOT`.
+linked-worktree workspace, because its git directory and git common directory are granted
+read-only; read operations such as `rev-parse`, `log`, and `diff` work. `git status` also succeeds
+under the read-only grants. A normal repo-root workspace keeps today's broader access, because its
+`.git` directory already sits inside `ROOT`.
 
 `/tmp` and the pack's temporary paths are shared, not private to an agent. The sandbox covers the
 OpenCode server process and its descendants; Paseo host tools, provider probes, and orchestration

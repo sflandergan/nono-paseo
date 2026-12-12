@@ -48,7 +48,7 @@ directory and git common directory live outside the workspace directory.
   question is out of scope.
 - Workspaces that are subdirectories of a repo (`.git` in a parent directory).
   Discovery does not walk up (YAGNI; nothing in the issue requires it).
-- `GIT_DIR` / environment-based git location. Discovery reads only the scope
+- `GIT_DIR` / environment-based git location. Discovery reads only the worktree
   directory's own `.git`.
 - Any new diagnostic, logging, or user-visible surface for degraded discovery.
   `src/` has no logger; diagnostics are launch-refusing errors only.
@@ -59,38 +59,40 @@ directory and git common directory live outside the workspace directory.
 ### Discovery (trusted host, pre-launch)
 
 New module `src/runtime-security/profile-application/git-directory.ts` exports
-`resolveGitReadDirectories(scope: DirectoryPath): Promise<readonly DirectoryPath[]>`,
+`resolveGitReadDirectories(worktreeDirectory: DirectoryPath): Promise<readonly DirectoryPath[]>`,
 mirroring `opencode-runtime-directory.ts` (one resolver module per added grant,
 reusing `directory-path.ts` helpers by import; `scope.ts` is unchanged). Unlike
 the runtime-directory resolver it never throws for discovery problems — its
 fail-soft posture is part of its contract. Interface:
 
-- Input: canonical scope directory (same canonicalisation the scope selection
+- Input: canonical worktree directory (same canonicalisation the scope selection
   already applies).
 - Output: zero, one, or two canonical directory paths, git directory first,
-  that lie outside the scope.
+  that lie outside the worktree directory.
 - Discovery failure is never a launch failure: malformed or missing input, any
-  failed check, or an IO error while inspecting the scope yields `[]` and the
-  launch proceeds exactly as today.
+  failed check, or an IO error while inspecting the worktree directory yields
+  `[]` and the launch proceeds exactly as today.
 
 Algorithm:
 
-1. Inspect `<scope>/.git` without following symbolic links.
+1. Inspect `<worktree>/.git` without following symbolic links.
    - Absent, or a directory (already inside `--allow <scope>`): no grants.
    - A regular file: continue. Anything else (symbolic link, whether dangling or
-     not, fifo, socket): no grants. The sandboxed agent can write to the scope,
-     so a link there could otherwise borrow another worktree's `.git` file.
+     not, fifo, socket): no grants. The sandboxed agent can write to the
+     worktree directory, so a link there could otherwise borrow another
+     worktree's `.git` file.
 2. Parse the first line. It must begin with the literal `gitdir:`; the remainder
-   trimmed must be non-empty. A relative path resolves against `<scope>`.
+   trimmed must be non-empty. A relative path resolves against `<worktree>`.
    Canonicalise with `realpath`; it must be an existing directory — the git
    directory.
-3. The git directory must name this workspace as its owner (all required):
+3. The git directory must link back to this worktree (all required):
    - `<gitdir>/HEAD` exists as a regular file.
    - `<gitdir>/gitdir` exists as a regular file whose first line, resolved
      against the git directory if relative and canonicalised, equals
-     `<scope>/.git`. (Git creates this back-pointer for linked worktrees,
-     submodules, and separate-git-dir setups. Step 1 guarantees `<scope>/.git`
-     is not a link, so the comparison cannot be satisfied through one.)
+     `<worktree>/.git`. (Git creates this `gitdir` file, holding the path back
+     to the `.git` file, for linked worktrees, submodules, and separate-git-dir
+     setups. Step 1 guarantees `<worktree>/.git` is not a link, so the
+     comparison cannot be satisfied through one.)
 4. Git common directory:
    - If `<gitdir>/commondir` exists: parse its first line (relative resolves
      against the git directory), canonicalise; it must be an existing directory
@@ -107,9 +109,9 @@ Algorithm:
 
 - Candidates are the unique canonical paths from discovery, in git-directory,
   then git-common-directory order.
-- Discovery drops a candidate already within the scope (canonical containment,
-  same semantics as the existing scope helpers); `--allow <scope>` already
-  covers it, so it gains no extra argument.
+- Discovery drops a candidate already within the worktree directory (canonical
+  containment, same semantics as the existing scope helpers); `--allow <scope>`
+  already covers it, so it gains no extra argument.
 - Each candidate discovery returns is added to the nono launch vector as a
   `--read <path>` pair. No `--allow` or `--write` argument is ever added for
   git paths. The rest of the vector is byte-identical to today.
@@ -117,7 +119,7 @@ Algorithm:
 ### Data flow
 
 `applyProfile` (`apply-profile.ts`) resolves the scope as today, calls
-`resolveOpenCodeRuntimeDirectory()` and `resolveGitReadDirectories(scope)`, and
+`resolveOpenCodeRuntimeDirectory()` and `resolveGitReadDirectories(worktreeDirectory)`, and
 passes both into `buildNonoLaunchCommand` via a new
 `BuildNonoLaunchCommandInput.gitReadDirectories` field (`nono.ts`).
 `buildNonoArguments` adds a `--read <path>` pair for each entry; it stays a pure
@@ -131,7 +133,7 @@ vector.
 - The `.git` file is repo-controlled input. A hand-written `gitdir:` line must
   not be able to aim a grant at an unrelated directory (e.g. another project's
   `.git`, or a credential store). Step 1's plain-file requirement, step 3's
-  mandatory back-pointer, and step 4's structure/relationship checks mean only
+  mandatory link back, and step 4's structure/relationship checks mean only
   git-created topologies gain grants; doubt always resolves to no grant.
 - Grants are read-only: the sandboxed agent cannot modify the main repo's
   shared `config`, `hooks`, `refs`, or `objects`. (A read-write grant would let
@@ -140,9 +142,9 @@ vector.
 - Residual exposure, accepted: read access to the same repo's full history and
   the shared git config, which can contain credential-bearing remote URLs.
   This is the same exposure class a normal repo-root workspace already grants
-  via `--allow <scope>`, here narrowed to the directories that name this
-  workspace as their owner, and read-only.
-- All comparisons use canonical (`realpath`) paths, so symlinked scope or repo
+  via `--allow <scope>`, here narrowed to the directories that link back to this
+  workspace, and read-only.
+- All comparisons use canonical (`realpath`) paths, so symlinked worktree or repo
   paths (including macOS `/tmp` → `/private/tmp`) cannot smuggle a duplicate or
   escaped path past containment. Grants are fixed paths handed to nono at
   launch; later edits to the `.git` file by the sandboxed agent cannot widen
@@ -162,21 +164,21 @@ vector.
 
 ## Acceptance criteria
 
-1. Linked worktree whose git directory names the workspace as its owner: the
+1. Linked worktree whose git directory links back to the workspace: the
    launch vector gains a `--read` for the git directory and one for the git
    common directory; a sandboxed `git rev-parse HEAD` and `git log` succeed in
    the integration suite.
 2. Git directory with no `commondir` file (git common directory = git
    directory): exactly one `--read` is gained.
-3. Git directory and/or git common directory already inside the scope: no
-   argument gained for that directory.
-4. `.git` file malformed, dangling, missing its back-pointer, or failing any
+3. Git directory and/or git common directory already inside the worktree
+   directory: no argument gained for that directory.
+4. `.git` file malformed, dangling, missing its link back, or failing any
    check: launch vector identical to today; launch succeeds.
 5. `.git` a directory, a symbolic link (dangling or not), or absent: launch
    vector identical to today.
 6. No `--allow`/`--write` git argument is ever produced (asserted in tests).
 7. A hand-written `.git` pointing at another repo's `.git` directory (no
-   back-pointer to this scope), or a `.git` symbolic link to another
+   link back to this worktree), or a `.git` symbolic link to another
    worktree's `.git` file: no grant (covered by criteria 4/5/6 tests).
 
 ## Testing expectations
@@ -185,8 +187,8 @@ vector.
   launch-vector assertions (`nono.test.ts`, `apply-profile.test.ts`) and add
   the discovery matrix in a new `git-directory.test.ts` (temp-directory
   fixtures): linked worktree (+2 reads), no-`commondir` (+1),
-  in-scope candidates (+0), `.git` directory/absent/symbolic link (+0),
-  malformed file, missing back-pointer, wrong back-pointer target, missing
+  in-worktree candidates (+0), `.git` directory/absent/symbolic link (+0),
+  malformed file, missing link back, wrong link-back target, missing
   `HEAD`, `commondir` without `objects/`+`refs/`, gitdir not under
   `worktrees/` (+0 and launch proceeds).
 - **Integration** (Docker suite, `docs/TESTING.md`): the fixture already builds
@@ -204,9 +206,8 @@ vector.
 
 - No configuration, schema, or migration impact. Repos/containers without a
   usable `.git` file produce byte-identical launch vectors.
-- Behaviour change is limited to linked-worktree (and same-shape submodule /
-  separate-git-dir) scopes whose git directory names the workspace as its
-  owner.
+- Behaviour change is limited to linked worktrees (and same-shape submodules /
+  separate-git-dir setups) whose git directory links back to this workspace.
 - Rollback is a plain revert; no state is written by discovery (read-only
   host-side inspection).
 

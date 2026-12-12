@@ -4,7 +4,7 @@
 
 **Goal:** A sandboxed OpenCode agent whose workspace is a linked git worktree can run read-only git operations (`rev-parse`, `log`, `diff`, …) even though the git directory and git common directory live outside the workspace directory.
 
-**Architecture:** A new fail-soft resolver module on the trusted host (`git-directory.ts`, mirroring `opencode-runtime-directory.ts`) inspects only `<scope>/.git` and returns zero, one, or two canonical directories outside the scope — but only when `.git` is a plain file (not a symbolic link), the git directory it names records this scope's `.git` as its owner in its `gitdir` file, and both directories have the structure git creates (`HEAD`; `worktrees/`, `objects/`, `refs/`). `applyProfile` passes those directories into `buildNonoLaunchCommand`, whose pure argument builder adds a `--read` pair for each; scope selection is unchanged and failed discovery grants nothing without refusing the launch. The Docker integration suite proves real sandboxed `git rev-parse HEAD` / `git log` against its existing linked-worktree fixture, and docs (ADR 0002, glossary, README, feature map) record the read-only decision and the linked-worktree write limitation.
+**Architecture:** A new fail-soft resolver module on the trusted host (`git-directory.ts`, mirroring `opencode-runtime-directory.ts`) inspects only `<worktree>/.git` and returns zero, one, or two canonical directories outside the worktree directory — but only when `.git` is a plain file (not a symbolic link), the git directory it names links back to this worktree (its `gitdir` file holds the path back to the `.git` file), and both directories have the structure git creates (`HEAD`; `worktrees/`, `objects/`, `refs/`). `applyProfile` passes those directories into `buildNonoLaunchCommand`, whose pure argument builder adds a `--read` pair for each; scope selection is unchanged and failed discovery grants nothing without refusing the launch. The Docker integration suite proves real sandboxed `git rev-parse HEAD` / `git log` against its existing linked-worktree fixture, and docs (ADR 0002, glossary, README, feature map) record the read-only decision and the linked-worktree write limitation.
 
 **Tech Stack:** TypeScript (NodeNext, `strict`), Node `node:test`, pnpm scripts, nono `nolabs-ai/opencode` profile, Docker/testcontainers integration suite.
 
@@ -12,14 +12,14 @@
 
 Copied from the spec; every task implicitly includes this section.
 
-- New module `src/runtime-security/profile-application/git-directory.ts` exports `resolveGitReadDirectories(scope: DirectoryPath): Promise<readonly DirectoryPath[]>`; it reuses `directory-path.ts` helpers by import and `scope.ts` is unchanged.
-- Discovery never throws for discovery problems: malformed or missing input, a failed check, or an IO error while inspecting the scope yields `[]` and the launch proceeds exactly as today. `src/` has no logger; no new diagnostic, logging, or user-visible surface is added.
-- Output is zero, one, or two canonical directory paths, git directory first, that lie outside the scope. Discovery drops a candidate already within the scope — `--allow <scope>` already covers it — so the launch builder does no containment check.
-- `<scope>/.git` must be a plain file: a symbolic link (dangling or not) grants nothing, so a link in the writable scope cannot borrow another worktree's `.git` file. Every file discovery reads is checked with `lstat` as a regular file.
+- New module `src/runtime-security/profile-application/git-directory.ts` exports `resolveGitReadDirectories(worktreeDirectory: DirectoryPath): Promise<readonly DirectoryPath[]>`; it reuses `directory-path.ts` helpers by import and `scope.ts` is unchanged.
+- Discovery never throws for discovery problems: malformed or missing input, a failed check, or an IO error while inspecting the worktree directory yields `[]` and the launch proceeds exactly as today. `src/` has no logger; no new diagnostic, logging, or user-visible surface is added.
+- Output is zero, one, or two canonical directory paths, git directory first, that lie outside the worktree directory. Discovery drops a candidate already within the worktree directory — `--allow <scope>` already covers it — so the launch builder does no containment check.
+- `<worktree>/.git` must be a plain file: a symbolic link (dangling or not) grants nothing, so a link in the writable worktree directory cannot borrow another worktree's `.git` file. Every file discovery reads is checked with `lstat` as a regular file.
 - Inside `git-directory.ts`, no function takes or returns a file path as `string`: directories are `DirectoryPath`, files and folders are named by the literal unions `GitFileName` and `GitFolderName`.
 - Each granted candidate adds a `--read <path>` pair to the launch vector. No `--allow` or `--write` argument is ever added for git paths. The rest of the vector is byte-identical to today; a launch with no discovered git directories produces today's exact vector.
 - Git write operations (`add`, `commit`, checkout, stash, …) inside the sandbox for linked worktrees remain denied; this is a documented limitation, not a silent gap.
-- The existing exposure of a normal repo-root workspace (its `.git` directory inside `--allow <scope>` read-write) is unchanged. No parent-directory walk (subdirectory workspaces are out of scope) and no `GIT_DIR`/environment-based discovery; only the scope directory's own `.git` is read.
+- The existing exposure of a normal repo-root workspace (its `.git` directory inside `--allow <scope>` read-write) is unchanged. No parent-directory walk (subdirectory workspaces are out of scope) and no `GIT_DIR`/environment-based discovery; only the worktree directory's own `.git` is read.
 - No configuration, schema, or migration impact; discovery writes no state (read-only host-side inspection), so rollback is a plain revert.
 - Verification baseline (per `docs/TESTING.md`): `pnpm run typecheck`, `pnpm test`, `pnpm build`, `pnpm test:integration` — in that order. TDD for behavior changes; test names state the triggering situation and expected behavior in domain terms, with no code identifiers, internal working terms, technique words, or change history.
 - Changed TypeScript function-like bodies over 40 physical lines require decomposition review (`docs/CODING_GUIDELINES.md`); changed exported declarations document their contract. Enumerate both in the changed-code audit at handoff.
@@ -44,7 +44,7 @@ Verified during planning; no open questions remain.
 - **Grilling skipped (proportional):** the terminology (**git directory**, **git common directory**) and the read-only decision are already settled by the spec's Terminology and Alternatives sections in git's own terms; the glossary check above shows no contradiction (grants cover the git directory and git common directory, never the original checkout's working tree). No new fuzzy language or hard-to-reverse decision is introduced by this plan itself.
 - **Typed paths:** `git-directory.ts` keeps pointer text read from a file (untrusted) as the only strings; every directory is a `DirectoryPath` and every file or folder is named by `GitFileName` / `GitFolderName`, so a misspelt name fails to compile. The test fixture holds `DirectoryPath` values and joins file names inline.
 - **Optional launch field:** `BuildNonoLaunchCommandInput.gitReadDirectories` is optional (`readonly gitReadDirectories?: readonly DirectoryPath[]`), defaulting to `[]` in `buildNonoArguments`. Existing call sites in `nono.test.ts` keep compiling unchanged, and omission means "no git grants", which is exactly today's vector.
-- **Containment filtering lives only in discovery:** it returns only outside-scope paths (its documented contract), and `buildNonoArguments` maps whatever directories it is handed to `--read` pairs with no containment check. This satisfies acceptance criterion 3 at the lowest layer that observes it (`docs/TESTING.md`).
+- **Containment filtering lives only in discovery:** it returns only paths outside the worktree directory (its documented contract), and `buildNonoArguments` maps whatever directories it is handed to `--read` pairs with no containment check. This satisfies acceptance criterion 3 at the lowest layer that observes it (`docs/TESTING.md`).
 - **File-type inspection:** every file discovery reads (`.git`, `HEAD`, `gitdir`, `commondir`) is checked with `lstat` and must be a regular file, so a symbolic link, fifo, directory, or absent entry grants nothing and a fifo can never block discovery. The `commondir` *presence* check also uses `lstat`, so a dangling `commondir` symlink counts as present-but-unreadable (no grant) rather than silently falling back to the no-`commondir` shape. `objects/`, `refs/`, and `worktrees/` are checked as directories with `stat`.
 - **`runNonoProbe` unchanged:** Task 03 updates only the exact-grant assertions in `nono-policy.ts`; the trusted-driver probe helper keeps passing its own explicit trailing grants, per the spec's integration scope.
 - **`git status` probe:** not an acceptance criterion. Task 03 records its observed exit code/output as a test diagnostic; Task 04 contains both exact README wordings and the rule for choosing between them from that diagnostic. This resolves the spec's only implementation-time unknown without changing discovery, grants, or acceptance criteria.
@@ -53,13 +53,13 @@ Verified during planning; no open questions remain.
 
 | Spec criterion | Task(s) |
 |---|---|
-| 1. Linked worktree owned by the workspace: a `--read` for the git directory and one for the git common directory; sandboxed `rev-parse`/`log` succeed in integration | 01, 02, 03 |
+| 1. Linked worktree whose git directory links back to the workspace: a `--read` for the git directory and one for the git common directory; sandboxed `rev-parse`/`log` succeed in integration | 01, 02, 03 |
 | 2. No `commondir` file (common = git directory): exactly one `--read` | 01, 02 |
-| 3. Candidate(s) inside scope: no argument gained | 01 (returns `[]`) |
-| 4. Malformed/dangling/missing back-pointer/failed check: today's vector, launch succeeds | 01, 02 |
+| 3. Candidate(s) inside the worktree directory: no argument gained | 01 (returns `[]`) |
+| 4. Malformed/dangling/missing link back/failed check: today's vector, launch succeeds | 01, 02 |
 | 5. `.git` directory, symbolic link, or absent: today's vector | 01 |
 | 6. No `--allow`/`--write` git argument ever (asserted in tests) | 01 (allow lists unchanged), 02 (explicit assertions) |
-| 7. Hand-written `.git` to another repo (no back-pointer), or `.git` symlink to another worktree's `.git`: no grant | 01 (back-pointer and symbolic-link tests) |
+| 7. Hand-written `.git` to another repo (no link back), or `.git` symlink to another worktree's `.git`: no grant | 01 (link-back and symbolic-link tests) |
 
 ## Verification Baseline
 
