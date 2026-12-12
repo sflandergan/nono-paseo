@@ -1,5 +1,6 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
+import { resolveGitReadDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
@@ -12,9 +13,12 @@ const OPENCODE_PROVIDER = "opencode";
  * Only openings of the built-in `opencode` provider are changed. The workspace attached to the
  * request supplies the filesystem scope, or the requested directory does when the agent has no
  * workspace. The OpenCode runtime directory is resolved beneath the trusted Paseo home directory
- * and added as a read-only launch grant. A missing workspace, an inconsistent Paseo home path, a
- * Paseo home without an OpenCode runtime directory, or an unavailable nono prerequisite rejects
- * the opening. Other providers, and every unrelated request field, pass through unchanged.
+ * and added as a read-only launch grant. A linked worktree's git directory and git common
+ * directory are added as read-only grants when discovery finds them outside that scope, so
+ * read-only git works in the sandbox; failed discovery adds nothing and never refuses the
+ * opening. A missing workspace, an inconsistent Paseo home path, a Paseo home without an
+ * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. Other
+ * providers, and every unrelated request field, pass through unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
@@ -28,8 +32,9 @@ export async function applyProfile(
   const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
+  const gitReadDirectories = await resolveGitReadDirectories(scope);
   const launch = await buildNonoLaunchCommand(
-    { scope, openCodeRuntimeDirectory },
+    { scope, openCodeRuntimeDirectory, gitReadDirectories },
     { signal: context.signal },
   );
 

@@ -17,6 +17,16 @@ _Avoid_: Sandbox
 The directory associated with a workspace; for a linked Git worktree, it is that worktree's
 directory, not the original checkout or the collection of sibling worktrees.
 
+**Git directory**:
+The directory holding one worktree's git state, as reported by `git rev-parse --git-dir`. For a
+linked worktree it is a per-worktree directory under the git common directory's `worktrees/`
+folder, such as `<main-repository>/.git/worktrees/<name>`. It is not the workspace directory.
+
+**Git common directory**:
+The shared git state directory for a repository and its linked worktrees, as reported by
+`git rev-parse --git-common-dir`, such as `<main-repository>/.git`. It holds the objects, refs,
+and configuration shared by every worktree.
+
 **Harness**:
 The coding-agent runtime that manages model interaction and tool execution, such as OpenCode,
 Codex, or Claude Code.

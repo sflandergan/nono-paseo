@@ -4,6 +4,7 @@ import { collectContainerFailureDiagnostics } from "./support/container-failure-
 import { startContainer } from "./support/container.ts";
 import { createEnvironment, type Environment } from "./support/environment.ts";
 import { scenarioAllowedWorktree } from "./scenarios/allowed-worktree.ts";
+import { scenarioLinkedWorktreeGit } from "./scenarios/linked-worktree-git.ts";
 import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
@@ -33,6 +34,8 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   const agent = await createAgent(environment, marker, "profile application integration");
   await runStep(t, "opening an OpenCode agent applies the official profile", () =>
     scenarioAllowedWorktree(t, environment, agent));
+  await runStep(t, "a linked worktree agent can run read-only git commands", () =>
+    scenarioLinkedWorktreeGit(t, environment, agent));
   await runStep(t, "denied paths outside the workspace stay denied", () =>
     scenarioDeniedPaths(t, environment, agent));
   await runStep(t, "Paseo launches the dedicated OpenCode server through nono", () =>
