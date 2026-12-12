@@ -33,17 +33,17 @@
       "sourceType": "github"
     },
     "feature-documentation": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "bc66f2ba99da0d407cb036c50bcd06f55260e182322e0631312c4161708642dd",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "computedHash": "048cf8af7d87d2b6ad4b51780b6f18bc7dc68f20d4a88e34803abc0a43552501",
+      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
       "skillPath": "skills/feature-documentation/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "finish": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "9cc956deb9311bdf87295333f1218be39c4e7535e362339a2d4990914a0c1751",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "computedHash": "587b3ec8b1d7981f9c6085a4a49b6aac1facb7a1ec39792c06f9c8557c99da86",
+      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
       "skillPath": "skills/finish/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
@@ -65,9 +65,9 @@
       "sourceType": "github"
     },
     "grill-with-docs": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "8889831a1f938b9427c5e94b0ebc3ea27c2b7778d39eaa99b56f7572b2a537cc",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "computedHash": "ab17be8d5d305034bd629d386e79dd14d6c9b55f40b11932a74efe1db50cf1ea",
+      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
       "skillPath": "skills/grill-with-docs/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
@@ -129,9 +129,9 @@
       "sourceType": "github"
     },
     "review-code": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "75ad831eba6a0061cd1bae1a1242da2b6f07aa5f982ceb6d4000374775b0f9d4",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "computedHash": "eb0b5d51144349a8ccdf9a2ab5a980af0f1ca3a66009840a64ee5fbf088ba330",
+      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
       "skillPath": "skills/review-code/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
