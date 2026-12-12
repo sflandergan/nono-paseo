@@ -23,6 +23,12 @@ export interface BuildNonoLaunchCommandInput {
    * no git grants, producing exactly the vector without them.
    */
   readonly gitReadDirectories?: readonly DirectoryPath[];
+  /**
+   * The per-agent Docker proxy socket path. When present, the launch gains a connect-only
+   * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
+   * exactly as without Docker access.
+   */
+  readonly dockerProxySocketPath?: string;
 }
 
 /** Inputs for building a nono launch command. */
@@ -52,8 +58,9 @@ let packPull: Promise<void> | undefined;
  * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, plus a read-only grant for each git directory, and remains
- * bounded by the Paseo hook budget.
+ * each as one literal argument, plus a read-only grant for each git directory and, when one is
+ * supplied, a connect-only grant for the agent's Docker proxy socket, and remains bounded by the
+ * Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
@@ -67,7 +74,7 @@ export async function buildNonoLaunchCommand(
 
 function buildNonoArguments(
   executable: string,
-  { scope, openCodeRuntimeDirectory, gitReadDirectories = [] }: BuildNonoLaunchCommandInput,
+  { scope, openCodeRuntimeDirectory, gitReadDirectories = [], dockerProxySocketPath }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
   return [
     executable,
@@ -84,6 +91,7 @@ function buildNonoArguments(
     "--read",
     openCodeRuntimeDirectory,
     ...gitReadDirectories.flatMap((directory) => ["--read", directory]),
+    ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
   ];
 }

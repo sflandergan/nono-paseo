@@ -7,6 +7,16 @@ import { resolveWorkspaceScope } from "./scope.ts";
 
 const OPENCODE_PROVIDER = "opencode";
 
+/** Optional additions a covered opening may carry. */
+export interface ApplyProfileOptions {
+  /**
+   * The per-agent Docker proxy socket path, when Docker access is listening for this agent.
+   * Supplied together with its environment or not at all; `null`/absent leaves the launch
+   * vector and environment exactly as without it.
+   */
+  readonly dockerProxySocketPath?: string | null;
+}
+
 /**
  * Applies nono's official OpenCode profile to an `agent.open.before` request.
  *
@@ -17,12 +27,16 @@ const OPENCODE_PROVIDER = "opencode";
  * directory are added as read-only grants when discovery finds them outside that scope, so
  * read-only git works in the sandbox; failed discovery adds nothing and never refuses the
  * opening. A missing workspace, an inconsistent Paseo home path, a Paseo home without an
- * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. Other
- * providers, and every unrelated request field, pass through unchanged.
+ * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. When a
+ * Docker proxy socket is supplied for this agent, the launch also gains a connect-only grant for
+ * that socket and the matching `DOCKER_HOST` environment; without one, the launch is
+ * byte-identical to a profile-only opening. Other providers, and every unrelated request field,
+ * pass through unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
   context: PluginHookContext,
+  options: ApplyProfileOptions = {},
 ): Promise<PluginSessionOpenRequest> {
   if (request.provider !== OPENCODE_PROVIDER) {
     return request;
@@ -33,10 +47,12 @@ export async function applyProfile(
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitReadDirectories = await resolveGitReadDirectories(scope);
+  const dockerProxySocketPath = options.dockerProxySocketPath ?? undefined;
   const launch = await buildNonoLaunchCommand(
-    { scope, openCodeRuntimeDirectory, gitReadDirectories },
+    { scope, openCodeRuntimeDirectory, gitReadDirectories, dockerProxySocketPath },
     { signal: context.signal },
   );
+  const dockerEnvironment = dockerEnvironmentForSocket(dockerProxySocketPath ?? null);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
   // to return the same wrap or fail the opening.
@@ -47,10 +63,10 @@ export async function applyProfile(
           "Close and reopen the agent without the conflicting launch arguments.",
       );
     }
-    return request;
+    return { ...request, env: { ...request.env, ...dockerEnvironment } };
   }
 
-  return { ...request, wrap: launch };
+  return { ...request, wrap: launch, env: { ...request.env, ...dockerEnvironment } };
 }
 
 async function resolveWorkspaceDirectory(
@@ -77,4 +93,17 @@ function launchWrapsMatch(existing: readonly string[], launch: readonly string[]
     existing.length === launch.length &&
     existing.every((argument, index) => argument === launch[index])
   );
+}
+
+function dockerEnvironmentForSocket(
+  socketPath: string | null,
+): Readonly<Record<string, string>> {
+  if (socketPath === null) {
+    return {};
+  }
+  return {
+    DOCKER_HOST: `unix://${socketPath}`,
+    TESTCONTAINERS_RYUK_DISABLED: "true",
+    DOCKER_BUILDKIT: "0",
+  };
 }
