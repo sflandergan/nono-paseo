@@ -94,6 +94,12 @@ function createRequest(overrides: Partial<PluginSessionOpenRequest> = {}): Plugi
     background: false,
     labels: {},
     metadata: {},
+    capabilities: {
+      tools: true,
+      disabledTools: [],
+      appendSystemPrompt: true,
+      mcpServers: true,
+    },
     tools: [],
     env: {},
     mcpServers: {},
