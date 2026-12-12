@@ -1,0 +1,152 @@
+import { isJsonObject, parseCheckedJson } from "./checked-json.ts";
+import {
+  badRequest,
+  deny,
+  NO_REFERENCES,
+  notFound,
+  type AgentResourceView,
+  type DockerDecision,
+  type PreparedDockerRequest,
+  type ReferenceSet,
+  type ResolvedReferences,
+  type RouteRule,
+} from "./decisions.ts";
+import { compareApiVersions, lowerApiVersion, REVIEWED_DOCKER_API_VERSION } from "./docker-api-version.ts";
+import {
+  allowAsRequested,
+  buildReferences,
+  decideBuild,
+  decideImageLoad,
+  decideImagePull,
+  decideImageRemove,
+  decideImageSave,
+  decideImageTag,
+  decideRegistryLogin,
+} from "./general-rules.ts";
+import { matchRoute, splitApiPath, type RouteKind, type RouteMatch } from "./routes.ts";
+
+/** Maximum byte size of a checked JSON request body. */
+export const MAX_CHECKED_BODY_BYTES = 1_048_576;
+
+/** One Docker HTTP request as the proxy read it. */
+export interface DockerRequest {
+  readonly method: string;
+  /** Path without query string; may start with `/vX.Y`. */
+  readonly path: string;
+  readonly query: URLSearchParams;
+  /** Raw body text of a checked-JSON route; `null` otherwise. */
+  readonly body: string | null;
+  /** The daemon's maximum API version, from its `/_ping` `Api-Version` header. */
+  readonly daemonApiVersion: string;
+}
+
+/** Route rules by kind. A kind without a rule is refused (default deny). */
+const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
+  ping: allowAsRequested,
+  version: allowAsRequested,
+  info: allowAsRequested,
+  auth: decideRegistryLogin,
+  "image-pull": decideImagePull,
+  "image-list": allowAsRequested,
+  "image-inspect": allowAsRequested,
+  "image-history": allowAsRequested,
+  distribution: allowAsRequested,
+  "image-tag": decideImageTag,
+  "image-remove": decideImageRemove,
+  "image-load": decideImageLoad,
+  "image-save": decideImageSave,
+  build: decideBuild,
+};
+
+/**
+ * First policy stage: decodes the path, applies the API version rules, matches a reviewed route,
+ * strictly parses a checked body, and lists the container and network names the request uses.
+ * Returns a decision instead when the request is refused or malformed at this stage.
+ */
+export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequest | DockerDecision {
+  const path = splitApiPath(request.path);
+  if ("problem" in path) return deny(path.problem);
+  if (path.version !== null && compareApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0) {
+    return deny(`Docker API version ${path.version} is newer than the reviewed version ${REVIEWED_DOCKER_API_VERSION}`);
+  }
+  const route = matchRoute(request.method, path.segments);
+  if (route === null) {
+    return deny(`${request.method} /${path.segments.join("/")} is not allowed for sandboxed agents`);
+  }
+  const body = parseCheckedBody(route, request.body);
+  if ("outcome" in body) return body;
+  return {
+    method: request.method,
+    route,
+    forwardVersion: path.version ?? lowerApiVersion(REVIEWED_DOCKER_API_VERSION, request.daemonApiVersion),
+    query: request.query,
+    body: body.value,
+    references: collectReferences(route, body.value, request.query),
+  };
+}
+
+/**
+ * Second policy stage: with the daemon's answers for every referenced name, applies the route's
+ * rule. A name the daemon does not know is reported as not found. Pure; never performs I/O.
+ */
+export function decideDockerRequest(
+  prepared: PreparedDockerRequest,
+  resources: AgentResourceView,
+  resolved: ResolvedReferences,
+): DockerDecision {
+  const missing = firstUnknownReference(prepared.references, resolved);
+  if (missing !== null) return notFound(missing);
+  const rule = ROUTE_RULES[prepared.route.kind];
+  if (rule === undefined) {
+    return deny(`${prepared.method} /${prepared.route.segments.join("/")} is not allowed for sandboxed agents`);
+  }
+  return rule(prepared, { resources, resolved });
+}
+
+/** True when the first stage already produced a decision. */
+export function isDecision(value: PreparedDockerRequest | DockerDecision): value is DockerDecision {
+  return "outcome" in value;
+}
+
+function parseCheckedBody(
+  route: RouteMatch,
+  raw: string | null,
+): { readonly value: Record<string, unknown> | null } | DockerDecision {
+  if (route.bodyHandling !== "checked-json" || raw === null || raw === "") return { value: null };
+  if (Buffer.byteLength(raw, "utf8") > MAX_CHECKED_BODY_BYTES) {
+    return badRequest("request body exceeds the 1 MiB checked-body limit");
+  }
+  let value: unknown;
+  try {
+    value = parseCheckedJson(raw);
+  } catch {
+    return badRequest("malformed JSON request body");
+  }
+  return isJsonObject(value) ? { value } : badRequest("request body must be a JSON object");
+}
+
+function collectReferences(route: RouteMatch, body: Record<string, unknown> | null, query: URLSearchParams): ReferenceSet {
+  const fromPath = route.reference;
+  const fromRequest = bodyReferences(route.kind, body, query);
+  return {
+    containers: [...(fromPath?.type === "container" ? [fromPath.value] : []), ...fromRequest.containers],
+    networks: [...(fromPath?.type === "network" ? [fromPath.value] : []), ...fromRequest.networks],
+  };
+}
+
+/** Names used in a request's query or body, by route kind. Tasks 03–04 add cases. */
+function bodyReferences(kind: RouteKind, body: Record<string, unknown> | null, query: URLSearchParams): ReferenceSet {
+  switch (kind) {
+    case "build":
+      return buildReferences(query);
+    default:
+      return NO_REFERENCES;
+  }
+}
+
+function firstUnknownReference(references: ReferenceSet, resolved: ResolvedReferences): string | null {
+  const container = references.containers.find((reference) => resolved.containerId(reference) === null);
+  if (container !== undefined) return `no such container: ${container}`;
+  const network = references.networks.find((reference) => resolved.network(reference) === null);
+  return network === undefined ? null : `no such network: ${network}`;
+}
