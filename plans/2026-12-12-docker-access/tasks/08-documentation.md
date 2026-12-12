@@ -62,18 +62,20 @@ nono enforces:
 
 - Works: image pull/list/inspect/tag/remove/load/save, legacy-builder `docker build` with a
   client-sent context, creating and operating containers the agent itself created, `docker exec`
-  into those containers, and owned networks and named volumes. Anonymous volumes are rewritten to
-  generated owned names (`nono-paseo-<hash>-anon-<n>`).
+  into those containers, and networks and named volumes the agent created. Anonymous volumes become
+  generated agent volumes (`nono-paseo-<hash>-anon-<n>`).
 - Refused with a `nono-paseo:` error: host bind mounts of any kind (including the workspace —
   files enter containers through the build context, `docker cp`, or archive uploads that the
   sandboxed client reads under nono), `--privileged`, added capabilities, devices, host
   namespaces (`--network host`, `--pid host`, …), exec into containers the agent did not create,
-  prune/commit/export/push operations, plugins, swarm/services/secrets, and BuildKit
-  (`/session`, `/grpc`).
+  builds from a remote context or with `--network host`, prune/commit/export/push operations,
+  plugins, swarm/services/secrets, and BuildKit (`/session`, `/grpc`). A test suite that itself
+  bind-mounts a host directory into a container is therefore refused.
 
-Containers, networks, and volumes an agent creates are its owned objects: they survive the agent
-closing and reopening, are shown in full only to that agent (other containers appear as redacted
-listing rows), and are removed when the agent is archived. If no usable daemon socket exists, or
+Containers, execs, networks, and volumes an agent creates are its agent Docker resources: the
+proxy recognises them by full ID, they survive the agent closing and reopening (the proxy keeps
+listening until the agent is archived), they are shown in full only to that agent (other
+containers appear as reduced listing rows), and they are removed when the agent is archived. If no usable daemon socket exists, or
 the proxy cannot start, the agent still opens — without Docker access — and the reason is logged.
 The decision is recorded in
 [ADR 0003](docs/adr/0003-docker-access-through-filtering-proxy.md).
@@ -89,12 +91,17 @@ Limitations:
   [#20](https://github.com/sflandergan/nono-paseo/issues/20)).
 - There is no per-project or per-workspace switch; Docker access is always on for covered
   openings (tracked in [#19](https://github.com/sflandergan/nono-paseo/issues/19)).
-- Containers keep the sandbox's network reach, plus `host.docker.internal`; the image cache is
+- Containers keep the sandbox's network reach, plus `host.docker.internal`, which on Docker
+  Desktop also reaches services listening on the host's loopback interface; the image cache is
   shared between agents.
 
-Rollback: reverting the plugin version removes the proxy. Leftover owned objects can be removed
-with `docker rm -f $(docker ps -aq --filter label=nono-paseo.agent)`, and the ownership records
-under `<PASEO_HOME>/nono-paseo/docker/` can be deleted.
+Rollback: reverting the plugin version removes the proxy. Leftover agent Docker resources carry
+the `nono-paseo.agent` label and can be removed with
+`docker rm -f $(docker ps -aq --filter label=nono-paseo.agent)`,
+`docker network rm $(docker network ls -q --filter label=nono-paseo.agent)`, and
+`docker volume rm $(docker volume ls -q --filter label=nono-paseo.agent)`; generated anonymous
+volumes are named `nono-paseo-*-anon-*`. The records under
+`<PASEO_HOME>/nono-paseo/docker/agents/` can then be deleted.
 ```
 
 - [ ] **Step 3: Update the architecture doc**
@@ -120,7 +127,7 @@ agents' Docker access through a per-agent filtering proxy; Paseo starts the sand
 2. Ownership table: append a row after the `nono-paseo` row:
 
 ```markdown
-| nono-paseo (Docker access) | The per-agent Docker proxy on a plugin-owned unix socket, its strict request policy, the owned-object records, and proxy/object lifecycle across open, close, and archive |
+| nono-paseo (Docker access) | The per-agent Docker proxy on a plugin-owned unix socket, its strict request policy, the agent Docker resource records, and the proxy and resource lifecycle across open and archive |
 ```
 
 3. Hook boundary section: replace the first sentence
@@ -133,9 +140,10 @@ contribution.
 with
 
 ```markdown
-The server entrypoint registers the `agent.open.before`, `agent.close.after`, and
-`agent.archive.after` hooks and returns its cleanup: disabling the plugin removes its
-contribution, closes every Docker proxy listener, and keeps all owned objects and records.
+The server entrypoint registers the `agent.open.before` and `agent.archive.after` hooks and
+returns its cleanup: disabling the plugin removes its contribution, closes every Docker proxy
+listener, and keeps all agent Docker resources and records. There is no close hook: an agent's
+proxy keeps listening until the agent is archived, so a reopen never races a close.
 ```
 
 4. Process and trust boundary section: append at the end of the section:
@@ -172,20 +180,24 @@ per-agent filtering proxy runs in the Paseo daemon process on a plugin-owned uni
 and `DOCKER_HOST` pointing at it, and the proxy is the only path to the daemon. It is default-deny:
 checked bodies are parsed strictly (duplicate and case-variant keys and unreviewed fields are
 refused) and re-serialised before forwarding, host bind mounts and privileged/host-namespace
-containers are refused, and operations are restricted to owned objects (containers, execs,
-networks, and volumes the agent created through its proxy), which persist across openings and are
-removed on archive. When no usable daemon socket exists the launch proceeds without Docker access.
-Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the proxy, the
-policy, and the ownership records. The Linux raw-socket bypass gap is documented in the README and
+containers are refused, every container and network name is resolved to its full ID through the
+daemon before the check, and operations are restricted to agent Docker resources (containers,
+execs, networks, and volumes the agent created through its proxy), which persist across openings
+and are removed on archive. When no usable daemon socket exists the launch proceeds without Docker
+access. Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the proxy,
+the policy, and the agent Docker resource records. The Linux raw-socket bypass gap is documented in the README and
 tracked in issue #21.
 
 ## Main Packages and Entry Points
 
-- `src/index.server.ts` — registers the `agent.open.before`, `agent.close.after`, and
-  `agent.archive.after` hooks and returns the cleanup that closes every proxy listener.
-- `src/runtime-security/container-access/` — Docker access: upstream endpoint resolution
-  (`docker-endpoint.ts`), the pure request policy (`policy.ts`), per-agent ownership records
-  (`ownership.ts`), the unix-socket HTTP proxy (`proxy.ts`, `upstream.ts`), and lifecycle wiring
+- `src/index.server.ts` — registers the `agent.open.before` and `agent.archive.after` hooks and
+  returns the cleanup that closes every proxy listener.
+- `src/runtime-security/container-access/` — Docker access: daemon endpoint resolution
+  (`docker-endpoint.ts`), agent Docker resource records (`agent-docker-resources.ts`), the pure
+  request policy (`policy.ts` with `routes.ts`, `checked-json.ts`, `docker-api-version.ts`,
+  `decisions.ts`, `field-rules.ts`, `general-rules.ts`, `references.ts`, `create-rules.ts`,
+  `resource-rules.ts`, `listing-filters.ts`), the unix-socket HTTP proxy (`proxy.ts`,
+  `upstream.ts`, `reference-resolution.ts`, `proxy-responses.ts`), and lifecycle wiring
   (`container-access.ts`).
 
 ## Non-obvious Decisions
@@ -196,8 +208,12 @@ tracked in issue #21.
   and is tracked separately (#21).
 - Only the legacy builder is supported; BuildKit (`/session`, `/grpc`) is refused (#20), and there
   is no per-project enablement switch (#19).
-- Anonymous volumes are rewritten to generated owned names (`nono-paseo-<hash>-anon-<n>`) instead
-  of being refused or left untracked, so archive cleanup and label-based rollback find them.
+- Anonymous volumes become generated agent volumes (`nono-paseo-<hash>-anon-<n>`) instead of being
+  refused or left untracked, so archive cleanup finds them.
+- The proxy advertises at most the reviewed Docker API version (1.56) and only the legacy builder;
+  requests are forwarded at the client's version when it is not newer, otherwise refused.
+- The proxy keeps listening from the agent's first opening until it is archived; there is no close
+  hook.
 - Failed proxy setup never refuses a launch: the agent opens without Docker access and the reason
   is logged.
 ```
@@ -206,8 +222,8 @@ In `docs/features/index.md`, append:
 
 ```markdown
 - [Docker access](docker-access.md) — mediates a covered agent's Docker use through a per-agent
-  filtering proxy on a plugin-owned socket, restricting it to owned objects with no host bind
-  mounts, privileged containers, or BuildKit.
+  filtering proxy on a plugin-owned socket, restricting it to the agent's own Docker resources with
+  no host bind mounts, privileged containers, or BuildKit.
 ```
 
 - [ ] **Step 5: Update the testing doc**
@@ -225,14 +241,19 @@ In `docs/TESTING.md`:
 ```markdown
 ## Manual macOS Docker check
 
-The integration suite covers a Linux container host. On macOS with Docker Desktop, verify Docker
-access by hand once per release:
+The integration suite runs the Paseo daemon in a Linux container and needs a host Docker socket
+that its group can write (Docker Desktop and a default Linux engine both qualify). On macOS with
+Docker Desktop, verify Docker access by hand once per release:
 
 1. In a covered agent, `docker ps` works through the proxy.
 2. In the same agent, connecting to the raw daemon socket fails:
    `DOCKER_HOST=unix:///var/run/docker.sock docker ps` reports a permission error (Seatbelt
    denies the connect), proving the proxy is the only path.
-3. This repository's `pnpm test:integration` passes when run from inside a covered agent.
+3. In the same agent, a legacy `docker build` of a two-line Dockerfile succeeds.
+4. In the same agent, a Testcontainers-style session succeeds: pull an image, create a container
+   with a published port, exec into it, read its logs, copy a file in with `docker cp`, and remove
+   it. A suite that bind-mounts a host directory into its containers (such as this repository's
+   `pnpm test:integration`) is refused by design.
 ```
 
 - [ ] **Step 6: Verify the documentation changes**

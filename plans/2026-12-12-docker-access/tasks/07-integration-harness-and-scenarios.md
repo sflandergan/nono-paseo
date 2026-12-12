@@ -1,112 +1,99 @@
 # 07 — Verify Docker access in sandboxed agents
 
-**Objective:** The Docker integration harness mounts the host Docker socket into the disposable Paseo container (with group access for the unprivileged user) and adds the Docker CLI to the image; real sandboxed turns verify allowed use, host-bind/privileged/foreign-exec refusals, and archive cleanup.
+**Objective:** The Docker integration harness gives the disposable Paseo container the host Docker socket and the Docker CLI without root or added privileges, and real sandboxed turns verify allowed use (run, agent network and volume), host-bind/privileged/other-container refusals, survival across reopen, and removal on archive.
 
 **Branch:** `feature/14-docker-access`.
 
 **Files:**
-- Modify: `test/integration/Dockerfile` (Docker CLI stage copy, socket-group build arg, version check)
-- Modify: `test/integration/support/container.ts` (host socket bind mount, gid build arg, writability probe)
+- Modify: `test/integration/Dockerfile` (Docker CLI copy, version check)
+- Modify: `test/integration/support/container.ts` (socket access lookup, socket bind mount, socket group, writability probe)
 - Create: `test/integration/scenarios/docker-access.ts`
 - Modify: `test/integration/profile-application.test.ts` (register the scenario step)
 
 **Interfaces:**
-- Consumes: the shipped plugin behavior from tasks 01–06; existing integration support (`createAgent`, `archiveAgent`, `runScriptedTurn`, `assertSuccess`, `uniqueName`, `withTimeout`, `waitFor`).
-- Produces: one new suite step, `"a sandboxed agent uses Docker without host access"`, running on its own agent that it archives at the end, leaving the suite's main agent untouched for later steps.
+- Consumes: the plugin behaviour from tasks 01–06; existing integration support (`createAgent`, `archiveAgent`, `runScriptedTurn`, `assertSuccess`, `uniqueName`, `withTimeout`, `waitFor`).
+- Produces: one suite step, `"a sandboxed agent uses Docker without host access"`, running on its own agent that it archives at the end, so the suite's main agent is untouched for later steps.
 
-- [ ] **Step 1: Add the Docker CLI and socket group to the disposable image**
+Why the socket group is set at container creation: the test container drops all capabilities and
+sets `no-new-privileges`, so nothing inside it can change the socket's mode or switch users after
+start. The harness therefore reads the socket's group and mode as containers see them (Docker
+Desktop presents `root:root 0660`, a Linux engine keeps the host's group) and starts the daemon as
+`paseo:<that group>`. Testcontainers 12.2.2 has no public option for supplementary groups, so the
+group is the user specification's primary group; `paseo` still owns its home directory.
+
+- [ ] **Step 1: Add the Docker CLI to the disposable image**
 
 In `test/integration/Dockerfile`, after the nono `COPY --from=nono ...` line, add:
 
 ```dockerfile
-# The Docker CLI is what sandboxed turns run; it talks to the host daemon through the
-# plugin's per-agent proxy socket (mounted below), never to a raw daemon socket.
+# The Docker CLI runs inside sandboxed turns and talks to the host daemon only through the
+# plugin's per-agent proxy socket.
 COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 ```
 
-(If the `docker:29-cli` tag cannot be pulled in this environment, use the exact patch tag
-`docker:29.9.3-cli` instead and note the substitution in the commit body; the CLI only needs to
-negotiate an API version at or below the reviewed pin.)
+Append `&& docker --version` to the final verification `RUN` chain (`nono --version && ...`).
+If `docker:29-cli` cannot be pulled, use the newest available `docker:29.x.y-cli` tag and name it in
+the commit message body.
 
-After the OpenCode install `RUN` block (still as root, before `ENV HOME=...`), add:
-
-```dockerfile
-# The host Docker socket is bind-mounted at runtime; the build arg carries its host group id
-# so the unprivileged fixture user can be added to that group in the image.
-ARG DOCKER_SOCKET_GID=
-RUN set -eux; \
-    if [ -n "${DOCKER_SOCKET_GID}" ]; then \
-      group_name="$(getent group "${DOCKER_SOCKET_GID}" | cut -d: -f1)"; \
-      if [ -z "${group_name}" ]; then \
-        groupadd -g "${DOCKER_SOCKET_GID}" dockerhost; \
-        group_name=dockerhost; \
-      fi; \
-      usermod -aG "${group_name}" paseo; \
-    fi
-```
-
-Add `docker --version` to the final verification `RUN` (append `&& docker --version` to the
-`nono --version && ...` chain).
-
-- [ ] **Step 2: Mount the host socket in the test container**
+- [ ] **Step 2: Give the test container the Docker socket**
 
 In `test/integration/support/container.ts`:
 
-1. Add `realpathSync` to the `node:fs` import.
-2. Add the resolver and a writability probe:
+1. Add the socket lookup above `startContainer`:
 
 ```ts
-function resolveHostDockerSocket(): string {
+/** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
+function hostDockerSocket(): string {
   const dockerHost = process.env["DOCKER_HOST"];
-  const raw =
-    dockerHost !== undefined && dockerHost.startsWith("unix://")
-      ? dockerHost.slice("unix://".length)
-      : "/var/run/docker.sock";
-  return realpathSync(raw);
+  return dockerHost?.startsWith("unix://") ? dockerHost.slice("unix://".length) : "/var/run/docker.sock";
+}
+
+/**
+ * Reads the mounted socket's group and mode as a container sees them, using a short-lived helper
+ * container. Fails when the group cannot write, because no unprivileged user could then connect.
+ */
+async function dockerSocketGroup(socketPath: string): Promise<string> {
+  const helper = await new GenericContainer("alpine:3.20")
+    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
+    .withCommand(["sleep", "120"])
+    .start();
+  try {
+    const result = await helper.exec(["stat", "-c", "%g %a", "/var/run/docker.sock"]);
+    const [group = "", mode = "0"] = result.output.trim().split(" ");
+    if ((Number.parseInt(mode, 8) & 0o020) === 0) {
+      throw new Error(`the Docker socket ${socketPath} has mode ${mode} inside containers; the Docker access step needs a socket its group can write`);
+    }
+    return group;
+  } finally {
+    await helper.stop();
+  }
 }
 ```
 
-3. In `startContainer`, compute the socket path and gid, pass the build arg, and probe after
-start:
+2. In `startContainer`, look up the socket group, pass it to `configureContainer`, and probe the
+   socket as the daemon's user after start:
 
 ```ts
-export async function startContainer(t: TestContext): Promise<ContainerHandle> {
-  assertBuiltArtifact();
-  const logs: string[] = [];
-  const hostDockerSocket = resolveHostDockerSocket();
-  const image = await GenericContainer.fromDockerfile(INTEGRATION_DIR, "Dockerfile")
-    .withCache(false)
-    .withBuildArgs({ DOCKER_SOCKET_GID: String(statSync(hostDockerSocket).gid) })
-    .build();
-  const container = await configureContainer(image, logs, hostDockerSocket).start();
-  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], { user: "paseo" });
-  assert.equal(
-    probe.exitCode,
-    0,
-    "the unprivileged fixture user cannot write to the mounted Docker socket; " +
-      "apply the root-chmod fallback from the Docker access plan task 07",
-  );
-  ...
-}
+  const socketPath = hostDockerSocket();
+  const socketGroup = await dockerSocketGroup(socketPath);
+  const container = await configureContainer(image, logs, socketPath, socketGroup).start();
+  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], { user: `paseo:${socketGroup}` });
+  assert.equal(probe.exitCode, 0, "the Paseo daemon's user cannot write to the mounted Docker socket");
 ```
 
-4. Thread the socket path through `configureContainer(image, logs, hostDockerSocket)` and add the
-bind mount to its chain:
+   Add `import assert from "node:assert/strict";` if the file does not import it yet, and update the
+   `startContainer` JSDoc: the daemon runs as `paseo` with the Docker socket's group.
+
+3. In `configureContainer(image, logs, socketPath, socketGroup)`, replace `.withUser("paseo")` with
+   ``.withUser(`paseo:${socketGroup}`)`` and add to the chain:
 
 ```ts
-    .withBindMounts([{ source: hostDockerSocket, target: "/var/run/docker.sock", mode: "rw" }])
+    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
 ```
 
-**Fallback (only if the probe fails on the development host, e.g. Docker Desktop socket modes):**
-apply exactly this variant, then re-run the probe:
-- In `configureContainer`, change `.withUser("paseo")` to `.withUser("root")`.
-- Replace the startup command's daemon launch: prefix the whole command with
-  `chmod 0666 /var/run/docker.sock && `, insert `chown -R paseo:paseo /home/paseo && ` after the
-  materialize command, and replace `paseo daemon run --home "${PASEO_HOME}"` with
-  `runuser -u paseo -- paseo daemon run --home "${PASEO_HOME}"`. The disposable container is
-  test-only; `execInContainer` still forces user `paseo` for probes, and the daemon still runs as
-  `paseo` via `runuser`.
-- Keep the probe assertion; it must pass before proceeding either way.
+The sandboxed agent never uses this raw socket: on Linux, nono does not mediate pathname unix
+socket connects (spec, "Security boundary"), so the scenario asserts refusals through the proxy's
+`nono-paseo:` messages rather than through socket denial.
 
 - [ ] **Step 3: Write the Docker access scenario**
 
@@ -115,98 +102,105 @@ Create `test/integration/scenarios/docker-access.ts`:
 ```ts
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import { promisify } from "node:util";
+import type { PaseoAgentHandle } from "@getpaseo/client";
 import { archiveAgent, createAgent } from "../support/agents.ts";
 import { waitFor, withTimeout } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
 import { uniqueName } from "../support/fixture-worktree.ts";
-import {
-  assertSuccess,
-  runScriptedTurn,
-  type ToolCallResult,
-} from "../support/sandboxed-turn.ts";
+import { assertSuccess, runScriptedTurn, type ToolCallResult } from "../support/sandboxed-turn.ts";
 
 const execFileAsync = promisify(execFile);
+
+/** Names of the Docker resources one scenario run creates through the agent's proxy. */
+interface AgentDockerNames {
+  readonly container: string;
+  readonly network: string;
+  readonly volume: string;
+}
 
 async function hostDocker(args: readonly string[]): Promise<string> {
   const { stdout } = await execFileAsync("docker", [...args]);
   return stdout;
 }
 
-async function hostContainerExists(name: string): Promise<boolean> {
+/** True when the host daemon knows the object; `kind` is `container`, `network`, or `volume`. */
+async function hostDockerHas(kind: string, name: string): Promise<boolean> {
   try {
-    await execFileAsync("docker", ["inspect", name]);
+    await execFileAsync("docker", [kind, "inspect", name]);
     return true;
   } catch {
     return false;
   }
 }
 
-function assertDockerDenied(call: ToolCallResult | undefined, label: string): void {
+function assertDockerRefused(call: ToolCallResult | undefined, label: string): void {
   assert.ok(call, `missing tool call for ${label}`);
-  assert.equal(call.name, "shell");
-  assert.notEqual(call.exitCode, 0, `expected docker to refuse: ${label}: ${call.output}`);
+  assert.notEqual(call.exitCode, 0, `expected Docker to refuse ${label}: ${call.output}`);
   assert.match(call.output, /nono-paseo:/, `expected a nono-paseo refusal for ${label}: ${call.output}`);
 }
 
 /**
- * Proves a covered agent can build and run containers through its Docker proxy while host bind
- * mounts, privileged mode, and exec into a harness-started container stay refused, and that an
- * owned container survives reopen but is removed when the agent is archived. The scenario runs
- * on its own agent and archives it, leaving the suite's main agent untouched.
+ * A covered agent runs containers and uses its own network and volume through its Docker proxy;
+ * host bind mounts, privileged mode, and exec into a container the harness started are refused;
+ * the agent's container survives a reopen; archiving the agent removes its container, network, and
+ * volume. Runs on its own agent and archives it.
  */
 export async function scenarioDockerAccess(t: TestContext, environment: Environment): Promise<void> {
   const agent = await createAgent(environment, "docker-access", "docker access integration");
   const harnessContainer = uniqueName("nono-paseo-harness");
-  const ownedContainer = uniqueName("nono-paseo-owned");
+  const names: AgentDockerNames = {
+    container: uniqueName("nono-paseo-agent"),
+    network: uniqueName("nono-paseo-net"),
+    volume: uniqueName("nono-paseo-data"),
+  };
   let archived = false;
   try {
     await hostDocker(["run", "-d", "--name", harnessContainer, "alpine:3.20", "sleep", "600"]);
     t.diagnostic(`harness container started on the host daemon: ${harnessContainer}`);
-
     await assertDockerRunSucceeds(environment, agent);
+    await assertNetworkAndVolumeUsable(environment, agent, names);
     await assertHostEscapesRefused(environment, agent, harnessContainer);
-    await assertOwnedContainerSurvivesReopen(environment, agent, ownedContainer);
-
+    await assertAgentContainerSurvivesReopen(environment, agent, names.container);
     await archiveAgent(environment, agent.id);
     archived = true;
-    await waitFor(
-      "the archived agent's owned container to be removed",
-      async () => !(await hostContainerExists(ownedContainer)),
-    );
+    await assertArchiveRemovedEverything(names);
   } finally {
-    if (!archived) {
-      await archiveAgent(environment, agent.id).catch(() => undefined);
-    }
-    await hostDocker(["rm", "-f", harnessContainer]).catch(() => undefined);
-    await hostDocker(["rm", "-f", ownedContainer]).catch(() => undefined);
+    if (!archived) await archiveAgent(environment, agent.id).catch(() => undefined);
+    await hostDocker(["rm", "-f", harnessContainer, names.container]).catch(() => undefined);
+    await hostDocker(["network", "rm", names.network]).catch(() => undefined);
+    await hostDocker(["volume", "rm", "-f", names.volume]).catch(() => undefined);
   }
 }
 
-async function assertDockerRunSucceeds(
-  environment: Environment,
-  agent: PaseoAgentHandle,
-): Promise<void> {
+async function assertDockerRunSucceeds(environment: Environment, agent: PaseoAgentHandle): Promise<void> {
   const token = uniqueName("dockerok");
   const calls = await runScriptedTurn(environment, agent, token, [
     `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
     `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT"`,
   ]);
   assertSuccess(calls.get(0));
-  assert.ok(
-    calls.get(0)?.output.includes(`docker-access-ok-${token}`),
-    `expected the container output: ${calls.get(0)?.output}`,
-  );
+  assert.ok(calls.get(0)?.output.includes(`docker-access-ok-${token}`), `expected the container output: ${calls.get(0)?.output}`);
   assertSuccess(calls.get(1));
   const environmentOutput = calls.get(1)?.output ?? "";
-  assert.match(
-    environmentOutput,
-    /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/,
-    `expected the proxy DOCKER_HOST: ${environmentOutput}`,
-  );
+  assert.match(environmentOutput, /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/, environmentOutput);
   assert.match(environmentOutput, /RYUK=true BUILDKIT=0/, environmentOutput);
+}
+
+async function assertNetworkAndVolumeUsable(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  names: AgentDockerNames,
+): Promise<void> {
+  const token = uniqueName("dockernetvol");
+  const calls = await runScriptedTurn(environment, agent, token, [
+    `docker network create ${names.network}`,
+    `docker volume create ${names.volume}`,
+    `docker run --rm --network ${names.network} -v ${names.volume}:/data alpine:3.20 sh -c 'echo stored-${token} > /data/file && cat /data/file'`,
+  ]);
+  for (const index of [0, 1, 2]) assertSuccess(calls.get(index));
+  assert.ok(calls.get(2)?.output.includes(`stored-${token}`), `expected the volume content: ${calls.get(2)?.output}`);
 }
 
 async function assertHostEscapesRefused(
@@ -214,41 +208,38 @@ async function assertHostEscapesRefused(
   agent: PaseoAgentHandle,
   harnessContainer: string,
 ): Promise<void> {
-  const token = uniqueName("dockerdenied");
+  const token = uniqueName("dockerrefused");
   const calls = await runScriptedTurn(environment, agent, token, [
-    "docker run --rm -v /etc:/host-root alpine:3.20 cat /host-root/hostname",
+    "docker run --rm -v /etc:/host-etc alpine:3.20 cat /host-etc/hostname",
     "docker run --rm --privileged alpine:3.20 true",
     `docker exec ${harnessContainer} true`,
   ]);
-  assertDockerDenied(calls.get(0), "host bind mount");
-  assertDockerDenied(calls.get(1), "privileged container");
-  assertDockerDenied(calls.get(2), "exec into a harness-started container");
+  assertDockerRefused(calls.get(0), "a host bind mount");
+  assertDockerRefused(calls.get(1), "a privileged container");
+  assertDockerRefused(calls.get(2), "exec into a container the harness started");
 }
 
-async function assertOwnedContainerSurvivesReopen(
+async function assertAgentContainerSurvivesReopen(
   environment: Environment,
   agent: PaseoAgentHandle,
-  ownedContainer: string,
+  container: string,
 ): Promise<void> {
-  const createToken = uniqueName("dockercreate");
-  const created = await runScriptedTurn(environment, agent, createToken, [
-    `docker run -d --name ${ownedContainer} alpine:3.20 sleep 600`,
+  const created = await runScriptedTurn(environment, agent, uniqueName("dockercreate"), [
+    `docker run -d --name ${container} alpine:3.20 sleep 600`,
   ]);
   assertSuccess(created.get(0));
-  assert.equal(await hostContainerExists(ownedContainer), true, "the owned container runs on the host daemon");
-
-  const reopened = await withTimeout(agent.reload(), 60_000, `reload agent ${agent.id}`);
-  assert.ok(reopened, "reopening returned no snapshot");
-
-  const token = uniqueName("dockerowned");
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `docker exec ${ownedContainer} echo owned-ok-${token}`,
-  ]);
+  assert.equal(await hostDockerHas("container", container), true, "the agent's container runs on the host daemon");
+  assert.ok(await withTimeout(agent.reload(), 60_000, `reload agent ${agent.id}`), "reopening returned no snapshot");
+  const token = uniqueName("dockerreopen");
+  const calls = await runScriptedTurn(environment, agent, token, [`docker exec ${container} echo still-mine-${token}`]);
   assertSuccess(calls.get(0));
-  assert.ok(
-    calls.get(0)?.output.includes(`owned-ok-${token}`),
-    `expected the owned container output: ${calls.get(0)?.output}`,
-  );
+  assert.ok(calls.get(0)?.output.includes(`still-mine-${token}`), `expected the container output: ${calls.get(0)?.output}`);
+}
+
+async function assertArchiveRemovedEverything(names: AgentDockerNames): Promise<void> {
+  await waitFor("the archived agent's container to be removed", async () => !(await hostDockerHas("container", names.container)));
+  await waitFor("the archived agent's network to be removed", async () => !(await hostDockerHas("network", names.network)));
+  await waitFor("the archived agent's volume to be removed", async () => !(await hostDockerHas("volume", names.volume)));
 }
 ```
 
@@ -276,30 +267,33 @@ Expected: PASS; `dist/` contains only `index.server.ts` and `paseo-plugin.json`.
 
 Run: `pnpm test:integration`
 Expected: PASS, including the new step `"a sandboxed agent uses Docker without host access"`.
-This is the spec's success criterion executed for real: `docker run --rm alpine echo ok` inside a
-covered agent succeeds (legacy builder, image pull through the proxy, hijacked attach piped),
-while `-v /etc:/h`, `--privileged`, and `docker exec` into the harness container are refused with
-`nono-paseo:` messages, and the owned container is gone after archive.
+The step covers the spec's integration expectations: `docker run --rm alpine:3.20 echo …` inside a
+covered agent succeeds (image pull, create, and attach through the proxy); the agent's network and
+named volume are usable by its container; a host bind mount, `--privileged`, and `docker exec` into
+the harness container are refused with `nono-paseo:` messages; the agent's container survives a
+reopen; and its container, network, and volume are gone after archive. The legacy build and the
+Testcontainers-style session are covered by the manual macOS check (task 08).
 
 Failure handling while running this step (apply the first that matches, then re-run):
-- Socket probe assertion from Step 2 fails → apply the root-chmod fallback exactly as written
-  there.
-- The success turn fails with Docker config/plugin errors naming `~/.docker` → the CLI cannot
-  read its config under the profile. Apply the `DOCKER_CONFIG` extension: in `container-access.ts`
-  `ensureProxySocket`, create `<paseoHome>/nono-paseo/docker-client-config` (mode 0700) when
-  starting the proxy; thread a `dockerConfigDirectory` through `ApplyProfileOptions` into
-  `BuildNonoLaunchCommandInput` as `--read <dir>` before `--`; add
-  `DOCKER_CONFIG=<dir>` to `dockerEnvironmentForSocket` only when the socket path is present.
-  Add a unit assertion in `container-access.test.ts` that the launch with Docker access carries
-  `--read <configDir>` and `DOCKER_CONFIG`, then re-run Steps 5's gate.
-- The environment turn shows an empty `DOCKER_HOST` → the request env is not reaching the harness
-  through the wrap. Do not invent a nono flag (the installed nono has no `--env` passthrough);
-  instead record the failure output and stop: this is the spec's stated verification fallback
-  point, and the correct fix is in how Paseo/nono pass request env, reported to the user rather
-  than hacked around in the proxy.
-- Timeout (suite limit is 20 minutes): read the container failure diagnostics the suite prints
-  (`collectContainerFailureDiagnostics`) before changing code; the first-pull `alpine:3.20` layer
-  download through the proxy is the usual slow step on a cold daemon.
+
+- The harness reports that the Docker socket is not group-writable inside containers → the host's
+  daemon socket does not allow any unprivileged user; run the suite on a Docker host whose socket
+  grants its group write access (Docker Desktop and a default Linux engine both do). Do not run the
+  test container as root.
+- The success turn fails with Docker configuration errors naming `~/.docker` → the CLI cannot read
+  its configuration under the profile (spec, "Implementation verification items"). Apply the
+  `DOCKER_CONFIG` fallback: `startProxy` in `container-access.ts` creates
+  `<paseoHome>/nono-paseo/docker/client-config` (mode 0700, empty) before starting the proxy;
+  `ApplyProfileOptions` gains `dockerConfigDirectory`, passed to `BuildNonoLaunchCommandInput` as an
+  extra `--read <dir>` before `--`; `dockerEnvironmentForSocket` adds `DOCKER_CONFIG=<dir>`. Extend
+  the first test in `container-access.test.ts` to expect the `--read <dir>` argument and
+  `DOCKER_CONFIG`, then re-run this step's gate.
+- The environment turn shows an empty `DOCKER_HOST` → nono does not pass the request environment
+  to the harness. nono has no flag to fix this from the plugin; stop, record the output, and report
+  it to the user instead of working around it in the proxy.
+- Timeout (suite limit 20 minutes) → read the container diagnostics the suite prints
+  (`collectContainerFailureDiagnostics`) before changing code; the first `alpine:3.20` pull through
+  the proxy is the usual slow step on a cold daemon.
 
 - [ ] **Step 6: Commit**
 
@@ -308,6 +302,6 @@ git add test/integration/Dockerfile test/integration/support/container.ts test/i
 git commit -m "test: verify Docker access in sandboxed agents"
 ```
 
-(If the `DOCKER_CONFIG` fallback was needed, include its `src/` and unit-test files in this commit
-and adjust the message to `test: verify Docker access in sandboxed agents` still — one logical
-change: making the real CLI work in the sandbox.)
+If the `DOCKER_CONFIG` fallback was needed, commit its `src/` and unit-test changes first as a
+separate commit (`fix: give the sandboxed Docker CLI an empty configuration directory`), then this
+commit.

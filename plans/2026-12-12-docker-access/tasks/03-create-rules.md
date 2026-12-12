@@ -1,275 +1,195 @@
-# 03 — Enforce container creation rules
+# 03 — Enforce creation rules for containers, execs, networks, and volumes
 
-**Objective:** Container/exec/network/volume create validation per the spec tables, ownership-label injection, and anonymous-volume rewrite to prefixed owned names are implemented in the policy and tested.
+**Objective:** Container, exec, network, and volume creation is checked against the Docker API 1.56 field names, every container and network a create body names is replaced with its full ID before the ownership check, anonymous volumes become generated agent volumes, and created resources carry the owning agent's label.
 
 **Branch:** `feature/14-docker-access`.
 
 **Files:**
-- Modify: `src/runtime-security/container-access/policy.ts` (add create classifications, decision branches, and validation helpers from task 02's file)
-- Modify: `test/runtime-security/container-access/policy.test.ts` (append cases)
+- Create: `src/runtime-security/container-access/references.ts`
+- Create: `src/runtime-security/container-access/create-rules.ts`
+- Modify: `src/runtime-security/container-access/policy.ts` (`ROUTE_RULES` entries, `bodyReferences` case, imports)
+- Create: `test/runtime-security/container-access/create-rules.test.ts`
 
 **Interfaces:**
-- Consumes: `decideDockerRequest`, `checkedJsonObject`, `reviewedKeysProblem`, `querySubsetProblem`, `allow/deny/badRequest` from task 02; `PolicyOwnershipView` including `anonymousVolumeName()`.
-- Produces (in addition to task 02):
-  - `PREDEFINED_NETWORK_NAMES = ["bridge", "host", "none"]` and `CONNECTABLE_PREDEFINED_NETWORK_NAMES = ["bridge", "none", "default"]` (used by container-create endpoint references; task 04 reuses them for network routes).
-  - Allowed decisions for routes `container-create`, `exec-create`, `network-create`, `volume-create` carry re-serialised bodies with label injection applied; container-create may rewrite anonymous volumes and lists their generated names in `anonymousVolumes`.
+- Consumes: `decisions.ts`, `field-rules.ts`, `checked-json.ts`, `policy-test-support.ts` from task 02.
+- Produces `[references.ts]`: `PREDEFINED_NETWORK_NAMES`, `containerCreateReferences(body)`, `useFullIdsInContainerCreate(body, resolved)`, `networkConnectReferences(body)`, `useFullIdsInNetworkConnect(body, resolved)`.
+- Produces `[create-rules.ts]`: `OWNER_LABEL = "nono-paseo.agent"`, `SHARED_NETWORK_NAMES`, `agentContainerEntry`, `RESOURCE_LIMIT_FIELDS`, `ENDPOINT_FIELDS`, `pathContainerProblem(request, context)`, `decideContainerCreate`, `decideExecCreate`, `decideNetworkCreate`, `decideVolumeCreate`.
 
-- [ ] **Step 1: Append the failing create-rule tests**
+Why names become IDs first: a container name can be reused after the container it named is
+removed (for example by `--rm`) or renamed. Checking a remembered name would let a body such as
+`VolumesFrom: ["db"]` reach someone else's new `db` container and inherit its host mounts. The
+proxy therefore asks the daemon what each name means right now, the rule rewrites the body to
+those full IDs, and the ownership check compares IDs. The daemon receives the IDs, so the checked
+container and the used container are the same.
 
-Append to `test/runtime-security/container-access/policy.test.ts`:
+- [ ] **Step 1: Write the failing creation tests**
+
+Create `test/runtime-security/container-access/create-rules.test.ts`:
 
 ```ts
-function createOwnership(overrides: Partial<PolicyOwnershipView> = {}): PolicyOwnershipView {
-  let anonymousCounter = 0;
-  return fakeOwnership({
-    ownsContainerRef: (ref) => ref === "owned-container-id" || ref === "owned-db",
-    ownsNetworkRef: (ref) => ref === "owned-network-id" || ref === "agent-net",
-    ownsVolumeName: (name) => name.startsWith("agent-"),
-    anonymousVolumeName: () => `nono-paseo-testhash000-anon-${(anonymousCounter += 1)}`,
-    ...overrides,
-  });
+import assert from "node:assert/strict";
+import test from "node:test";
+import type { DockerDecision } from "../../../src/runtime-security/container-access/decisions.ts";
+import {
+  AGENT_CONTAINER_ID,
+  AGENT_NETWORK_ID,
+  assertAllowed,
+  assertOutcome,
+  assertRefused,
+  decide,
+  forwardedField,
+} from "./policy-test-support.ts";
+
+function containerCreateRequestBody(fields: Record<string, unknown> = {}): string {
+  return JSON.stringify({ Image: "alpine:3.20", Cmd: ["true"], HostConfig: {}, ...fields });
 }
 
-function decideCreate(
-  body: string,
-  overrides: Partial<DockerRequestInput> = {},
-  ownership: PolicyOwnershipView = createOwnership(),
-): PolicyDecision {
-  return decide(
-    {
-      method: "POST",
-      path: "/containers/create",
-      query: new URLSearchParams("name=agent-work"),
-      body,
-      contentType: "application/json",
-      ...overrides,
-    },
-    ownership,
-  );
+function withHostConfig(hostConfig: Record<string, unknown>): string {
+  return containerCreateRequestBody({ HostConfig: hostConfig });
 }
 
-function createBody(overrides: Record<string, unknown> = {}): string {
-  return JSON.stringify({ Image: "alpine:3.20", Cmd: ["true"], HostConfig: {}, ...overrides });
+function decideContainerCreate(body: string): DockerDecision {
+  return decide({ method: "POST", path: "/containers/create", query: new URLSearchParams("name=work"), body });
 }
 
-function forwardJson(decision: PolicyDecision): Record<string, any> {
-  const allowed = assertAllowed(decision);
-  assert.ok(allowed.forwardBody, "checked create routes forward a body");
-  return JSON.parse(allowed.forwardBody) as Record<string, any>;
+function decideJsonPost(path: string, body: string): DockerDecision {
+  return decide({ method: "POST", path, body });
 }
 
-test("a minimal container create is allowed and carries the agent ownership label", () => {
-  const forwarded = forwardJson(decideCreate(createBody()));
-  assert.equal(forwarded["Labels"]["nono-paseo.agent"], "agent-1");
+test("a minimal container create is allowed and labelled with the owning agent", () => {
+  const decision = decideContainerCreate(containerCreateRequestBody());
+  assert.equal(forwardedField(decision, "Labels", "nono-paseo.agent"), "agent-1");
 });
 
-test("a host bind in Binds is refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { Binds: ["/etc:/host-data"] } })),
-    /host bind|host path/,
+test("mounting a host directory into a container is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ Binds: ["/etc:/host-data"] })), /host bind mount/);
+});
+
+test("mounting a relative host path is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ Binds: ["./data:/data"] })), /host bind mount/);
+});
+
+test("mounting a home-relative host path is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ Binds: ["~/data:/data"] })), /host bind mount/);
+});
+
+test("mounting one of the agent's named volumes is allowed", () => {
+  const decision = decideContainerCreate(withHostConfig({ Binds: ["agent-data:/data:ro"] }));
+  assert.deepEqual(forwardedField(decision, "HostConfig", "Binds"), ["agent-data:/data:ro"]);
+});
+
+test("mounting another agent's named volume is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ Binds: ["other-data:/data"] })), /does not belong/);
+});
+
+test("an anonymous volume given as a bare container path becomes a generated agent volume", () => {
+  const decision = assertAllowed(decideContainerCreate(withHostConfig({ Binds: ["/data"] })));
+  assert.deepEqual(forwardedField(decision, "HostConfig", "Binds"), ["nono-paseo-agenthash-anon-1:/data"]);
+  assert.deepEqual(decision.anonymousVolumes, ["nono-paseo-agenthash-anon-1"]);
+});
+
+test("an anonymous volume declared for a container path becomes a generated agent volume", () => {
+  const decision = decideContainerCreate(containerCreateRequestBody({ Volumes: { "/cache": {} } }));
+  assert.deepEqual(forwardedField(decision, "HostConfig", "Binds"), ["nono-paseo-agenthash-anon-1:/cache"]);
+  assert.equal(forwardedField(decision, "Volumes"), undefined);
+});
+
+test("a host directory requested as a mount is refused", () => {
+  assertRefused(
+    decideContainerCreate(withHostConfig({ Mounts: [{ Type: "bind", Source: "/etc", Target: "/host-etc" }] })),
+    /mount type "bind" is not allowed/,
   );
 });
 
-test("a relative bind in Binds is refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { Binds: ["./data:/data"] } })),
-    /host bind|host path|not owned/,
+test("a mount of the agent's volume and a temporary in-memory mount are allowed", () => {
+  const decision = decideContainerCreate(
+    withHostConfig({
+      Mounts: [
+        { Type: "volume", Source: "agent-data", Target: "/data", VolumeOptions: { NoCopy: true } },
+        { Type: "tmpfs", Target: "/scratch", TmpfsOptions: { SizeBytes: 1024 } },
+      ],
+    }),
   );
+  assertAllowed(decision);
 });
 
-test("a tilde bind in Binds is refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { Binds: ["~/data:/data"] } })),
-    /host bind|host path/,
-  );
+test("a volume mount that brings its own driver configuration is refused", () => {
+  const mount = {
+    Type: "volume",
+    Source: "agent-data",
+    Target: "/data",
+    VolumeOptions: { DriverConfig: { Name: "local", Options: { device: "/etc", o: "bind" } } },
+  };
+  assertRefused(decideContainerCreate(withHostConfig({ Mounts: [mount] })), /DriverConfig must be empty/);
 });
 
-test("an owned named volume bind is allowed", () => {
-  const forwarded = forwardJson(
-    decideCreate(createBody({ HostConfig: { Binds: ["agent-data:/data:ro"] } })),
-  );
-  assert.deepEqual(forwarded["HostConfig"]["Binds"], ["agent-data:/data:ro"]);
-});
-
-test("an unowned named volume bind is refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { Binds: ["someone-elses-volume:/data"] } })),
-    /not owned/,
-  );
-});
-
-test("an anonymous Binds volume is rewritten to a prefixed owned name", () => {
-  const decision = assertAllowed(decideCreate(createBody({ HostConfig: { Binds: ["/data"] } })));
-  const forwarded = JSON.parse(decision.forwardBody ?? "{}") as Record<string, any>;
-  assert.deepEqual(forwarded["HostConfig"]["Binds"], [
-    "nono-paseo-testhash000-anon-1:/data",
-  ]);
-  assert.deepEqual(decision.anonymousVolumes, ["nono-paseo-testhash000-anon-1"]);
-});
-
-test("a top-level anonymous volume is rewritten into Binds", () => {
-  const decision = assertAllowed(decideCreate(createBody({ Volumes: { "/cache": {} } })));
-  const forwarded = JSON.parse(decision.forwardBody ?? "{}") as Record<string, any>;
-  assert.deepEqual(forwarded["HostConfig"]["Binds"], ["nono-paseo-testhash000-anon-1:/cache"]);
-  assert.equal(forwarded["Volumes"], undefined);
-});
-
-test("a bind mount through Mounts is refused even when Binds is clean", () => {
-  assertDenied(
-    decideCreate(
-      createBody({
-        HostConfig: {
-          Mounts: [{ Type: "bind", Source: "/etc", Target: "/host-etc" }],
-        },
-      }),
-    ),
-    /mount type "bind"/,
-  );
-});
-
-test("an owned volume mount without driver configuration is allowed", () => {
-  const forwarded = forwardJson(
-    decideCreate(
-      createBody({
-        HostConfig: {
-          Mounts: [
-            {
-              Type: "volume",
-              Source: "agent-data",
-              Target: "/data",
-              VolumeOptions: { NoCopy: true },
-            },
-            { Type: "tmpfs", Target: "/run/cache", TmpfsOptions: { Size: 1024 } },
-          ],
-        },
-      }),
-    ),
-  );
-  assert.equal(forwarded["HostConfig"]["Mounts"][0]["Source"], "agent-data");
-});
-
-test("a volume mount with driver configuration is refused", () => {
-  assertDenied(
-    decideCreate(
-      createBody({
-        HostConfig: {
-          Mounts: [
-            {
-              Type: "volume",
-              Source: "agent-data",
-              Target: "/data",
-              VolumeOptions: { DriverConfig: { Name: "local", Options: { device: "/etc" } } },
-            },
-          ],
-        },
-      }),
-    ),
-    /driver configuration/,
-  );
-});
-
-test("an anonymous volume mount is rewritten to a prefixed owned name", () => {
-  const forwarded = forwardJson(
-    decideCreate(
-      createBody({
-        HostConfig: { Mounts: [{ Type: "volume", Source: "", Target: "/data" }] },
-      }),
-    ),
-  );
-  assert.equal(forwarded["HostConfig"]["Mounts"][0]["Source"], "nono-paseo-testhash000-anon-1");
+test("an anonymous volume mount becomes a generated agent volume", () => {
+  const decision = decideContainerCreate(withHostConfig({ Mounts: [{ Type: "volume", Target: "/data" }] }));
+  const mounts = forwardedField(decision, "HostConfig", "Mounts") as Array<Record<string, unknown>>;
+  assert.equal(mounts[0]?.["Source"], "nono-paseo-agenthash-anon-1");
 });
 
 test("privileged mode is refused", () => {
-  assertDenied(decideCreate(createBody({ HostConfig: { Privileged: true } })), /Privileged/);
+  assertRefused(decideContainerCreate(withHostConfig({ Privileged: true })), /Privileged must be empty/);
 });
 
-test("a case-variant privileged field is refused", () => {
-  assertDenied(
-    decideCreate('{"Image":"alpine","HostConfig":{"privileged":true}}'),
-    /wrong case/,
+test("a privileged flag spelled in lower case is refused", () => {
+  assertRefused(decideContainerCreate('{"Image":"alpine","HostConfig":{"privileged":true}}'), /wrong case/);
+});
+
+test("a repeated privileged flag is malformed", () => {
+  assertOutcome(
+    decideContainerCreate('{"Image":"alpine","HostConfig":{"Privileged":false,"Privileged":true}}'),
+    "bad-request",
   );
 });
 
-test("a duplicated privileged field is a malformed body", () => {
-  const decision = decideCreate(
-    '{"Image":"alpine","HostConfig":{"Privileged":true,"Privileged":false}}',
-  );
-  assert.equal(decision.outcome, "bad-request");
-});
-
-test("added capabilities devices and device requests are refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { CapAdd: ["SYS_ADMIN"] } })),
-    /CapAdd/,
-  );
-  assertDenied(
-    decideCreate(
-      createBody({ HostConfig: { Devices: [{ PathOnHost: "/dev/kvm", PathInContainer: "/dev/kvm" }] } }),
-    ),
-    /Devices/,
-  );
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { DeviceRequests: [{ Driver: "nvidia" }] } })),
-    /DeviceRequests/,
-  );
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { DeviceCgroupRules: ["c 1:* mr"] } })),
-    /DeviceCgroupRules/,
-  );
+test("added capabilities devices device requests and device rules are refused", () => {
+  for (const hostConfig of [
+    { CapAdd: ["SYS_ADMIN"] },
+    { Devices: [{ PathOnHost: "/dev/kvm", PathInContainer: "/dev/kvm" }] },
+    { DeviceRequests: [{ Driver: "nvidia" }] },
+    { DeviceCgroupRules: ["c 1:* mr"] },
+  ]) {
+    assertRefused(decideContainerCreate(withHostConfig(hostConfig)), /must be empty/);
+  }
 });
 
 test("only the no-new-privileges security option is allowed", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { SecurityOpt: ["label=disable"] } })),
-    /SecurityOpt/,
-  );
-  assertAllowed(
-    decideCreate(createBody({ HostConfig: { SecurityOpt: ["no-new-privileges"] } })),
-  );
+  assertRefused(decideContainerCreate(withHostConfig({ SecurityOpt: ["label=disable"] })), /SecurityOpt/);
+  assertAllowed(decideContainerCreate(withHostConfig({ SecurityOpt: ["no-new-privileges"] })));
 });
 
-test("host pid and network modes are refused", () => {
-  assertDenied(decideCreate(createBody({ HostConfig: { PidMode: "host" } })), /PidMode/);
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { NetworkMode: "host" } })),
-    /NetworkMode/,
-  );
+test("sharing the host's process or network namespace is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ PidMode: "host" })), /PidMode/);
+  assertRefused(decideContainerCreate(withHostConfig({ NetworkMode: "host" })), /NetworkMode host/);
 });
 
-test("sharing another owned container namespace is allowed and sharing a foreign one is refused", () => {
-  assertAllowed(
-    decideCreate(createBody({ HostConfig: { NetworkMode: "container:owned-db" } })),
-  );
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { NetworkMode: "container:someone-db" } })),
-    /not owned/,
-  );
+test("sharing a namespace with the agent's own container is allowed and forwarded by full ID", () => {
+  const decision = decideContainerCreate(withHostConfig({ NetworkMode: "container:agent-db" }));
+  assert.equal(forwardedField(decision, "HostConfig", "NetworkMode"), `container:${AGENT_CONTAINER_ID}`);
 });
 
-test("a namespace path mode is refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { PidMode: "ns:/var/run/netns/host" } })),
-    /PidMode/,
-  );
+test("sharing a namespace with another container is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ PidMode: "container:other-db" })), /does not belong/);
 });
 
-test("volumes-from and links to foreign containers are refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { VolumesFrom: ["someone-db:ro"] } })),
-    /VolumesFrom|not owned/,
-  );
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { Links: ["someone-db:db"] } })),
-    /Links|not owned/,
-  );
-  assertAllowed(
-    decideCreate(
-      createBody({ HostConfig: { VolumesFrom: ["owned-db:ro"], Links: ["owned-db:db"] } }),
-    ),
-  );
+test("a name that now belongs to another container is checked against that container", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ VolumesFrom: ["reused-name"] })), /does not belong/);
 });
 
-test("host-reaching host config fields must be unset", () => {
+test("volumes and links from the agent's container are forwarded by full ID", () => {
+  const decision = decideContainerCreate(withHostConfig({ VolumesFrom: ["agent-db:ro"], Links: ["agent-db"] }));
+  assert.deepEqual(forwardedField(decision, "HostConfig", "VolumesFrom"), [`${AGENT_CONTAINER_ID}:ro`]);
+  assert.deepEqual(forwardedField(decision, "HostConfig", "Links"), [`${AGENT_CONTAINER_ID}:agent-db`]);
+});
+
+test("volumes and links from another container are refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ VolumesFrom: ["other-db:ro"] })), /does not belong/);
+  assertRefused(decideContainerCreate(withHostConfig({ Links: ["other-db:db"] })), /does not belong/);
+});
+
+test("fields that reach the host kernel or cgroups must stay empty", () => {
   for (const hostConfig of [
     { CgroupParent: "/host.slice" },
     { Runtime: "runc" },
@@ -277,818 +197,671 @@ test("host-reaching host config fields must be unset", () => {
     { MaskedPaths: ["/proc/kcore"] },
     { ReadonlyPaths: ["/sys"] },
     { ContainerIDFile: "/tmp/container.id" },
+    { StorageOpt: { size: "1G" } },
+    { Annotations: { "io.kubernetes.cri-o.Devices": "/dev/fuse" } },
   ]) {
-    assertDenied(
-      decideCreate(createBody({ HostConfig: hostConfig })),
-      new RegExp(Object.keys(hostConfig)[0]),
-    );
+    assertRefused(decideContainerCreate(withHostConfig(hostConfig)), new RegExp(`${Object.keys(hostConfig)[0]} must be empty`));
   }
 });
 
-test("reserved ownership labels from the client are refused", () => {
-  assertDenied(
-    decideCreate(createBody({ Labels: { "nono-paseo.agent": "spoofed" } })),
-    /reserved/,
-  );
-  assertDenied(
-    decideCreate(createBody({ Labels: { "nono-paseo.evil": "x" } })),
-    /reserved/,
-  );
+test("client labels in the nono-paseo namespace are refused", () => {
+  assertRefused(decideContainerCreate(containerCreateRequestBody({ Labels: { "nono-paseo.agent": "x" } })), /reserved/);
+  assertRefused(decideContainerCreate(containerCreateRequestBody({ Labels: { "nono-paseo.other": "x" } })), /reserved/);
 });
 
 test("unreviewed create fields are refused at every level", () => {
-  assertDenied(decideCreate(createBody({ Unexpected: true })), /unreviewed field "Unexpected"/);
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { UnexpectedHostField: true } })),
-    /unreviewed field "UnexpectedHostField"/,
+  assertRefused(decideContainerCreate(containerCreateRequestBody({ Unexpected: true })), /unreviewed field "Unexpected"/);
+  assertRefused(decideContainerCreate(withHostConfig({ UnexpectedHostField: true })), /unreviewed field "UnexpectedHostField"/);
+});
+
+test("a non-local volume driver is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ VolumeDriver: "evil-driver" })), /VolumeDriver/);
+});
+
+test("a log driver other than the local ones is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ LogConfig: { Type: "syslog", Config: {} } })), /Type must be one of/);
+});
+
+test("joining the host network is refused", () => {
+  const body = containerCreateRequestBody({ NetworkingConfig: { EndpointsConfig: { host: {} } } });
+  assertRefused(decideContainerCreate(body), /host network/);
+});
+
+test("joining the agent's network is forwarded by its full ID and the default bridge is allowed", () => {
+  const decision = decideContainerCreate(
+    containerCreateRequestBody({
+      HostConfig: { NetworkMode: "agent-net" },
+      NetworkingConfig: { EndpointsConfig: { "agent-net": { Aliases: ["db"] }, bridge: {} } },
+    }),
+  );
+  assert.equal(forwardedField(decision, "HostConfig", "NetworkMode"), AGENT_NETWORK_ID);
+  const endpoints = forwardedField(decision, "NetworkingConfig", "EndpointsConfig") as Record<string, unknown>;
+  assert.deepEqual(Object.keys(endpoints).sort(), [AGENT_NETWORK_ID, "bridge"].sort());
+});
+
+test("joining another agent's network is refused", () => {
+  assertRefused(decideContainerCreate(withHostConfig({ NetworkMode: "other-net" })), /does not belong/);
+});
+
+test("creating a container on an unknown network is reported as not found", () => {
+  assertOutcome(decideContainerCreate(withHostConfig({ NetworkMode: "missing-net" })), "not-found");
+});
+
+test("running a command in the agent's container is allowed", () => {
+  assertAllowed(decideJsonPost("/containers/agent-db/exec", '{"Cmd":["true"],"AttachStdout":true,"WorkingDir":""}'));
+});
+
+test("running a privileged command is refused", () => {
+  assertRefused(decideJsonPost("/containers/agent-db/exec", '{"Cmd":["true"],"Privileged":true}'), /Privileged/);
+});
+
+test("running a command in another container is refused", () => {
+  assertRefused(decideJsonPost("/containers/other-db/exec", '{"Cmd":["true"]}'), /does not belong/);
+});
+
+test("a bridge network labelled with the owning agent can be created", () => {
+  const decision = decideJsonPost("/networks/create", '{"Name":"agent-net-2","Driver":"bridge","IPAM":{"Driver":"default","Options":{},"Config":[]}}');
+  assert.equal(forwardedField(decision, "Labels", "nono-paseo.agent"), "agent-1");
+});
+
+test("a network with another driver, copied configuration, or interface options is refused", () => {
+  assertRefused(decideJsonPost("/networks/create", '{"Name":"x","Driver":"macvlan"}'), /Driver/);
+  assertRefused(decideJsonPost("/networks/create", '{"Name":"x","ConfigFrom":{"Network":"bridge"}}'), /ConfigFrom/);
+  assertRefused(
+    decideJsonPost("/networks/create", '{"Name":"x","Options":{"com.docker.network.bridge.name":"docker0"}}'),
+    /unreviewed field "com\.docker\.network\.bridge\.name"/,
   );
 });
 
-test("a non-local volume driver on the container is refused", () => {
-  assertDenied(
-    decideCreate(createBody({ HostConfig: { VolumeDriver: "evil-driver" } })),
-    /VolumeDriver/,
-  );
+test("a local volume labelled with the owning agent can be created", () => {
+  const decision = decideJsonPost("/volumes/create", '{"Name":"agent-cache","Driver":"local"}');
+  assert.equal(forwardedField(decision, "Labels", "nono-paseo.agent"), "agent-1");
 });
 
-test("joining the host network through endpoint config is refused", () => {
-  assertDenied(
-    decideCreate(
-      createBody({ NetworkingConfig: { EndpointsConfig: { host: {} } } }),
-    ),
-    /host/,
-  );
-  assertAllowed(
-    decideCreate(
-      createBody({
-        NetworkingConfig: { EndpointsConfig: { "agent-net": {}, bridge: {} } },
-      }),
-    ),
-  );
+test("a volume backed by a host device or bind options is refused", () => {
+  assertRefused(decideJsonPost("/volumes/create", '{"Name":"v","DriverOpts":{"device":"/etc"}}'), /DriverOpts must be empty/);
+  assertRefused(decideJsonPost("/volumes/create", '{"Name":"v","DriverOpts":{"o":"bind"}}'), /DriverOpts must be empty/);
 });
 
-test("exec creation on an owned container without privilege is allowed", () => {
-  const decision = decide(
-    {
-      method: "POST",
-      path: "/containers/owned-db/exec",
-      body: '{"Cmd":["true"],"AttachStdout":true}',
-      contentType: "application/json",
-    },
-    createOwnership(),
-  );
-  assertAllowed(decision);
-});
-
-test("privileged exec creation is refused", () => {
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/containers/owned-db/exec",
-        body: '{"Cmd":["true"],"Privileged":true}',
-        contentType: "application/json",
-      },
-      createOwnership(),
-    ),
-    /Privileged/,
-  );
-});
-
-test("exec creation on a foreign container is refused", () => {
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/containers/someone-db/exec",
-        body: '{"Cmd":["true"]}',
-        contentType: "application/json",
-      },
-      createOwnership(),
-    ),
-    /not owned/,
-  );
-});
-
-test("network creation as a bridge with the ownership label is allowed", () => {
-  const decision = decide(
-    {
-      method: "POST",
-      path: "/networks/create",
-      body: '{"Name":"agent-net","Driver":"bridge"}',
-      contentType: "application/json",
-    },
-    createOwnership(),
-  );
-  const forwarded = forwardJson(decision);
-  assert.equal(forwarded["Labels"]["nono-paseo.agent"], "agent-1");
-});
-
-test("network creation with a non-bridge driver or copied config is refused", () => {
-  const ownership = createOwnership();
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/networks/create",
-        body: '{"Name":"x","Driver":"macvlan"}',
-        contentType: "application/json",
-      },
-      ownership,
-    ),
-    /Driver/,
-  );
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/networks/create",
-        body: '{"Name":"x","ConfigFrom":{"Network":"bridge"}}',
-        contentType: "application/json",
-      },
-      ownership,
-    ),
-    /ConfigFrom/,
-  );
-});
-
-test("volume creation with the local driver and ownership label is allowed", () => {
-  const decision = decide(
-    {
-      method: "POST",
-      path: "/volumes/create",
-      body: '{"Name":"agent-data","Driver":"local"}',
-      contentType: "application/json",
-    },
-    createOwnership(),
-  );
-  const forwarded = forwardJson(decision);
-  assert.equal(forwarded["Labels"]["nono-paseo.agent"], "agent-1");
-});
-
-test("volume creation with device driver options is refused", () => {
-  const ownership = createOwnership();
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/volumes/create",
-        body: '{"Name":"agent-data","DriverOpts":{"device":"/etc"}}',
-        contentType: "application/json",
-      },
-      ownership,
-    ),
-    /driver options/,
-  );
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/volumes/create",
-        body: '{"Name":"agent-data","DriverOpts":{"o":"bind"}}',
-        contentType: "application/json",
-      },
-      ownership,
-    ),
-    /driver options/,
-  );
-});
-
-test("volume creation with a non-local driver is refused", () => {
-  assertDenied(
-    decide(
-      {
-        method: "POST",
-        path: "/volumes/create",
-        body: '{"Name":"agent-data","Driver":"nfs"}',
-        contentType: "application/json",
-      },
-      createOwnership(),
-    ),
-    /Driver/,
-  );
+test("a volume with another driver is refused", () => {
+  assertRefused(decideJsonPost("/volumes/create", '{"Name":"v","Driver":"nfs"}'), /Driver/);
 });
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `node --test test/runtime-security/container-access/policy.test.ts`
-Expected: FAIL — create routes currently fall into the task-02 default deny with `not allowed` reasons that do not match the new patterns (and label/anonymous assertions fail).
+Run: `node --test test/runtime-security/container-access/create-rules.test.ts`
+Expected: FAIL — create routes have no rule yet, so allowed cases are refused with `not allowed for sandboxed agents`.
 
-- [ ] **Step 3: Add create classifications and decision branches**
+- [ ] **Step 3: Write the reference collection and rewriting**
 
-In `classifyRoute` in `policy.ts`, insert before the `distribution` branch:
-
-```ts
-  if (segments.length === 2 && first === "containers" && second === "create" && method === "POST") {
-    return "container-create";
-  }
-  if (segments.length === 3 && first === "containers" && third === "exec" && method === "POST") {
-    return "exec-create";
-  }
-  if (segments.length === 2 && first === "networks" && second === "create" && method === "POST") {
-    return "network-create";
-  }
-  if (segments.length === 2 && first === "volumes" && second === "create" && method === "POST") {
-    return "volume-create";
-  }
-```
-
-In the `decideDockerRequest` switch, replace the `default:` branch with create branches plus the
-retained default:
+Create `src/runtime-security/container-access/references.ts`:
 
 ```ts
-    case "container-create":
-      return decideContainerCreate(input, normalized.path, ownership);
-    case "exec-create": {
-      const ref = decodePathRef(normalized.segments[1]);
-      if (ref === null || !ownership.ownsContainerRef(ref)) {
-        return deny(`container "${normalized.segments[1]}" is not owned by this agent`);
-      }
-      return decideExecCreate(input, normalized.path);
+import { isJsonObject } from "./checked-json.ts";
+import type { ReferenceSet, ResolvedReferences } from "./decisions.ts";
+
+/** Network names that need no lookup; `host` is listed so the rules can refuse it by name. */
+export const PREDEFINED_NETWORK_NAMES = ["", "default", "bridge", "none", "host"];
+
+const CONTAINER_MODE_PREFIX = "container:";
+const MODES_NAMING_CONTAINERS = ["PidMode", "IpcMode", "NetworkMode"] as const;
+
+/**
+ * Lists the containers and networks a container create body names: volumes-from and link
+ * sources, `container:<name>` namespace modes, a user network mode, endpoint networks, and
+ * endpoint links.
+ */
+export function containerCreateReferences(body: Record<string, unknown> | null): ReferenceSet {
+  const hostConfig = objectField(body, "HostConfig");
+  const containers = [
+    ...stringList(hostConfig?.["VolumesFrom"]).map(sourceOf),
+    ...stringList(hostConfig?.["Links"]).map(sourceOf),
+    ...MODES_NAMING_CONTAINERS.flatMap((field) => containerOfMode(hostConfig?.[field])),
+  ];
+  const networks = networkOfMode(hostConfig?.["NetworkMode"]);
+  const endpoints = objectField(objectField(body, "NetworkingConfig"), "EndpointsConfig") ?? {};
+  for (const [network, endpoint] of Object.entries(endpoints)) {
+    if (!PREDEFINED_NETWORK_NAMES.includes(network)) networks.push(network);
+    if (isJsonObject(endpoint)) containers.push(...stringList(endpoint["Links"]).map(sourceOf));
+  }
+  return { containers, networks };
+}
+
+/** Replaces every container and network name in a container create body with the daemon's full ID. */
+export function useFullIdsInContainerCreate(body: Record<string, unknown>, resolved: ResolvedReferences): void {
+  const hostConfig = objectField(body, "HostConfig");
+  if (hostConfig !== null) {
+    replaceList(hostConfig, "VolumesFrom", (entry) => withSourceId(entry, resolved, false));
+    replaceList(hostConfig, "Links", (entry) => withSourceId(entry, resolved, true));
+    for (const field of MODES_NAMING_CONTAINERS) {
+      if (Object.hasOwn(hostConfig, field)) hostConfig[field] = containerModeWithId(hostConfig[field], resolved);
     }
-    case "network-create":
-      return decideNetworkCreate(input, normalized.path, ownership);
-    case "volume-create":
-      return decideVolumeCreate(input, normalized.path, ownership);
-    default:
-      // Owned-object routes are decided in the task 04 extension below.
-      return deny(`route ${input.method} ${normalized.path} is not allowed for sandboxed agents`);
-```
-
-- [ ] **Step 4: Add the create validation helpers**
-
-Append the following to `policy.ts` (before the parser class definitions is fine; order does not
-matter for function declarations):
-
-```ts
-/** Predefined Docker network names; `host` is never a connectable reference. */
-export const PREDEFINED_NETWORK_NAMES = ["bridge", "host", "none"] as const;
-
-/** Predefined networks a container may join or a client may connect to. */
-export const CONNECTABLE_PREDEFINED_NETWORK_NAMES = ["bridge", "none", "default"] as const;
-
-const OWNER_LABEL = "nono-paseo.agent";
-const CONTAINER_CREATE_FIELDS = [
-  "Hostname", "Domainname", "User", "AttachStdin", "AttachStdout", "AttachStderr",
-  "ExposedPorts", "Tty", "OpenStdin", "StdinOnce", "Env", "Cmd", "Healthcheck",
-  "ArgsEscaped", "Image", "Volumes", "WorkingDir", "Entrypoint", "NetworkDisabled",
-  "MacAddress", "Labels", "StopSignal", "StopTimeout", "Shell", "HostConfig",
-  "NetworkingConfig",
-] as const;
-
-const HOST_CONFIG_FIELDS = [
-  "Binds", "ContainerIDFile", "Links", "Privileged", "PortBindings", "PublishAllPorts",
-  "RestartPolicy", "AutoRemove", "VolumeDriver", "VolumesFrom", "Mounts", "CapAdd",
-  "CapDrop", "DNS", "DNSOpts", "DNSSearch", "ExtraHosts", "IpcMode", "Cgroup",
-  "SecurityOpt", "StorageOpt", "Ulimits", "Sysctls", "Runtime", "Isolation", "PidMode",
-  "UTSMode", "UsernsMode", "CgroupnsMode", "NetworkMode", "ShmSize", "ConsoleSize",
-  "Interactive", "Init", "ReadonlyRootfs", "Tmpfs", "GroupAdd", "MaskedPaths",
-  "ReadonlyPaths", "CgroupParent", "BlkioWeight", "BlkioWeightDevice",
-  "BlkioDeviceReadBps", "BlkioDeviceWriteBps", "BlkioDeviceReadIOps",
-  "BlkioDeviceWriteIOps", "Memory", "MemorySwap", "MemoryReservation", "CpuShares",
-  "CpuSet", "CpusetCpus", "CpusetMems", "CPUPercent", "CPURealtimePeriod",
-  "CPURealtimeRuntime", "CPUCount", "Devices", "DeviceRequests", "DeviceCgroupRules",
-  "DeviceCredentials", "LxcConf", "OomKillDisable", "OomScoreAdj", "PidsLimit",
-] as const;
-
-const MOUNT_FIELDS = [
-  "Target", "Source", "Type", "ReadOnly", "Consistency", "BindOptions", "VolumeOptions",
-  "TmpfsOptions", "ImageOptions",
-] as const;
-
-const EXEC_CREATE_FIELDS = [
-  "AttachStdin", "AttachStdout", "AttachStderr", "DetachKeys", "Tty", "Env", "Cmd",
-  "Privileged", "User",
-] as const;
-
-const NETWORK_CREATE_FIELDS = [
-  "Name", "Id", "CheckDuplicate", "Driver", "Scope", "EnableIPv6", "IPAM", "Internal",
-  "Attachable", "Ingress", "ConfigFrom", "ConfigOnly", "Options", "Labels", "AuxAddrs",
-  "GwPriority",
-] as const;
-
-const VOLUME_CREATE_FIELDS = ["Name", "Driver", "DriverOpts", "Labels", "Options"] as const;
-
-function decideContainerCreate(
-  input: DockerRequestInput,
-  path: string,
-  ownership: PolicyOwnershipView,
-): PolicyDecision {
-  const parameterProblem = querySubsetProblem(input.query, ["name", "platform"]);
-  if (parameterProblem !== null) return deny(parameterProblem);
-  const body = checkedJsonObject(input);
-  if (!body.ok) return body.decision;
-  const keyProblem = reviewedKeysProblem(body.value, CONTAINER_CREATE_FIELDS, "container create body");
-  if (keyProblem !== null) return deny(keyProblem);
-
-  const forwarded = structuredClone(body.value) as Record<string, unknown>;
-  const anonymousVolumes: string[] = [];
-
-  const labelsProblem = injectOwnerLabel(forwarded, ownership);
-  if (labelsProblem !== null) return deny(labelsProblem);
-
-  const hostConfig = mutableObjectField(forwarded, "HostConfig");
-  if (hostConfig === null) return deny("HostConfig must be an object");
-  const hostKeysProblem = reviewedKeysProblem(hostConfig, HOST_CONFIG_FIELDS, "HostConfig");
-  if (hostKeysProblem !== null) return deny(hostKeysProblem);
-  const hostProblem = validateHostConfigForCreate(hostConfig, ownership, anonymousVolumes);
-  if (hostProblem !== null) return deny(hostProblem);
-
-  const volumesProblem = rewriteTopLevelVolumes(forwarded, hostConfig, ownership, anonymousVolumes);
-  if (volumesProblem !== null) return deny(volumesProblem);
-
-  const networkingProblem = validateNetworkingConfig(forwarded["NetworkingConfig"], ownership);
-  if (networkingProblem !== null) return deny(networkingProblem);
-
-  return allow("container-create", path, input.query, JSON.stringify(forwarded), anonymousVolumes);
-}
-
-function decideExecCreate(input: DockerRequestInput, path: string): PolicyDecision {
-  const parameterProblem = querySubsetProblem(input.query, []);
-  if (parameterProblem !== null) return deny(parameterProblem);
-  const body = checkedJsonObject(input);
-  if (!body.ok) return body.decision;
-  const keyProblem = reviewedKeysProblem(body.value, EXEC_CREATE_FIELDS, "exec create body");
-  if (keyProblem !== null) return deny(keyProblem);
-  if (body.value["Privileged"] !== undefined && body.value["Privileged"] !== false) {
-    return deny("Privileged exec is not allowed; Privileged must be false");
-  }
-  return allow("exec-create", path, input.query, JSON.stringify(body.value));
-}
-
-function decideNetworkCreate(
-  input: DockerRequestInput,
-  path: string,
-  ownership: PolicyOwnershipView,
-): PolicyDecision {
-  const body = checkedJsonObject(input);
-  if (!body.ok) return body.decision;
-  const keyProblem = reviewedKeysProblem(body.value, NETWORK_CREATE_FIELDS, "network create body");
-  if (keyProblem !== null) return deny(keyProblem);
-  if (body.value["ConfigFrom"] != null) {
-    return deny("network creation with ConfigFrom is not allowed");
-  }
-  if (body.value["ConfigOnly"] != null) {
-    return deny("network creation with ConfigOnly is not allowed");
-  }
-  const driver = body.value["Driver"];
-  if (driver !== undefined && driver !== null && driver !== "" && driver !== "bridge") {
-    return deny('network Driver must be "bridge"');
-  }
-  const scope = body.value["Scope"];
-  if (scope !== undefined && scope !== null && scope !== "" && scope !== "local") {
-    return deny('network Scope must be "local"');
-  }
-  if (body.value["Ingress"] === true) {
-    return deny("ingress networks are not allowed");
-  }
-  const ipam = body.value["IPAM"];
-  if (ipam !== undefined && ipam !== null) {
-    if (!isRecord(ipam)) return deny("IPAM must be an object");
-    const ipamProblem = reviewedKeysProblem(ipam, ["Subnet", "Gateway", "AuxiliaryAddresses", "Config"], "IPAM");
-    if (ipamProblem !== null) return deny(ipamProblem);
-  }
-  const forwarded = structuredClone(body.value) as Record<string, unknown>;
-  const labelsProblem = injectOwnerLabel(forwarded, ownership);
-  if (labelsProblem !== null) return deny(labelsProblem);
-  return allow("network-create", path, input.query, JSON.stringify(forwarded));
-}
-
-function decideVolumeCreate(
-  input: DockerRequestInput,
-  path: string,
-  ownership: PolicyOwnershipView,
-): PolicyDecision {
-  const body = checkedJsonObject(input);
-  if (!body.ok) return body.decision;
-  const keyProblem = reviewedKeysProblem(body.value, VOLUME_CREATE_FIELDS, "volume create body");
-  if (keyProblem !== null) return deny(keyProblem);
-  const driver = body.value["Driver"];
-  if (driver !== undefined && driver !== null && driver !== "" && driver !== "local") {
-    return deny('volume Driver must be "local"');
-  }
-  for (const field of ["DriverOpts", "Options"] as const) {
-    const options = body.value[field];
-    if (options === undefined || options === null) continue;
-    if (!isRecord(options) || Object.keys(options).length > 0) {
-      return deny(`volume ${field} driver options are not allowed; the local driver needs none`);
+    if (Object.hasOwn(hostConfig, "NetworkMode")) {
+      hostConfig["NetworkMode"] = networkModeWithId(hostConfig["NetworkMode"], resolved);
     }
   }
-  const forwarded = structuredClone(body.value) as Record<string, unknown>;
-  const labelsProblem = injectOwnerLabel(forwarded, ownership);
-  if (labelsProblem !== null) return deny(labelsProblem);
-  return allow("volume-create", path, input.query, JSON.stringify(forwarded));
+  const networking = objectField(body, "NetworkingConfig");
+  const endpoints = objectField(networking, "EndpointsConfig");
+  if (networking !== null && endpoints !== null) {
+    networking["EndpointsConfig"] = endpointsWithIds(endpoints, resolved);
+  }
+}
+
+/** Lists the container a network connect or disconnect body names, plus endpoint link sources. */
+export function networkConnectReferences(body: Record<string, unknown> | null): ReferenceSet {
+  const container = body?.["Container"];
+  return {
+    containers: [
+      ...(typeof container === "string" ? [container] : []),
+      ...stringList(objectField(body, "EndpointConfig")?.["Links"]).map(sourceOf),
+    ],
+    networks: [],
+  };
+}
+
+/** Replaces the container name and endpoint link sources of a network connect body with full IDs. */
+export function useFullIdsInNetworkConnect(body: Record<string, unknown>, resolved: ResolvedReferences): void {
+  const container = body["Container"];
+  if (typeof container === "string") body["Container"] = resolved.containerId(container) ?? container;
+  const endpoint = objectField(body, "EndpointConfig");
+  if (endpoint !== null) replaceList(endpoint, "Links", (entry) => withSourceId(entry, resolved, true));
+}
+
+function endpointsWithIds(endpoints: Record<string, unknown>, resolved: ResolvedReferences): Record<string, unknown> {
+  const result = Object.create(null) as Record<string, unknown>;
+  for (const [network, endpoint] of Object.entries(endpoints)) {
+    const key = PREDEFINED_NETWORK_NAMES.includes(network) ? network : (resolved.network(network)?.id ?? network);
+    if (isJsonObject(endpoint)) replaceList(endpoint, "Links", (entry) => withSourceId(entry, resolved, true));
+    result[key] = endpoint;
+  }
+  return result;
+}
+
+/** `<source>[:<suffix>]` with the source replaced by its full ID; a link keeps its name as alias. */
+function withSourceId(entry: unknown, resolved: ResolvedReferences, keepNameAsAlias: boolean): unknown {
+  if (typeof entry !== "string") return entry;
+  const [source = "", ...suffix] = entry.split(":");
+  const id = resolved.containerId(source) ?? source;
+  const kept = suffix.length > 0 ? suffix : keepNameAsAlias ? [source] : [];
+  return [id, ...kept].join(":");
+}
+
+function containerModeWithId(value: unknown, resolved: ResolvedReferences): unknown {
+  if (typeof value !== "string" || !value.startsWith(CONTAINER_MODE_PREFIX)) return value;
+  const reference = value.slice(CONTAINER_MODE_PREFIX.length);
+  return `${CONTAINER_MODE_PREFIX}${resolved.containerId(reference) ?? reference}`;
+}
+
+function networkModeWithId(value: unknown, resolved: ResolvedReferences): unknown {
+  if (typeof value !== "string" || value.startsWith(CONTAINER_MODE_PREFIX)) return value;
+  return PREDEFINED_NETWORK_NAMES.includes(value) ? value : (resolved.network(value)?.id ?? value);
+}
+
+function containerOfMode(value: unknown): string[] {
+  return typeof value === "string" && value.startsWith(CONTAINER_MODE_PREFIX)
+    ? [value.slice(CONTAINER_MODE_PREFIX.length)]
+    : [];
+}
+
+function networkOfMode(value: unknown): string[] {
+  return typeof value === "string" && !value.startsWith(CONTAINER_MODE_PREFIX) && !PREDEFINED_NETWORK_NAMES.includes(value)
+    ? [value]
+    : [];
+}
+
+function replaceList(object: Record<string, unknown>, field: string, map: (entry: unknown) => unknown): void {
+  const value = object[field];
+  if (Array.isArray(value)) object[field] = value.map(map);
+}
+
+function objectField(object: Record<string, unknown> | null | undefined, field: string): Record<string, unknown> | null {
+  const value = object?.[field];
+  return isJsonObject(value) ? value : null;
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string") : [];
+}
+
+function sourceOf(entry: string): string {
+  return entry.split(":")[0] ?? "";
+}
+```
+
+- [ ] **Step 4: Write the creation rules**
+
+Create `src/runtime-security/container-access/create-rules.ts`:
+
+```ts
+import { isJsonObject } from "./checked-json.ts";
+import {
+  allow,
+  badRequest,
+  deny,
+  unreviewedParameter,
+  type AgentResourceView,
+  type PreparedDockerRequest,
+  type RouteRule,
+  type RuleContext,
+} from "./decisions.ts";
+import {
+  anyValue,
+  checkFields,
+  listOf,
+  mustBeEmpty,
+  objectWith,
+  oneOf,
+  stringValue,
+  type FieldRule,
+  type FieldRules,
+} from "./field-rules.ts";
+import { useFullIdsInContainerCreate } from "./references.ts";
+
+/** The label that marks a container, network, or volume with the agent that created it. */
+export const OWNER_LABEL = "nono-paseo.agent";
+
+/** Networks any container may join; everything else must be one of the agent's networks. */
+export const SHARED_NETWORK_NAMES = ["", "default", "bridge", "none"];
+
+const RESERVED_LABEL_PREFIX = "nono-paseo.";
+const CONTAINER_MODE_PREFIX = "container:";
+
+/** A `<container>[:<suffix>]` entry, already rewritten to a full ID, naming one of the agent's containers. */
+export const agentContainerEntry: FieldRule = (value, field, resources) => {
+  const source = typeof value === "string" ? (value.split(":")[0] ?? "") : "";
+  return resources.hasContainer(source) ? null : `${field} names container "${source}", which does not belong to this agent`;
+};
+
+/** Client labels; the `nono-paseo.` namespace is reserved so the owner label cannot be spoofed. */
+const clientLabels: FieldRule = (value, field) => {
+  if (value === undefined || value === null) return null;
+  if (!isJsonObject(value)) return `${field} must be an object`;
+  const reserved = Object.keys(value).find((key) => key.startsWith(RESERVED_LABEL_PREFIX));
+  if (reserved !== undefined) return `label "${reserved}" is reserved for nono-paseo`;
+  return Object.values(value).every((entry) => typeof entry === "string") ? null : "label values must be strings";
+};
+
+/** A namespace mode limited to the listed values or `container:<agent container>`. */
+function namespaceMode(allowedModes: readonly string[]): FieldRule {
+  return (value, field, resources) => {
+    if (value === undefined || value === null) return null;
+    if (typeof value !== "string") return `${field} must be a string`;
+    if (allowedModes.includes(value)) return null;
+    if (value.startsWith(CONTAINER_MODE_PREFIX)) {
+      return resources.hasContainer(value.slice(CONTAINER_MODE_PREFIX.length))
+        ? null
+        : `${field} shares the namespace of a container that does not belong to this agent`;
+    }
+    return `${field} value "${value}" is not allowed for sandboxed containers`;
+  };
+}
+
+const networkMode: FieldRule = (value, field, resources) => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") return `${field} must be a string`;
+  if (SHARED_NETWORK_NAMES.includes(value)) return null;
+  if (value === "host") return "NetworkMode host is not allowed for sandboxed containers";
+  if (value.startsWith(CONTAINER_MODE_PREFIX)) return namespaceMode([])(value, field, resources);
+  return resources.hasNetwork(value) ? null : `NetworkMode names network "${value}", which does not belong to this agent`;
+};
+
+/** A `Binds` entry: a bare container path (anonymous volume) or one of the agent's named volumes. */
+const bindEntry: FieldRule = (value, _field, resources) => {
+  if (typeof value !== "string" || value === "") return "Binds entries must be non-empty strings";
+  const [source = "", ...rest] = value.split(":");
+  if (rest.length === 0) {
+    return source.startsWith("/") ? null : `anonymous volume target "${value}" must be an absolute container path`;
+  }
+  if (source === "" || /^[/~.]/.test(source) || /[/\\]/.test(source)) {
+    return `host bind mount "${source}" is not allowed; mount one of the agent's named volumes instead`;
+  }
+  return resources.hasVolume(source) ? null : `volume "${source}" does not belong to this agent`;
+};
+
+/** Anonymous volumes declared by container path; each becomes a generated agent volume. */
+const anonymousVolumeTargets: FieldRule = (value) => {
+  if (value === undefined || value === null) return null;
+  if (!isJsonObject(value)) return "Volumes must be an object";
+  const relative = Object.keys(value).find((target) => !target.startsWith("/"));
+  return relative === undefined ? null : `anonymous volume target "${relative}" must be an absolute container path`;
+};
+
+const mountType: FieldRule = (value) =>
+  value === "volume" || value === "tmpfs"
+    ? null
+    : `mount type "${String(value)}" is not allowed; only volume and tmpfs mounts are reviewed`;
+
+const MOUNT_FIELDS: FieldRules = {
+  Type: mountType,
+  Source: stringValue,
+  Target: stringValue,
+  ReadOnly: anyValue,
+  Consistency: anyValue,
+  VolumeOptions: objectWith({ NoCopy: anyValue, Labels: anyValue, DriverConfig: mustBeEmpty, Subpath: mustBeEmpty }),
+  TmpfsOptions: objectWith({ SizeBytes: anyValue, Mode: anyValue, Options: anyValue }),
+  BindOptions: mustBeEmpty,
+  ImageOptions: mustBeEmpty,
+  ClusterOptions: mustBeEmpty,
+};
+
+const mountEntry: FieldRule = (value, field, resources) => {
+  if (!isJsonObject(value)) return `${field} entries must be objects`;
+  const problem = checkFields(value, MOUNT_FIELDS, "mount", resources);
+  if (problem !== null) return problem;
+  const source = value["Source"];
+  const hasSource = typeof source === "string" && source !== "";
+  if (value["Type"] === "tmpfs") return hasSource ? "a tmpfs mount must not have a Source" : null;
+  return !hasSource || resources.hasVolume(source) ? null : `volume "${String(source)}" does not belong to this agent`;
+};
+
+/** Resource limits shared by container create and container update. */
+export const RESOURCE_LIMIT_FIELDS: FieldRules = {
+  CpuShares: anyValue,
+  Memory: anyValue,
+  NanoCpus: anyValue,
+  CgroupParent: mustBeEmpty,
+  BlkioWeight: anyValue,
+  BlkioWeightDevice: anyValue,
+  BlkioDeviceReadBps: anyValue,
+  BlkioDeviceWriteBps: anyValue,
+  BlkioDeviceReadIOps: anyValue,
+  BlkioDeviceWriteIOps: anyValue,
+  CpuPeriod: anyValue,
+  CpuQuota: anyValue,
+  CpuRealtimePeriod: anyValue,
+  CpuRealtimeRuntime: anyValue,
+  CpusetCpus: anyValue,
+  CpusetMems: anyValue,
+  Devices: mustBeEmpty,
+  DeviceCgroupRules: mustBeEmpty,
+  DeviceRequests: mustBeEmpty,
+  MemoryReservation: anyValue,
+  MemorySwap: anyValue,
+  MemorySwappiness: anyValue,
+  OomKillDisable: anyValue,
+  PidsLimit: anyValue,
+  Ulimits: anyValue,
+  CpuCount: anyValue,
+  CpuPercent: anyValue,
+  IOMaximumIOps: anyValue,
+  IOMaximumBandwidth: anyValue,
+};
+
+/** Endpoint settings for a network a container joins; the ID fields are daemon output and must stay empty. */
+export const ENDPOINT_FIELDS: FieldRules = {
+  IPAMConfig: objectWith({ IPv4Address: stringValue, IPv6Address: stringValue, LinkLocalIPs: anyValue }),
+  Links: listOf(agentContainerEntry),
+  Aliases: anyValue,
+  DriverOpts: mustBeEmpty,
+  GwPriority: anyValue,
+  MacAddress: anyValue,
+  NetworkID: mustBeEmpty,
+  EndpointID: mustBeEmpty,
+  Gateway: anyValue,
+  IPAddress: anyValue,
+  IPPrefixLen: anyValue,
+  IPv6Gateway: anyValue,
+  GlobalIPv6Address: anyValue,
+  GlobalIPv6PrefixLen: anyValue,
+  DNSNames: anyValue,
+};
+
+const endpointsConfig: FieldRule = (value, field, resources) => {
+  if (value === undefined || value === null) return null;
+  if (!isJsonObject(value)) return `${field} must be an object`;
+  for (const [network, endpoint] of Object.entries(value)) {
+    const problem =
+      endpointNetworkProblem(network, resources) ??
+      objectWith(ENDPOINT_FIELDS)(endpoint, `endpoint "${network}"`, resources);
+    if (problem !== null) return problem;
+  }
+  return null;
+};
+
+const HOST_CONFIG_FIELDS: FieldRules = {
+  ...RESOURCE_LIMIT_FIELDS,
+  Binds: listOf(bindEntry),
+  ContainerIDFile: mustBeEmpty,
+  LogConfig: objectWith({ Type: oneOf(["", "json-file", "local", "none"]), Config: anyValue }),
+  NetworkMode: networkMode,
+  PortBindings: anyValue,
+  RestartPolicy: anyValue,
+  AutoRemove: anyValue,
+  VolumeDriver: oneOf(["", "local"]),
+  VolumesFrom: listOf(agentContainerEntry),
+  Mounts: listOf(mountEntry),
+  ConsoleSize: anyValue,
+  Annotations: mustBeEmpty,
+  CapAdd: mustBeEmpty,
+  CapDrop: anyValue,
+  CgroupnsMode: oneOf(["", "private"]),
+  Dns: anyValue,
+  DnsOptions: anyValue,
+  DnsSearch: anyValue,
+  ExtraHosts: anyValue,
+  GroupAdd: anyValue,
+  IpcMode: namespaceMode(["", "none", "private", "shareable"]),
+  Cgroup: mustBeEmpty,
+  Links: listOf(agentContainerEntry),
+  OomScoreAdj: anyValue,
+  PidMode: namespaceMode([""]),
+  Privileged: mustBeEmpty,
+  PublishAllPorts: anyValue,
+  ReadonlyRootfs: anyValue,
+  SecurityOpt: listOf(oneOf(["no-new-privileges", "no-new-privileges:true"])),
+  StorageOpt: mustBeEmpty,
+  Tmpfs: anyValue,
+  UTSMode: oneOf([""]),
+  UsernsMode: oneOf([""]),
+  ShmSize: anyValue,
+  Sysctls: mustBeEmpty,
+  Runtime: mustBeEmpty,
+  Isolation: mustBeEmpty,
+  MaskedPaths: mustBeEmpty,
+  ReadonlyPaths: mustBeEmpty,
+  Init: anyValue,
+};
+
+const CONTAINER_CREATE_FIELDS: FieldRules = {
+  Hostname: anyValue,
+  Domainname: anyValue,
+  User: anyValue,
+  AttachStdin: anyValue,
+  AttachStdout: anyValue,
+  AttachStderr: anyValue,
+  ExposedPorts: anyValue,
+  Tty: anyValue,
+  OpenStdin: anyValue,
+  StdinOnce: anyValue,
+  Env: anyValue,
+  Cmd: anyValue,
+  Healthcheck: anyValue,
+  ArgsEscaped: anyValue,
+  Image: stringValue,
+  Volumes: anonymousVolumeTargets,
+  WorkingDir: anyValue,
+  Entrypoint: anyValue,
+  NetworkDisabled: anyValue,
+  MacAddress: anyValue,
+  OnBuild: anyValue,
+  Labels: clientLabels,
+  StopSignal: anyValue,
+  StopTimeout: anyValue,
+  Shell: anyValue,
+  HostConfig: objectWith(HOST_CONFIG_FIELDS),
+  NetworkingConfig: objectWith({ EndpointsConfig: endpointsConfig }),
+};
+
+const EXEC_CREATE_FIELDS: FieldRules = {
+  AttachStdin: anyValue,
+  AttachStdout: anyValue,
+  AttachStderr: anyValue,
+  ConsoleSize: anyValue,
+  DetachKeys: anyValue,
+  Tty: anyValue,
+  Env: anyValue,
+  Cmd: anyValue,
+  User: anyValue,
+  WorkingDir: anyValue,
+  Privileged: mustBeEmpty,
+};
+
+const NETWORK_CREATE_FIELDS: FieldRules = {
+  Name: stringValue,
+  Driver: oneOf(["", "bridge"]),
+  Scope: oneOf(["", "local"]),
+  EnableIPv4: anyValue,
+  EnableIPv6: anyValue,
+  IPAM: objectWith({
+    Driver: oneOf(["", "default"]),
+    Options: mustBeEmpty,
+    Config: listOf(objectWith({ Subnet: stringValue, IPRange: stringValue, Gateway: stringValue, AuxiliaryAddresses: anyValue })),
+  }),
+  Internal: anyValue,
+  Attachable: anyValue,
+  Ingress: mustBeEmpty,
+  ConfigOnly: mustBeEmpty,
+  ConfigFrom: mustBeEmpty,
+  Options: objectWith({ "com.docker.network.driver.mtu": stringValue }),
+  Labels: clientLabels,
+};
+
+const VOLUME_CREATE_FIELDS: FieldRules = {
+  Name: stringValue,
+  Driver: oneOf(["", "local"]),
+  DriverOpts: mustBeEmpty,
+  Labels: clientLabels,
+  ClusterVolumeSpec: mustBeEmpty,
+};
+
+/**
+ * Decides a container create: replaces every named container and network with its full ID,
+ * checks every field, turns anonymous volumes into generated agent volumes, and adds the owner
+ * label. The generated names travel in the decision so the proxy records them after success.
+ */
+export const decideContainerCreate: RouteRule = (request, context) => {
+  if (request.body === null) return badRequest("a container create needs a JSON body");
+  const body = structuredClone(request.body);
+  useFullIdsInContainerCreate(body, context.resolved);
+  const problem =
+    unreviewedParameter(request.query, ["name", "platform"]) ??
+    checkFields(body, CONTAINER_CREATE_FIELDS, "container create", context.resources);
+  if (problem !== null) return deny(problem);
+  const anonymousVolumes = assignAnonymousVolumes(body, context.resources);
+  return allow(request, context, { body: withOwnerLabel(body, context.resources.agentId), anonymousVolumes });
+};
+
+export const decideExecCreate: RouteRule = (request, context) => {
+  const ownership = pathContainerProblem(request, context);
+  if (ownership !== null) return deny(ownership);
+  if (request.body === null) return badRequest("an exec create needs a JSON body");
+  const problem =
+    unreviewedParameter(request.query, []) ??
+    checkFields(request.body, EXEC_CREATE_FIELDS, "exec create", context.resources);
+  return problem === null ? allow(request, context, { body: request.body }) : deny(problem);
+};
+
+export const decideNetworkCreate = labelledCreate(NETWORK_CREATE_FIELDS, "network create");
+export const decideVolumeCreate = labelledCreate(VOLUME_CREATE_FIELDS, "volume create");
+
+/** Refusal reason when the container a route path names is not one of the agent's, or `null`. */
+export function pathContainerProblem(request: PreparedDockerRequest, context: RuleContext): string | null {
+  const reference = request.route.reference?.value ?? "";
+  const id = context.resolved.containerId(reference);
+  return id !== null && context.resources.hasContainer(id) ? null : `container "${reference}" does not belong to this agent`;
+}
+
+function labelledCreate(fields: FieldRules, label: string): RouteRule {
+  return (request, context) => {
+    if (request.body === null) return badRequest(`a ${label} needs a JSON body`);
+    const problem = unreviewedParameter(request.query, []) ?? checkFields(request.body, fields, label, context.resources);
+    if (problem !== null) return deny(problem);
+    return allow(request, context, { body: withOwnerLabel(structuredClone(request.body), context.resources.agentId) });
+  };
+}
+
+function endpointNetworkProblem(network: string, resources: AgentResourceView): string | null {
+  if (SHARED_NETWORK_NAMES.includes(network)) return null;
+  if (network === "host") return "joining the host network is not allowed";
+  return resources.hasNetwork(network) ? null : `network "${network}" does not belong to this agent`;
 }
 
 /**
- * Validates label maps and stamps the ownership label.
- *
- * Client-supplied `nono-paseo.` keys are denied outright so the injected label (and the events
- * filter built on it) can never be spoofed. Mutates the already-cloned forwarded body.
+ * Rewrites anonymous volumes — bare container paths in `Binds`, `Volumes` entries, and volume
+ * mounts without a source — to generated agent volumes, and returns the generated names.
  */
-function injectOwnerLabel(
-  body: Record<string, unknown>,
-  ownership: PolicyOwnershipView,
-): string | null {
-  const existing = body["Labels"];
-  const labels: Record<string, unknown> =
-    existing === undefined || existing === null ? {} : existing;
-  if (!isRecord(labels)) {
-    return "Labels must be an object";
-  }
-  for (const [key, value] of Object.entries(labels)) {
-    if (key.startsWith("nono-paseo.")) {
-      return `label "${key}" is reserved for nono-paseo ownership`;
-    }
-    if (typeof value !== "string") {
-      return `label "${key}" must have a string value`;
-    }
-  }
-  labels[OWNER_LABEL] = ownership.agentId;
-  body["Labels"] = labels;
-  return null;
-}
-
-function validateHostConfigForCreate(
-  hostConfig: Record<string, unknown>,
-  ownership: PolicyOwnershipView,
-  anonymousVolumes: string[],
-): string | null {
-  if (hostConfig["Privileged"] !== undefined && hostConfig["Privileged"] !== false) {
-    return "Privileged containers are not allowed; Privileged must be false";
-  }
-  for (const field of ["CapAdd", "Devices", "DeviceRequests", "DeviceCgroupRules"] as const) {
-    const value = hostConfig[field];
-    if (value === undefined || value === null) continue;
-    if (!Array.isArray(value) || value.length > 0) {
-      return `${field} must be empty; ${field} is not allowed for sandboxed containers`;
-    }
-  }
-  for (const field of [
-    "CgroupParent", "Runtime", "Sysctls", "MaskedPaths", "ReadonlyPaths", "Cgroup",
-    "ContainerIDFile", "LxcConf", "DeviceCredentials", "Isolation",
-  ] as const) {
-    if (!isUnsetValue(hostConfig[field])) {
-      return `${field} must be unset for sandboxed containers`;
-    }
-  }
-  const securityOpt = hostConfig["SecurityOpt"];
-  if (securityOpt !== undefined && securityOpt !== null) {
-    if (!Array.isArray(securityOpt)) {
-      return "SecurityOpt must be an array";
-    }
-    for (const entry of securityOpt) {
-      if (entry !== "no-new-privileges") {
-        return `SecurityOpt entry "${String(entry)}" is not allowed; only "no-new-privileges" is reviewed`;
-      }
-    }
-  }
-  const volumeDriver = hostConfig["VolumeDriver"];
-  if (volumeDriver !== undefined && volumeDriver !== null && volumeDriver !== "" && volumeDriver !== "local") {
-    return 'VolumeDriver must be "local"';
-  }
-  for (const field of ["PidMode", "IpcMode", "UTSMode", "UsernsMode", "CgroupnsMode", "NetworkMode"] as const) {
-    const problem = namespaceModeProblem(field, hostConfig[field], ownership);
-    if (problem !== null) return problem;
-  }
-  const bindsProblem = validateBinds(hostConfig, ownership, anonymousVolumes);
-  if (bindsProblem !== null) return bindsProblem;
-  const mountsProblem = validateMounts(hostConfig, ownership, anonymousVolumes);
-  if (mountsProblem !== null) return mountsProblem;
-  const volumesFromProblem = validateContainerRefs(hostConfig["VolumesFrom"], "VolumesFrom", ownership);
-  if (volumesFromProblem !== null) return volumesFromProblem;
-  const linksProblem = validateContainerRefs(hostConfig["Links"], "Links", ownership);
-  if (linksProblem !== null) return linksProblem;
-  return null;
-}
-
-function namespaceModeProblem(
-  field: string,
-  value: unknown,
-  ownership: PolicyOwnershipView,
-): string | null {
-  if (value === undefined || value === null || value === "") {
-    return null;
-  }
-  if (typeof value !== "string") {
-    return `${field} must be a string`;
-  }
-  if (value === "host") {
-    return `${field} host mode is not allowed`;
-  }
-  if (value.startsWith("container:")) {
-    const ref = value.slice("container:".length);
-    return ownership.ownsContainerRef(ref)
-      ? null
-      : `${field} references container "${ref}" which is not owned by this agent`;
-  }
-  if (field === "NetworkMode") {
-    if ((CONNECTABLE_PREDEFINED_NETWORK_NAMES as readonly string[]).includes(value)) {
-      return null;
-    }
-    if (!value.includes(":") && !value.includes("/") && ownership.ownsNetworkRef(value)) {
-      return null;
-    }
-    return `${field} value "${value}" is not an owned network or a reviewed predefined network`;
-  }
-  if (field === "IpcMode" && value === "shareable") {
-    return null;
-  }
-  if (value === "private") {
-    return null;
-  }
-  return `${field} value "${value}" is not reviewed`;
-}
-
-function validateBinds(
-  hostConfig: Record<string, unknown>,
-  ownership: PolicyOwnershipView,
-  anonymousVolumes: string[],
-): string | null {
-  const binds = hostConfig["Binds"];
-  if (binds === undefined || binds === null) {
-    return null;
-  }
-  if (!Array.isArray(binds)) {
-    return "Binds must be an array";
-  }
-  const rewritten: string[] = [];
-  for (const entry of binds) {
-    if (typeof entry !== "string" || entry === "") {
-      return "Binds entries must be non-empty strings";
-    }
-    const parts = entry.split(":");
-    if (parts.length === 1) {
-      const target = parts[0];
-      if (target === undefined || !target.startsWith("/")) {
-        return `anonymous volume target "${entry}" must be an absolute container path`;
-      }
-      const name = ownership.anonymousVolumeName();
-      anonymousVolumes.push(name);
-      rewritten.push(`${name}:${target}`);
-      continue;
-    }
-    const source = parts[0] ?? "";
-    if (
-      source === "" ||
-      source.startsWith("/") ||
-      source.startsWith("~") ||
-      source.startsWith(".") ||
-      source.includes("/") ||
-      source.includes("\\")
-    ) {
-      return `host bind mount "${entry}" is not allowed; only owned named volumes may be mounted`;
-    }
-    if (!ownership.ownsVolumeName(source)) {
-      return `volume "${source}" is not owned by this agent`;
-    }
-    rewritten.push(entry);
-  }
-  hostConfig["Binds"] = rewritten;
-  return null;
-}
-
-function validateMounts(
-  hostConfig: Record<string, unknown>,
-  ownership: PolicyOwnershipView,
-  anonymousVolumes: string[],
-): string | null {
-  const mounts = hostConfig["Mounts"];
-  if (mounts === undefined || mounts === null) {
-    return null;
-  }
-  if (!Array.isArray(mounts)) {
-    return "Mounts must be an array";
-  }
-  for (const mount of mounts) {
-    if (!isRecord(mount)) {
-      return "Mounts entries must be objects";
-    }
-    const keyProblem = reviewedKeysProblem(mount, MOUNT_FIELDS, "Mount entry");
-    if (keyProblem !== null) return keyProblem;
-    const type = mount["Type"];
-    const target = mount["Target"];
-    if (typeof target !== "string" || target === "") {
-      return "mount Target is required";
-    }
-    if (type === "volume") {
-      if (mount["BindOptions"] != null) {
-        return "bind mount options are not allowed on a volume mount";
-      }
-      if (mount["TmpfsOptions"] != null || mount["ImageOptions"] != null) {
-        return "only volume options are reviewed on a volume mount";
-      }
-      const volumeOptions = mount["VolumeOptions"];
-      if (volumeOptions !== undefined && volumeOptions !== null) {
-        if (!isRecord(volumeOptions)) return "VolumeOptions must be an object";
-        const optionsProblem = reviewedKeysProblem(
-          volumeOptions,
-          ["Labels", "NoCopy", "DriverConfig"],
-          "VolumeOptions",
-        );
-        if (optionsProblem !== null) return optionsProblem;
-        if (volumeOptions["DriverConfig"] != null) {
-          return "volume driver configuration is not allowed on a mount";
-        }
-      }
-      const source = mount["Source"];
-      if (source === undefined || source === null || source === "") {
-        const name = ownership.anonymousVolumeName();
-        anonymousVolumes.push(name);
-        mount["Source"] = name;
-      } else if (typeof source !== "string" || !ownership.ownsVolumeName(source)) {
-        return `volume "${String(source)}" is not owned by this agent`;
-      }
-    } else if (type === "tmpfs") {
-      if (mount["BindOptions"] != null || mount["VolumeOptions"] != null || mount["ImageOptions"] != null) {
-        return "only tmpfs options are reviewed on a tmpfs mount";
-      }
-      const source = mount["Source"];
-      if (source !== undefined && source !== null && source !== "") {
-        return "tmpfs mounts must not have a Source";
-      }
-      const tmpfsOptions = mount["TmpfsOptions"];
-      if (tmpfsOptions !== undefined && tmpfsOptions !== null) {
-        if (!isRecord(tmpfsOptions)) return "TmpfsOptions must be an object";
-        const optionsProblem = reviewedKeysProblem(tmpfsOptions, ["Size", "Mode"], "TmpfsOptions");
-        if (optionsProblem !== null) return optionsProblem;
-      }
-    } else {
-      return `mount type "${String(type)}" is not allowed; only volume and tmpfs mounts are reviewed`;
-    }
-  }
-  return null;
-}
-
-function rewriteTopLevelVolumes(
-  body: Record<string, unknown>,
-  hostConfig: Record<string, unknown>,
-  ownership: PolicyOwnershipView,
-  anonymousVolumes: string[],
-): string | null {
-  const volumes = body["Volumes"];
-  if (volumes === undefined || volumes === null) {
-    return null;
-  }
-  if (!isRecord(volumes)) {
-    return "Volumes must be an object";
-  }
-  const targets = Object.keys(volumes);
-  if (targets.length === 0) {
-    return null;
-  }
-  const binds = Array.isArray(hostConfig["Binds"]) ? [...hostConfig["Binds"]] : [];
-  for (const target of targets) {
-    if (!isRecord(volumes[target])) {
-      return `Volumes entry "${target}" must be an object`;
-    }
-    if (!target.startsWith("/")) {
-      return `anonymous volume target "${target}" must be an absolute container path`;
-    }
-    const name = ownership.anonymousVolumeName();
-    anonymousVolumes.push(name);
-    binds.push(`${name}:${target}`);
-  }
-  hostConfig["Binds"] = binds;
+function assignAnonymousVolumes(body: Record<string, unknown>, resources: AgentResourceView): string[] {
+  const generated: string[] = [];
+  const nextName = (): string => {
+    const name = resources.nextAnonymousVolumeName();
+    generated.push(name);
+    return name;
+  };
+  const hostConfig = isJsonObject(body["HostConfig"]) ? body["HostConfig"] : {};
+  body["HostConfig"] = hostConfig;
+  const binds = Array.isArray(hostConfig["Binds"]) ? hostConfig["Binds"] : [];
+  const declared = isJsonObject(body["Volumes"]) ? Object.keys(body["Volumes"]) : [];
+  const assigned = [
+    ...binds.map((entry) => (typeof entry === "string" && !entry.includes(":") ? `${nextName()}:${entry}` : entry)),
+    ...declared.map((target) => `${nextName()}:${target}`),
+  ];
+  if (assigned.length > 0) hostConfig["Binds"] = assigned;
   delete body["Volumes"];
-  return null;
+  for (const mount of Array.isArray(hostConfig["Mounts"]) ? hostConfig["Mounts"] : []) {
+    if (isJsonObject(mount) && mount["Type"] === "volume" && !mount["Source"]) mount["Source"] = nextName();
+  }
+  return generated;
 }
 
-function validateContainerRefs(
-  value: unknown,
-  field: string,
-  ownership: PolicyOwnershipView,
-): string | null {
-  if (value === undefined || value === null) {
-    return null;
-  }
-  if (!Array.isArray(value)) {
-    return `${field} must be an array`;
-  }
-  for (const entry of value) {
-    if (typeof entry !== "string" || entry === "") {
-      return `${field} entries must be non-empty strings`;
-    }
-    const ref = entry.split(":")[0] ?? "";
-    if (!ownership.ownsContainerRef(ref)) {
-      return `${field} references container "${ref}" which is not owned by this agent`;
-    }
-  }
-  return null;
-}
-
-function validateNetworkingConfig(
-  value: unknown,
-  ownership: PolicyOwnershipView,
-): string | null {
-  if (value === undefined || value === null) {
-    return null;
-  }
-  if (!isRecord(value)) {
-    return "NetworkingConfig must be an object";
-  }
-  const keyProblem = reviewedKeysProblem(value, ["EndpointsConfig"], "NetworkingConfig");
-  if (keyProblem !== null) return keyProblem;
-  const endpoints = value["EndpointsConfig"];
-  if (endpoints === undefined || endpoints === null) {
-    return null;
-  }
-  if (!isRecord(endpoints)) {
-    return "EndpointsConfig must be an object";
-  }
-  for (const [networkRef, endpoint] of Object.entries(endpoints)) {
-    if (networkRef === "host") {
-      return "joining the host network through NetworkingConfig is not allowed";
-    }
-    const connectable = (CONNECTABLE_PREDEFINED_NETWORK_NAMES as readonly string[]).includes(networkRef);
-    if (!connectable && !ownership.ownsNetworkRef(networkRef)) {
-      return `network "${networkRef}" is not owned by this agent`;
-    }
-    if (!isRecord(endpoint)) {
-      return `EndpointsConfig entry "${networkRef}" must be an object`;
-    }
-    const endpointProblem = reviewedKeysProblem(
-      endpoint,
-      ["Aliases", "Links", "DriverOpts", "IPAMConfig", "GwPriority"],
-      "endpoint config",
-    );
-    if (endpointProblem !== null) return endpointProblem;
-    const linksProblem = validateContainerRefs(endpoint["Links"], "Links", ownership);
-    if (linksProblem !== null) return linksProblem;
-    const ipam = endpoint["IPAMConfig"];
-    if (ipam !== undefined && ipam !== null) {
-      if (!isRecord(ipam)) return `endpoint "${networkRef}" IPAMConfig must be an object`;
-      const ipamProblem = reviewedKeysProblem(ipam, ["IPv4Address", "IPv6Address"], "IPAMConfig");
-      if (ipamProblem !== null) return ipamProblem;
-    }
-  }
-  return null;
-}
-
-function mutableObjectField(
-  body: Record<string, unknown>,
-  field: string,
-): Record<string, unknown> | null {
-  const value = body[field];
-  if (value === undefined || value === null) {
-    const created: Record<string, unknown> = {};
-    body[field] = created;
-    return created;
-  }
-  return isRecord(value) ? value : null;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isUnsetValue(value: unknown): boolean {
-  if (value === undefined || value === null || value === "") {
-    return true;
-  }
-  if (Array.isArray(value)) {
-    return value.length === 0;
-  }
-  if (isRecord(value)) {
-    return Object.keys(value).length === 0;
-  }
-  return false;
-}
-
-function decodePathRef(segment: string | undefined): string | null {
-  if (segment === undefined || segment === "") {
-    return null;
-  }
-  try {
-    const decoded = decodeURIComponent(segment);
-    return decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")
-      ? null
-      : decoded;
-  } catch {
-    return null;
-  }
+function withOwnerLabel(body: Record<string, unknown>, agentId: string): Record<string, unknown> {
+  const labels = isJsonObject(body["Labels"]) ? body["Labels"] : {};
+  return { ...body, Labels: { ...labels, [OWNER_LABEL]: agentId } };
 }
 ```
 
-Notes on the code above:
-- `validateBinds` runs before `rewriteTopLevelVolumes`, so rewritten Binds entries append after
-  validated ones; `HostConfig.Binds` in the forwarded body is the rewritten array.
-- `mutableObjectField` creates `HostConfig` when absent so the forwarded body always carries the
-  (possibly empty) object the validators populated; this is daemon-equivalent to omitting it.
-- Mode values `service:*` (swarm) fall through to the not-reviewed denial, as intended.
+Field names follow the Docker Engine API 1.56 JSON wire names (for example `Dns`, `NanoCpus`,
+`CpuPercent`, `TmpfsOptions.SizeBytes`), which differ from the Go struct field names. Task 04 adds
+the request bodies Docker CLI 29.10 actually sends as fixtures that must pass.
 
-- [ ] **Step 5: Run the tests and typecheck**
+- [ ] **Step 5: Register the creation rules**
 
-Run: `node --test test/runtime-security/container-access/policy.test.ts`
-Expected: PASS (task 02 + task 03 cases).
+In `src/runtime-security/container-access/policy.ts`:
+
+1. Add the imports:
+
+```ts
+import { decideContainerCreate, decideExecCreate, decideNetworkCreate, decideVolumeCreate } from "./create-rules.ts";
+import { containerCreateReferences } from "./references.ts";
+```
+
+2. Add these entries to `ROUTE_RULES` after `build: decideBuild,`:
+
+```ts
+  "container-create": decideContainerCreate,
+  "exec-create": decideExecCreate,
+  "network-create": decideNetworkCreate,
+  "volume-create": decideVolumeCreate,
+```
+
+3. In `bodyReferences`, add before `default:`:
+
+```ts
+    case "container-create":
+      return containerCreateReferences(body);
+```
+
+- [ ] **Step 6: Run the tests and typecheck**
+
+Run: `node --test test/runtime-security/container-access/create-rules.test.ts test/runtime-security/container-access/policy.test.ts`
+Expected: PASS (40 + 28 tests).
 
 Run: `pnpm run typecheck`
 Expected: PASS.
 
-- [ ] **Step 6: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-git add src/runtime-security/container-access/policy.ts test/runtime-security/container-access/policy.test.ts
-git commit -m "feat: enforce Docker container creation rules"
+git add src/runtime-security/container-access/references.ts src/runtime-security/container-access/create-rules.ts src/runtime-security/container-access/policy.ts test/runtime-security/container-access/create-rules.test.ts
+git commit -m "feat: enforce Docker creation rules with full-ID ownership checks"
 ```

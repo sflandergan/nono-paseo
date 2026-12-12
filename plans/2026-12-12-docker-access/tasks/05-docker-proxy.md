@@ -1,539 +1,635 @@
 # 05 — Add the filtering Docker proxy
 
-**Objective:** A per-agent unix-socket HTTP proxy parses every request on a connection, applies the policy, resolves names to full IDs, forwards re-serialised requests upstream, records created IDs, filters listings, and pipes hijacked streams only after an allowed request.
+**Objective:** A per-agent unix-socket HTTP proxy checks every request on a connection, resolves every referenced container and network name to its full ID through the daemon, applies the policy, forwards allowed requests (re-serialised, at the negotiated API version) to the upstream socket, records created and removed agent Docker resources, filters listings, caps the advertised API version, and pipes interactive streams only after the request was allowed.
 
 **Branch:** `feature/14-docker-access`.
 
 **Files:**
 - Create: `src/runtime-security/container-access/upstream.ts`
+- Create: `src/runtime-security/container-access/reference-resolution.ts`
+- Create: `src/runtime-security/container-access/proxy-responses.ts`
 - Create: `src/runtime-security/container-access/proxy.ts`
+- Create: `test/runtime-security/container-access/fake-docker-daemon.ts` (shared test support; not a test file)
 - Create: `test/runtime-security/container-access/proxy.test.ts`
 
 **Interfaces:**
-- Consumes: `decideDockerRequest`, `dockerBodyHandling`, `routeRefForResolution`, listing filters, `PINNED_API_VERSION`, `MAX_CHECKED_BODY_BYTES` from `policy.ts`; `OwnershipRecord` from `ownership.ts`.
-- Produces:
-  - `[upstream.ts]` `class UpstreamUnavailableError extends Error { readonly socketPath: string }` and `upstreamJsonRequest(socketPath: string, method: string, path: string, body?: string | null): Promise<{ status: number; json: unknown; text: string }>` — one JSON request over the unix socket, 15s timeout, throws `UpstreamUnavailableError` on connection failure.
-  - `[proxy.ts]` `interface DockerProxyOptions { agentId: string; socketPath: string; upstreamSocketPath: string; ownership: OwnershipRecord; onWarning?: (message: string) => void }`, `interface DockerProxyHandle { readonly socketPath: string; close(): Promise<void> }`, and `startDockerProxy(options: DockerProxyOptions): Promise<DockerProxyHandle>` — removes any stale socket file, listens on the unix socket, tracks live connections so `close()` ends them.
+- Consumes: `prepareDockerRequest`, `decideDockerRequest`, `isDecision`, `MAX_CHECKED_BODY_BYTES` (`policy.ts`); `splitApiPath`, `matchRoute`, `BodyHandling`, `RouteKind` (`routes.ts`); `REVIEWED_DOCKER_API_VERSION`, `isApiVersion`, `lowerApiVersion` (`docker-api-version.ts`); `isJsonObject` (`checked-json.ts`); the listing filters (`listing-filters.ts`); `AgentDockerResources` and `createAgentDockerResourceStore` (`agent-docker-resources.ts`).
+- Produces `[upstream.ts]`: `type UpstreamResult = { reachable: true; status; headers; json } | { reachable: false; reason }`, `upstreamJsonRequest(socketPath, method, path, body?)` (never rejects), `readDaemonApiVersion(socketPath)`, `collectBody(stream, limit)`, `parseJsonOrNull(text)`, `describeError(error)`.
+- Produces `[reference-resolution.ts]`: `type Resolution = { reachable: true; resolved: ResolvedReferences } | { reachable: false; reason }` and `resolveReferences(socketPath, references)`.
+- Produces `[proxy-responses.ts]`: `interface Exchange { prepared; decision; resolved; resources; daemonApiVersion }`, `HOP_BY_HOP_HEADERS`, `isBufferedRoute(route)`, `advertisedApiVersion(daemonApiVersion)`, `responseHeaders(headers, exchange)`, `recordExchange(exchange, status, body)`, `responseBody(exchange, body)`.
+- Produces `[proxy.ts]`: `interface DockerProxyOptions { socketPath; upstreamSocketPath; resources: AgentDockerResources; onWarning?: (message: string) => void }`, `interface DockerProxyHandle { readonly socketPath: string; close(): Promise<void> }`, `startDockerProxy(options): Promise<DockerProxyHandle>`.
+- Produces `[fake-docker-daemon.ts]` (tests): `startFakeDockerDaemon(directory)` returning `FakeDockerDaemon` with `socketPath`, `forwarded`, `upgrades`, `received`, `apiVersion`, `createStatus`, `volumeRemoveStatus`, `addContainer(name, id)`, `hasContainer(id)`, `close()`. Task 06 reuses it.
 
-- [ ] **Step 1: Write the failing proxy tests with a fake upstream**
+Request handling in `proxy.ts`, in order:
+
+1. Read the body according to the route's body handling: a checked-JSON body is read whole (bytes
+   beyond `MAX_CHECKED_BODY_BYTES` are drained, not kept, and the request is answered `400`); a
+   streamed body (image load, build, archive upload) stays unread until the request is allowed; any
+   other body is drained.
+2. Read the daemon's API version from `GET /_ping` once per proxy (a failed read is retried on the
+   next request) and call `prepareDockerRequest`.
+3. Ask the daemon for the full ID of every container and network name the request uses
+   (`resolveReferences`), then call `decideDockerRequest`.
+4. Refusals become `403` (`deny`), `400` (`bad-request`), or `404` (`not-found`) with body
+   `{"message":"nono-paseo: <reason>"}`; a daemon that cannot be reached becomes `502` with
+   `nono-paseo: Docker daemon unreachable at <upstream path>`. A refused request's unread streamed
+   body is drained so the client receives the answer.
+5. An allowed request is forwarded with the decision's path, query, and body. Routes in
+   `isBufferedRoute` are answered after the whole daemon response is read, so created resources are
+   recorded and removed resources forgotten (only on a 2xx status) before the client sees the
+   answer, and listings are filtered. Other responses are piped as they arrive.
+6. A request with `Connection: Upgrade` (Docker CLI's attach and exec start) goes through steps 1–4
+   on the raw socket. Only an allowed request is forwarded; after the daemon answers `101`, the two
+   sockets are piped both ways, and closing either side closes the other.
+
+Anonymous volumes generated for `docker run --rm` are named volumes to the daemon, so `--rm` does
+not remove them; they stay recorded until the agent is archived (task 06).
+
+- [ ] **Step 1: Write the fake Docker daemon**
+
+Create `test/runtime-security/container-access/fake-docker-daemon.ts`:
+
+```ts
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import type { Duplex } from "node:stream";
+
+/** A request that reached the daemon on a versioned path, as the proxy forwards it. */
+export interface ForwardedRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly body: string;
+}
+
+/**
+ * An in-process stand-in for the Docker daemon on a unix socket. Name lookups and pings arrive on
+ * unversioned paths and are not listed in `forwarded`; requests the proxy forwards carry `/vX.Y`.
+ */
+export interface FakeDockerDaemon {
+  readonly socketPath: string;
+  readonly forwarded: ForwardedRequest[];
+  /** Every request the daemon received, versioned or not. */
+  readonly received: ForwardedRequest[];
+  readonly upgrades: ForwardedRequest[];
+  /** The API version the daemon reports from `/_ping` and `/version`. */
+  apiVersion: string;
+  /** The status a container create answers with. */
+  createStatus: number;
+  /** The status a volume remove answers with. */
+  volumeRemoveStatus: number;
+  addContainer(name: string, id: string): void;
+  hasContainer(id: string): boolean;
+  close(): Promise<void>;
+}
+
+interface FakeContainer {
+  readonly id: string;
+  readonly name: string;
+}
+
+export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
+
+export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
+  const containers = new Map<string, FakeContainer>();
+  const upgraded = new Set<Duplex>();
+  const server = createServer((req, res) => {
+    void readText(req).then((body) => answer(daemon, containers, req, res, body));
+  });
+  const daemon: FakeDockerDaemon = {
+    socketPath: join(directory, "docker.sock"),
+    forwarded: [],
+    received: [],
+    upgrades: [],
+    apiVersion: "1.56",
+    createStatus: 201,
+    volumeRemoveStatus: 204,
+    addContainer: (name, id) => {
+      containers.set(name, { id, name });
+      containers.set(id, { id, name });
+    },
+    hasContainer: (id) => containers.has(id),
+    close: async () => {
+      for (const socket of upgraded) socket.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    upgraded.add(socket);
+    daemon.upgrades.push({ method: req.method ?? "", path: req.url ?? "", body: head.toString("utf8") });
+    socket.write("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
+    socket.on("data", (chunk: Buffer) => socket.write(chunk));
+  });
+  server.listen(daemon.socketPath);
+  await once(server, "listening");
+  return daemon;
+}
+
+/** Answers the few daemon routes the proxy tests use; `:ref` stands for the second path segment. */
+function answer(
+  daemon: FakeDockerDaemon,
+  containers: Map<string, FakeContainer>,
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: string,
+): void {
+  const url = new URL(req.url ?? "/", "http://docker");
+  const versioned = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname);
+  daemon.received.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+  if (versioned !== null) daemon.forwarded.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+  const path = versioned === null ? url.pathname : url.pathname.slice(versioned[0].length);
+  const [, first = "", reference = "", action = ""] = path.split("/");
+  const container = containers.get(decodeURIComponent(reference));
+  switch (`${req.method} ${first}${reference === "" ? "" : "/:ref"}${action === "" ? "" : `/${action}`}`) {
+    case "GET _ping":
+    case "HEAD _ping":
+      return reply(res, 200, "OK", { "Api-Version": daemon.apiVersion, "Builder-Version": "2" });
+    case "GET version":
+      return reply(res, 200, { ApiVersion: daemon.apiVersion, MinAPIVersion: "1.24", Version: "29.0.0" });
+    case "GET containers/:ref": // GET /containers/json lists all containers
+      return reply(res, 200, [...new Set(containers.values())].map(listRow));
+    case "POST containers/:ref": // POST /containers/create
+      return createContainer(daemon, url, res);
+    case "GET containers/:ref/json":
+      return container === undefined ? reply(res, 404, { message: "No such container" }) : reply(res, 200, { Id: container.id, Name: `/${container.name}` });
+    case "DELETE containers/:ref":
+      return removeContainer(containers, container, res);
+    case "POST containers/:ref/exec":
+      return reply(res, 201, { Id: randomBytes(32).toString("hex") });
+    case "GET networks/:ref":
+      return reference === "bridge" || reference === BRIDGE_NETWORK.Id ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} }) : reply(res, 404, { message: "network not found" });
+    case "DELETE networks/:ref":
+      return reply(res, 204, "");
+    case "DELETE volumes/:ref":
+      return reply(res, daemon.volumeRemoveStatus, daemon.volumeRemoveStatus === 204 ? "" : { message: "volume is in use" });
+    default:
+      return reply(res, 404, { message: "page not found" });
+  }
+}
+
+function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse): void {
+  if (daemon.createStatus !== 201) return reply(res, daemon.createStatus, { message: "create failed" });
+  const id = randomBytes(32).toString("hex");
+  daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
+  reply(res, 201, { Id: id, Warnings: [] });
+}
+
+function removeContainer(containers: Map<string, FakeContainer>, container: FakeContainer | undefined, res: ServerResponse): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  containers.delete(container.id);
+  containers.delete(container.name);
+  reply(res, 204, "");
+}
+
+function listRow(container: FakeContainer): Record<string, unknown> {
+  return { Id: container.id, Names: [`/${container.name}`], Image: "alpine", State: "running", Status: "Up", Ports: [], Mounts: [{ Source: "/secret" }] };
+}
+
+function reply(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), ...headers });
+  res.end(text);
+}
+
+async function readText(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
+```
+
+- [ ] **Step 2: Write the failing proxy tests**
 
 Create `test/runtime-security/container-access/proxy.test.ts`:
 
 ```ts
 import assert from "node:assert/strict";
-import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from "node:http";
-import { chmod, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { once } from "node:events";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { request, type IncomingHttpHeaders } from "node:http";
 import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import test from "node:test";
-import { OwnershipStore } from "../../../src/runtime-security/container-access/ownership.ts";
+import test, { type TestContext } from "node:test";
+import {
+  createAgentDockerResourceStore,
+  type AgentDockerResources,
+} from "../../../src/runtime-security/container-access/agent-docker-resources.ts";
 import { startDockerProxy, type DockerProxyHandle } from "../../../src/runtime-security/container-access/proxy.ts";
+import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
-const fixtureParent = join(tmpdir(), "nono-paseo");
-const CONTAINER_ID = "c".repeat(64);
-const NETWORK_ID = "b".repeat(64);
+const OTHER_CONTAINER_ID = "d".repeat(64);
+const UPGRADE_HEADERS = "Connection: Upgrade\r\nUpgrade: tcp\r\n";
 
-type FakeHandler = (
-  req: IncomingMessage,
-  res: ServerResponse,
-  body: Buffer,
-) => void;
-
-interface RecordedRequest {
-  readonly method: string;
-  readonly url: string;
-  readonly body: string;
-}
-
-async function createFakeUpstream(handler: FakeHandler): Promise<{
-  readonly socketPath: string;
-  readonly requests: RecordedRequest[];
-  cleanup(): Promise<void>;
-}> {
-  await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
-  await chmod(fixtureParent, 0o700);
-  const directory = await mkdtemp(join(fixtureParent, "fake-upstream-"));
-  const socketPath = join(directory, "upstream.sock");
-  const requests: RecordedRequest[] = [];
-  const server = createServer((req, res) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
-      const body = Buffer.concat(chunks);
-      requests.push({ method: req.method ?? "", url: req.url ?? "", body: body.toString("utf8") });
-      handler(req, res, body);
-    });
-  });
-  server.on("upgrade", (req, socket) => {
-    requests.push({ method: req.method ?? "", url: req.url ?? "", body: "upgrade" });
-    socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
-    socket.on("data", (chunk: Buffer) => {
-      socket.write(`echo:${chunk.toString("utf8")}`);
-    });
-  });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return {
-    socketPath,
-    requests,
-    cleanup: async () => {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-      await rm(directory, { recursive: true, force: true });
-    },
-  };
-}
-
-function jsonResponse(res: ServerResponse, status: number, value: unknown): void {
-  const body = JSON.stringify(value);
-  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(body) });
-  res.end(body);
-}
-
-async function createProxyFixture(handler: FakeHandler): Promise<{
-  readonly upstream: Awaited<ReturnType<typeof createFakeUpstream>>;
+interface ProxyFixture {
+  readonly daemon: FakeDockerDaemon;
   readonly proxy: DockerProxyHandle;
-  readonly ownership: Awaited<ReturnType<OwnershipStore["load"]>>;
-  cleanup(): Promise<void>;
-}> {
-  const upstream = await createFakeUpstream(handler);
-  const directory = await mkdtemp(join(fixtureParent, "proxy-"));
-  const store = new OwnershipStore(join(directory, "ownership"));
-  const ownership = await store.load("agent-1");
-  const proxySocket = join(directory, "proxy.sock");
-  const proxy = await startDockerProxy({
-    agentId: "agent-1",
-    socketPath: proxySocket,
-    upstreamSocketPath: upstream.socketPath,
-    ownership,
-  });
-  return {
-    upstream,
-    proxy,
-    ownership,
-    cleanup: async () => {
-      await proxy.close();
-      await upstream.cleanup();
-      await rm(directory, { recursive: true, force: true });
-    },
-  };
+  readonly resources: AgentDockerResources;
 }
 
-interface ClientResponse {
+interface ProxyReply {
   readonly status: number;
-  readonly body: string;
+  readonly headers: IncomingHttpHeaders;
+  readonly text: string;
+  readonly json: unknown;
 }
 
-async function callViaProxy(
-  proxySocket: string,
-  method: string,
-  path: string,
-  body?: string,
-): Promise<ClientResponse> {
-  return new Promise((resolve, reject) => {
-    const req = httpRequest(
-      {
-        socketPath: proxySocket,
-        method,
-        path,
-        headers: body === undefined ? {} : { "content-type": "application/json", "content-length": Buffer.byteLength(body) },
-      },
-      (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk: Buffer) => chunks.push(chunk));
-        res.on("end", () =>
-          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }),
-        );
-      },
-    );
-    req.on("error", reject);
-    if (body !== undefined) req.write(body);
-    req.end();
-  });
+async function temporaryDirectory(t: TestContext, prefix: string): Promise<string> {
+  const parent = join(tmpdir(), "nono-paseo");
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const directory = await mkdtemp(join(parent, prefix));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  return directory;
 }
 
-test("a denied container create never reaches the upstream daemon", async () => {
-  const fixture = await createProxyFixture((_req, res) => jsonResponse(res, 201, { Id: CONTAINER_ID }));
-  try {
-    const response = await callViaProxy(
-      fixture.proxy.socketPath,
-      "POST",
-      "/containers/create",
-      '{"Image":"alpine","HostConfig":{"Privileged":true}}',
-    );
-    assert.equal(response.status, 403);
-    assert.match(response.body, /nono-paseo: .*Privileged/);
-    assert.equal(fixture.upstream.requests.length, 0);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("an allowed container create forwards the re-serialised body with the ownership label", async () => {
-  const fixture = await createProxyFixture((req, res) => {
-    if (req.url?.includes("/containers/create")) {
-      jsonResponse(res, 201, { Id: CONTAINER_ID, Warnings: null });
-    } else if (req.url?.includes(CONTAINER_ID)) {
-      jsonResponse(res, 200, { Id: CONTAINER_ID, Name: "/agent-work" });
-    } else {
-      jsonResponse(res, 200, {});
-    }
-  });
-  try {
-    const sent = '{ "Image" : "alpine", "Cmd" : ["true"], "HostConfig" : {} }';
-    const response = await callViaProxy(fixture.proxy.socketPath, "POST", "/containers/create?name=agent-work", sent);
-    assert.equal(response.status, 201);
-    const forwarded = fixture.upstream.requests.find((r) => r.url.includes("/containers/create"));
-    assert.ok(forwarded);
-    assert.notEqual(forwarded.body, sent);
-    const parsed = JSON.parse(forwarded.body) as Record<string, any>;
-    assert.equal(parsed["Labels"]["nono-paseo.agent"], "agent-1");
-    assert.equal(fixture.ownership.ownsContainerRef(CONTAINER_ID), true);
-    assert.equal(fixture.ownership.ownsContainerRef("agent-work"), true);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a created container can be reached by name through the proxy", async () => {
-  const fixture = await createProxyFixture((req, res) => {
-    if (req.url?.includes("/containers/create")) {
-      jsonResponse(res, 201, { Id: CONTAINER_ID, Warnings: null });
-    } else if (req.url?.includes("agent-work")) {
-      jsonResponse(res, 200, { Id: CONTAINER_ID, Name: "/agent-work", State: { Running: true } });
-    } else {
-      jsonResponse(res, 200, { Id: CONTAINER_ID, Name: "/agent-work" });
-    }
-  });
-  try {
-    await callViaProxy(fixture.proxy.socketPath, "POST", "/containers/create?name=agent-work", '{"Image":"alpine","HostConfig":{}}');
-    const response = await callViaProxy(fixture.proxy.socketPath, "GET", "/containers/agent-work/json");
-    assert.equal(response.status, 200);
-    const inspect = fixture.upstream.requests.at(-1);
-    assert.ok(inspect?.url.includes(CONTAINER_ID), "the proxy resolves the name to the full id upstream");
-    const shortIdResponse = await callViaProxy(fixture.proxy.socketPath, "GET", "/containers/ccccc/json");
-    assert.equal(shortIdResponse.status, 200);
-    assert.ok(
-      fixture.upstream.requests.at(-1)?.url.includes(CONTAINER_ID),
-      "the proxy resolves a short id to the full id upstream",
-    );
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("multiple requests on one keep-alive connection are each checked", async () => {
-  const fixture = await createProxyFixture((req, res) => {
-    if (req.url?.includes("_ping")) {
-      res.writeHead(200, { "content-type": "text/plain" });
-      res.end("OK");
-    } else {
-      jsonResponse(res, 201, { Id: CONTAINER_ID });
-    }
-  });
-  try {
-    const { Agent } = await import("node:http");
-    const agent = new Agent({ keepAlive: true });
-    const call = (method: string, path: string, body?: string) =>
-      new Promise<ClientResponse>((resolve, reject) => {
-        const req = httpRequest(
-          {
-            socketPath: fixture.proxy.socketPath,
-            method,
-            path,
-            agent,
-            headers: body ? { "content-type": "application/json", "content-length": Buffer.byteLength(body) } : {},
-          },
-          (res) => {
-            const chunks: Buffer[] = [];
-            res.on("data", (c: Buffer) => chunks.push(c));
-            res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
-          },
-        );
-        req.on("error", reject);
-        if (body) req.write(body);
-        req.end();
-      });
-    const first = await call("GET", "/_ping");
-    assert.equal(first.status, 200);
-    const second = await call("POST", "/containers/create", '{"Image":"alpine","HostConfig":{"Binds":["/etc:/h"]}}');
-    assert.equal(second.status, 403);
-    assert.equal(fixture.upstream.requests.length, 1);
-    agent.destroy();
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a malformed checked body is refused before forwarding", async () => {
-  const fixture = await createProxyFixture((_req, res) => jsonResponse(res, 201, { Id: CONTAINER_ID }));
-  try {
-    const response = await callViaProxy(
-      fixture.proxy.socketPath,
-      "POST",
-      "/containers/create",
-      '{"Image":"alpine","Image":"busybox"}',
-    );
-    assert.equal(response.status, 400);
-    assert.equal(fixture.upstream.requests.length, 0);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("an unreachable upstream daemon yields 502 naming the daemon path", async () => {
-  const directory = await mkdtemp(join(fixtureParent, "proxy-down-"));
-  const store = new OwnershipStore(join(directory, "ownership"));
-  const ownership = await store.load("agent-1");
+async function startFixture(t: TestContext): Promise<ProxyFixture> {
+  const directory = await temporaryDirectory(t, "docker-proxy-");
+  const daemon = await startFakeDockerDaemon(directory);
+  daemon.addContainer("other-db", OTHER_CONTAINER_ID);
+  const resources = await createAgentDockerResourceStore(join(directory, "records")).load("agent-1");
   const proxy = await startDockerProxy({
-    agentId: "agent-1",
-    socketPath: join(directory, "proxy.sock"),
-    upstreamSocketPath: join(directory, "absent.sock"),
-    ownership,
+    socketPath: join(directory, "proxy", "agent.sock"),
+    upstreamSocketPath: daemon.socketPath,
+    resources,
   });
-  try {
-    const response = await callViaProxy(proxy.socketPath, "GET", "/_ping");
-    assert.equal(response.status, 502);
-    assert.match(response.body, /Docker daemon unreachable at .*absent\.sock/);
-  } finally {
+  t.after(async () => {
     await proxy.close();
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("container listings redact foreign rows through the proxy", async () => {
-  const fixture = await createProxyFixture((_req, res) => {
-    jsonResponse(res, 200, [
-      { Id: CONTAINER_ID, Names: ["/agent-db"], Mounts: [{ Source: "/agent" }] },
-      {
-        Id: "d".repeat(64),
-        Names: ["/someone-db"],
-        Image: "postgres",
-        State: "running",
-        Status: "Up",
-        Ports: [],
-        Mounts: [{ Source: "/home/user/secret" }],
-      },
-    ]);
+    await daemon.close();
   });
-  try {
-    await fixture.ownership.recordContainer(CONTAINER_ID, "agent-db");
-    const response = await callViaProxy(fixture.proxy.socketPath, "GET", "/containers/json?all=1");
-    assert.equal(response.status, 200);
-    const rows = JSON.parse(response.body) as Array<Record<string, unknown>>;
-    assert.equal(rows[0]?.["Mounts"] !== undefined, true);
-    assert.equal(rows[1]?.["Mounts"], undefined);
-    assert.equal(rows[1]?.["Names"]?.toString().includes("someone-db"), true);
-  } finally {
-    await fixture.cleanup();
-  }
-});
+  return { daemon, proxy, resources };
+}
 
-test("removing an owned container through the proxy forgets it", async () => {
-  const fixture = await createProxyFixture((req, res) => {
-    if (req.url?.includes(CONTAINER_ID) && req.method === "GET") {
-      jsonResponse(res, 200, { Id: CONTAINER_ID, Name: "/agent-db" });
-    } else {
-      res.writeHead(204);
-      res.end();
-    }
+function send(fixture: ProxyFixture, method: string, path: string, body?: string): Promise<ProxyReply> {
+  return new Promise((resolve, reject) => {
+    const headers = body === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) };
+    const req = request({ socketPath: fixture.proxy.socketPath, method, path, headers, agent: false }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on("data", (chunk: Buffer) => chunks.push(chunk));
+      res.on("end", () => {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json: text === "" ? null : (JSON.parse(text) as unknown) });
+      });
+    });
+    req.on("error", reject);
+    req.end(body);
   });
-  try {
-    await fixture.ownership.recordContainer(CONTAINER_ID, "agent-db");
-    const response = await callViaProxy(
-      fixture.proxy.socketPath,
-      "DELETE",
-      `/containers/${CONTAINER_ID}?force=true`,
-    );
-    assert.equal(response.status, 204);
-    assert.equal(fixture.ownership.ownsContainerRef(CONTAINER_ID), false);
-  } finally {
-    await fixture.cleanup();
-  }
+}
+
+function messageOf(reply: ProxyReply): string {
+  return (reply.json as { message: string }).message;
+}
+
+async function createAgentContainer(fixture: ProxyFixture, name: string): Promise<string> {
+  const reply = await send(fixture, "POST", `/v1.56/containers/create?name=${name}`, '{"Image":"alpine","Cmd":["sleep","60"]}');
+  assert.equal(reply.status, 201, reply.text);
+  return (reply.json as { Id: string }).Id;
+}
+
+function rawRequest(method: string, path: string, body = "", extraHeaders = ""): string {
+  return `${method} ${path} HTTP/1.1\r\nHost: docker\r\n${extraHeaders}Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
+}
+
+async function openRawConnection(fixture: ProxyFixture): Promise<Socket> {
+  const socket = connect(fixture.proxy.socketPath);
+  await once(socket, "connect");
+  return socket;
+}
+
+/** Collects text from the socket until `done` accepts it or the socket closes. */
+function textUntil(socket: Socket, done: (text: string) => boolean): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let text = "";
+    const onData = (chunk: Buffer): void => {
+      text += chunk.toString("utf8");
+      if (done(text)) {
+        socket.off("data", onData);
+        resolve(text);
+      }
+    };
+    socket.on("data", onData);
+    socket.once("error", reject);
+    socket.once("close", () => resolve(text));
+  });
+}
+
+test("a refused container create never reaches the Docker daemon", async (t) => {
+  const fixture = await startFixture(t);
+  const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Privileged":true}}');
+  assert.equal(reply.status, 403);
+  assert.match(messageOf(reply), /^nono-paseo: Privileged must be empty/);
+  assert.deepEqual(fixture.daemon.forwarded, []);
 });
 
-test("a hijacked attach stream is piped after the allowed request", async () => {
-  const fixture = await createProxyFixture((_req, res) => jsonResponse(res, 200, {}));
-  try {
-    await fixture.ownership.recordContainer(CONTAINER_ID, "agent-db");
-    const socket: Socket = connect(fixture.proxy.socketPath);
-    await once(socket, "connect");
-    const received: Buffer[] = [];
-    socket.on("data", (chunk: Buffer) => received.push(chunk));
-    socket.write(
-      `POST /containers/${CONTAINER_ID}/attach?stream=1&stdin=1&stdout=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n`,
-    );
-    const deadline = Date.now() + 10_000;
-    while (!Buffer.concat(received).toString("utf8").includes("101")) {
-      if (Date.now() > deadline) throw new Error("timed out waiting for the hijack response");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    socket.write("hello-stdin");
-    const echoDeadline = Date.now() + 10_000;
-    while (!Buffer.concat(received).toString("utf8").includes("echo:hello-stdin")) {
-      if (Date.now() > echoDeadline) throw new Error("timed out waiting for the piped stream");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    socket.destroy();
-  } finally {
-    await fixture.cleanup();
-  }
+test("an allowed container create reaches the daemon with the owner label and becomes the agent's container", async (t) => {
+  const fixture = await startFixture(t);
+  const id = await createAgentContainer(fixture, "web");
+  const forwarded = JSON.parse(fixture.daemon.forwarded[0]?.body ?? "{}") as { Labels: Record<string, string> };
+  assert.equal(forwarded.Labels["nono-paseo.agent"], "agent-1");
+  assert.equal(fixture.resources.hasContainer(id), true);
 });
 
-test("a hijack attempt into a foreign container is refused without piping", async () => {
-  const fixture = await createProxyFixture((_req, res) => jsonResponse(res, 200, {}));
-  try {
-    const socket: Socket = connect(fixture.proxy.socketPath);
-    await once(socket, "connect");
-    const received: Buffer[] = [];
-    socket.on("data", (chunk: Buffer) => received.push(chunk));
-    socket.write(
-      `POST /containers/${"d".repeat(64)}/attach?stream=1&stdout=1 HTTP/1.1\r\nHost: docker\r\nConnection: Upgrade\r\nUpgrade: tcp\r\nContent-Length: 0\r\n\r\n`,
-    );
-    const deadline = Date.now() + 10_000;
-    while (Buffer.concat(received).length === 0) {
-      if (Date.now() > deadline) throw new Error("timed out waiting for the refusal");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
-    const text = Buffer.concat(received).toString("utf8");
-    assert.match(text, /403/);
-    assert.match(text, /nono-paseo:/);
-    socket.destroy();
-  } finally {
-    await fixture.cleanup();
-  }
+test("the agent's container is forwarded by its full ID when addressed by name", async (t) => {
+  const fixture = await startFixture(t);
+  const id = await createAgentContainer(fixture, "web");
+  assert.equal((await send(fixture, "GET", "/v1.56/containers/web/json")).status, 200);
+  assert.equal(fixture.daemon.forwarded.at(-1)?.path, `/v1.56/containers/${id}/json`);
+});
+
+test("a container name is looked up at request time, so a name now used by another container is refused", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.addContainer("reused-name", OTHER_CONTAINER_ID);
+  assert.equal((await send(fixture, "GET", "/v1.56/containers/reused-name/json")).status, 403);
+  assert.deepEqual(fixture.daemon.forwarded, []);
+});
+
+test("every request on one connection is checked", async (t) => {
+  const fixture = await startFixture(t);
+  const socket = await openRawConnection(fixture);
+  socket.write(rawRequest("GET", "/v1.56/containers/json"));
+  socket.write(rawRequest("POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Privileged":true}}'));
+  const text = await textUntil(socket, (received) => received.includes("403 Forbidden"));
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 200 OK/);
+  assert.deepEqual(fixture.daemon.forwarded.map((entry) => entry.path), ["/v1.56/containers/json"]);
+});
+
+test("a malformed request body is rejected before it reaches the daemon", async (t) => {
+  const fixture = await startFixture(t);
+  assert.equal((await send(fixture, "POST", "/v1.56/containers/create", '{"Image":')).status, 400);
+  assert.deepEqual(fixture.daemon.forwarded, []);
+});
+
+test("an oversized request body is rejected before it reaches the daemon", async (t) => {
+  const fixture = await startFixture(t);
+  const body = JSON.stringify({ Image: "alpine", Env: [`X=${"x".repeat(1_100_000)}`] });
+  assert.equal((await send(fixture, "POST", "/v1.56/containers/create", body)).status, 400);
+  assert.deepEqual(fixture.daemon.forwarded, []);
+});
+
+test("a request naming a container the daemon does not know is answered with not found", async (t) => {
+  const fixture = await startFixture(t);
+  const reply = await send(fixture, "GET", "/v1.56/containers/missing/json");
+  assert.equal(reply.status, 404);
+  assert.equal(messageOf(reply), "nono-paseo: no such container: missing");
+});
+
+test("an unreachable Docker daemon is reported with its socket path", async (t) => {
+  const fixture = await startFixture(t);
+  await fixture.daemon.close();
+  const reply = await send(fixture, "GET", "/_ping");
+  assert.equal(reply.status, 502);
+  assert.equal(messageOf(reply), `nono-paseo: Docker daemon unreachable at ${fixture.daemon.socketPath}`);
+});
+
+test("the advertised API version never exceeds the reviewed version and only the legacy builder is offered", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.apiVersion = "1.99";
+  const ping = await send(fixture, "HEAD", "/_ping");
+  assert.equal(ping.headers["api-version"], "1.56");
+  assert.equal(ping.headers["builder-version"], "1");
+  assert.equal(((await send(fixture, "GET", "/version")).json as { ApiVersion: string }).ApiVersion, "1.56");
+});
+
+test("a request without a version is forwarded at the daemon's version when that is older", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.apiVersion = "1.50";
+  await send(fixture, "GET", "/containers/json");
+  assert.equal(fixture.daemon.forwarded[0]?.path, "/v1.50/containers/json");
+});
+
+test("a container listing shows other containers only by name, image, and state", async (t) => {
+  const fixture = await startFixture(t);
+  const id = await createAgentContainer(fixture, "web");
+  const rows = (await send(fixture, "GET", "/v1.56/containers/json?all=1")).json as Array<Record<string, unknown>>;
+  const otherRow = rows.find((row) => row["Id"] === OTHER_CONTAINER_ID) ?? {};
+  assert.deepEqual(Object.keys(otherRow).sort(), ["Id", "Image", "Names", "Ports", "State", "Status"]);
+  assert.ok("Mounts" in (rows.find((row) => row["Id"] === id) ?? {}));
+});
+
+test("removing the agent's container forgets it", async (t) => {
+  const fixture = await startFixture(t);
+  const id = await createAgentContainer(fixture, "web");
+  assert.equal((await send(fixture, "DELETE", `/v1.56/containers/${id}?force=1`)).status, 204);
+  assert.equal(fixture.resources.hasContainer(id), false);
+});
+
+test("a container create the daemon rejects records nothing", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.createStatus = 500;
+  const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Binds":["/data"]}}');
+  assert.equal(reply.status, 500);
+  assert.deepEqual([fixture.resources.containers(), fixture.resources.volumes()], [[], []]);
+});
+
+test("a command in the agent's container streams both ways once it is allowed", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}');
+  const execId = (exec.json as { Id: string }).Id;
+  const socket = await openRawConnection(fixture);
+  socket.write(rawRequest("POST", `/v1.56/exec/${execId}/start`, '{"Detach":false,"Tty":false}', UPGRADE_HEADERS));
+  assert.match(await textUntil(socket, (text) => text.includes("\r\n\r\n")), /^HTTP\/1\.1 101/);
+  socket.write("hello from the agent");
+  assert.match(await textUntil(socket, (text) => text.includes("hello from the agent")), /hello from the agent/);
+  socket.destroy();
+  assert.equal(fixture.daemon.upgrades.length, 1);
+});
+
+test("a stream into another container is refused before anything is piped", async (t) => {
+  const fixture = await startFixture(t);
+  const socket = await openRawConnection(fixture);
+  socket.write(rawRequest("POST", "/v1.56/containers/other-db/attach?stream=1&stdin=1", "", UPGRADE_HEADERS));
+  const text = await textUntil(socket, (received) => received.includes("}"));
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 403/);
+  assert.match(text, /nono-paseo: container \\?"other-db\\?" does not belong to this agent/);
+  assert.deepEqual(fixture.daemon.upgrades, []);
+});
+
+test("starting the proxy replaces a stale socket file and makes the socket private to the user", async (t) => {
+  const directory = await temporaryDirectory(t, "docker-proxy-stale-");
+  const socketPath = join(directory, "agent.sock");
+  await writeFile(socketPath, "stale");
+  const resources = await createAgentDockerResourceStore(join(directory, "records")).load("agent-1");
+  const proxy = await startDockerProxy({ socketPath, upstreamSocketPath: join(directory, "missing.sock"), resources });
+  t.after(() => proxy.close());
+  const status = await stat(socketPath);
+  assert.equal(status.isSocket(), true);
+  assert.equal(status.mode & 0o777, 0o600);
+});
+
+test("closing the proxy ends open connections and stops listening", async (t) => {
+  const fixture = await startFixture(t);
+  const socket = await openRawConnection(fixture);
+  socket.write(rawRequest("GET", "/_ping"));
+  await textUntil(socket, (text) => text.includes("OK"));
+  const closed = once(socket, "close");
+  await fixture.proxy.close();
+  await closed;
+  await assert.rejects(once(connect(fixture.proxy.socketPath), "connect"));
 });
 ```
 
-The keep-alive test imports `Agent` from `node:http` dynamically to keep the top-level imports
-short; everything else is statically imported.
+The fixture's `t.after` closes the proxy and the daemon again after tests that already closed them;
+`close()` of both must tolerate a second call.
 
-- [ ] **Step 2: Run the tests to verify they fail**
+- [ ] **Step 3: Run the tests to verify they fail**
 
 Run: `node --test test/runtime-security/container-access/proxy.test.ts`
-Expected: FAIL with `Cannot find module .../proxy.ts`.
+Expected: FAIL — `proxy.ts` does not exist.
 
-- [ ] **Step 3: Write the upstream JSON client**
+- [ ] **Step 4: Write the upstream client**
 
 Create `src/runtime-security/container-access/upstream.ts`:
 
 ```ts
-import { request } from "node:http";
+import { request, type IncomingHttpHeaders } from "node:http";
+import { isApiVersion } from "./docker-api-version.ts";
 
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const UPSTREAM_RESPONSE_LIMIT_BYTES = 16 * 1_048_576;
 
-/** Thrown when the upstream daemon socket cannot be reached at all. */
-export class UpstreamUnavailableError extends Error {
-  readonly socketPath: string;
+/** One answer from the daemon; HTTP error statuses are answers, not failures. */
+export type UpstreamResult =
+  | { readonly reachable: true; readonly status: number; readonly headers: IncomingHttpHeaders; readonly json: unknown }
+  | { readonly reachable: false; readonly reason: string };
 
-  constructor(socketPath: string, cause?: unknown) {
-    super(`Docker daemon unreachable at ${socketPath}: ${describeCause(cause)}`);
-    this.name = "UpstreamUnavailableError";
-    this.socketPath = socketPath;
-  }
-}
-
-/** One completed upstream JSON exchange (any HTTP status, like a raw client would see). */
-export interface UpstreamJsonResult {
-  readonly status: number;
-  readonly json: unknown;
-  readonly text: string;
-}
-
-/**
- * Runs one request against the daemon over its unix socket and collects the JSON response.
- *
- * Connection failures, timeouts, and oversized responses throw `UpstreamUnavailableError` so
- * callers can map them to the spec's 502. HTTP error statuses are returned, not thrown.
- */
-export async function upstreamJsonRequest(
+/** Sends one JSON request to the daemon over its unix socket. Never rejects. */
+export function upstreamJsonRequest(
   socketPath: string,
   method: string,
   path: string,
-  body?: string | null,
-): Promise<UpstreamJsonResult> {
-  return new Promise((resolve, reject) => {
-    const headers: Record<string, string> = { accept: "application/json" };
-    if (body !== undefined && body !== null) {
-      headers["content-type"] = "application/json";
-      headers["content-length"] = String(Buffer.byteLength(body, "utf8"));
+  body: string | null = null,
+): Promise<UpstreamResult> {
+  return new Promise((resolve) => {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== null) {
+      headers["Content-Type"] = "application/json";
+      headers["Content-Length"] = String(Buffer.byteLength(body, "utf8"));
     }
     const req = request({ socketPath, method, path, headers }, (res) => {
-      const chunks: Buffer[] = [];
-      let total = 0;
-      res.on("data", (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > UPSTREAM_RESPONSE_LIMIT_BYTES) {
-          req.destroy(new Error("upstream response too large"));
-          return;
-        }
-        chunks.push(chunk);
-      });
-      res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        let json: unknown = null;
-        try {
-          json = text === "" ? null : (JSON.parse(text) as unknown);
-        } catch {
-          json = null;
-        }
-        resolve({ status: res.statusCode ?? 0, json, text });
-      });
-      res.on("error", (error: Error) => reject(new UpstreamUnavailableError(socketPath, error)));
+      collectBody(res, UPSTREAM_RESPONSE_LIMIT_BYTES).then(
+        (text) => resolve({ reachable: true, status: res.statusCode ?? 0, headers: res.headers, json: parseJsonOrNull(text) }),
+        (error: unknown) => resolve({ reachable: false, reason: describeError(error) }),
+      );
     });
-    req.setTimeout(UPSTREAM_TIMEOUT_MS, () => {
-      req.destroy(new Error(`timed out after ${UPSTREAM_TIMEOUT_MS}ms`));
-    });
-    req.on("error", (error: Error) => reject(new UpstreamUnavailableError(socketPath, error)));
-    if (body !== undefined && body !== null) {
-      req.write(body);
-    }
-    req.end();
+    req.setTimeout(UPSTREAM_TIMEOUT_MS, () => req.destroy(new Error(`no answer within ${UPSTREAM_TIMEOUT_MS} ms`)));
+    req.on("error", (error) => resolve({ reachable: false, reason: error.message }));
+    req.end(body ?? undefined);
   });
 }
 
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+/** The newest API version the daemon supports, from `GET /_ping`, or `null` when it cannot be read. */
+export async function readDaemonApiVersion(socketPath: string): Promise<string | null> {
+  const result = await upstreamJsonRequest(socketPath, "GET", "/_ping");
+  const version = result.reachable ? result.headers["api-version"] : undefined;
+  return typeof version === "string" && isApiVersion(version) ? version : null;
+}
+
+/** Reads a whole daemon response body as UTF-8; rejects when it exceeds `limit` bytes. */
+export async function collectBody(stream: AsyncIterable<unknown>, limit: number): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    total += buffer.length;
+    if (total > limit) throw new Error(`message body exceeds ${limit} bytes`);
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Parses daemon output; `null` for an empty or non-JSON body. */
+export function parseJsonOrNull(text: string): unknown {
+  if (text === "") return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+export function describeError(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 ```
 
-- [ ] **Step 4: Write the proxy**
+- [ ] **Step 5: Write the reference resolution**
 
-Create `src/runtime-security/container-access/proxy.ts`:
+Create `src/runtime-security/container-access/reference-resolution.ts`:
 
 ```ts
-import { chmod, mkdir, unlink } from "node:fs/promises";
-import {
-  createServer,
-  request as httpRequest,
-  type IncomingMessage,
-  type Server,
-  type ServerResponse,
-} from "node:http";
-import type { Socket } from "node:net";
-import { dirname } from "node:path";
-import type { OwnershipRecord } from "./ownership.ts";
-import {
-  decideDockerRequest,
-  dockerBodyHandling,
-  filterContainerList,
-  filterNamedList,
-  filterNetworkInspect,
-  MAX_CHECKED_BODY_BYTES,
-  PINNED_API_VERSION,
-  PREDEFINED_NETWORK_NAMES,
-  routeRefForResolution,
-  type DockerRequestInput,
-  type PolicyDecision,
-  type ResolvedRouteRef,
-} from "./policy.ts";
-import { upstreamJsonRequest, UpstreamUnavailableError } from "./upstream.ts";
+import { isJsonObject } from "./checked-json.ts";
+import type { NetworkIdentity, ReferenceSet, ResolvedReferences } from "./decisions.ts";
+import { upstreamJsonRequest } from "./upstream.ts";
 
-const PROXY_DIRECTORY_MODE = 0o700;
-const PROXY_SOCKET_MODE = 0o600;
-const BUFFERED_RESPONSE_LIMIT_BYTES = 32 * 1_048_576;
-const HOP_BY_HOP_HEADERS = new Set([
+export type Resolution =
+  | { readonly reachable: true; readonly resolved: ResolvedReferences }
+  | { readonly reachable: false; readonly reason: string };
+
+/**
+ * Asks the daemon what each container and network name means right now, with one inspect per
+ * distinct name. A name the daemon does not answer with `200` resolves to `null`.
+ */
+export async function resolveReferences(socketPath: string, references: ReferenceSet): Promise<Resolution> {
+  const containers = new Map<string, string | null>();
+  const networks = new Map<string, NetworkIdentity | null>();
+  for (const reference of new Set(references.containers)) {
+    const result = await upstreamJsonRequest(socketPath, "GET", `/containers/${encodeURIComponent(reference)}/json`);
+    if (!result.reachable) return result;
+    containers.set(reference, result.status === 200 ? stringField(result.json, "Id") : null);
+  }
+  for (const reference of new Set(references.networks)) {
+    const result = await upstreamJsonRequest(socketPath, "GET", `/networks/${encodeURIComponent(reference)}`);
+    if (!result.reachable) return result;
+    networks.set(reference, result.status === 200 ? networkIdentity(result.json) : null);
+  }
+  return {
+    reachable: true,
+    resolved: {
+      containerId: (reference) => containers.get(reference) ?? null,
+      network: (reference) => networks.get(reference) ?? null,
+    },
+  };
+}
+
+function networkIdentity(json: unknown): NetworkIdentity | null {
+  const id = stringField(json, "Id");
+  const name = stringField(json, "Name");
+  return id === null || name === null ? null : { id, name };
+}
+
+function stringField(json: unknown, field: string): string | null {
+  return isJsonObject(json) && typeof json[field] === "string" ? json[field] : null;
+}
+```
+
+- [ ] **Step 6: Write the response handling**
+
+Create `src/runtime-security/container-access/proxy-responses.ts`:
+
+```ts
+import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
+import type { AgentDockerResources } from "./agent-docker-resources.ts";
+import { isJsonObject } from "./checked-json.ts";
+import type { AllowedDecision, PreparedDockerRequest, ResolvedReferences } from "./decisions.ts";
+import { lowerApiVersion, REVIEWED_DOCKER_API_VERSION } from "./docker-api-version.ts";
+import { filterContainerList, filterNetworkInspect, filterNetworkList, filterVolumeList } from "./listing-filters.ts";
+import type { RouteKind } from "./routes.ts";
+
+/** Everything known about one allowed request while its response is handled. */
+export interface Exchange {
+  readonly prepared: PreparedDockerRequest;
+  readonly decision: AllowedDecision;
+  readonly resolved: ResolvedReferences;
+  readonly resources: AgentDockerResources;
+  readonly daemonApiVersion: string;
+}
+
+/** Headers that describe one connection and are never copied between connections. */
+export const HOP_BY_HOP_HEADERS: readonly string[] = [
   "connection",
   "keep-alive",
   "proxy-authenticate",
@@ -542,708 +638,487 @@ const HOP_BY_HOP_HEADERS = new Set([
   "trailer",
   "transfer-encoding",
   "upgrade",
-]);
+];
 
-const BUFFERED_ROUTES = new Set([
-  "container-list",
-  "network-list",
-  "volume-list",
+/** Routes whose response is read whole: to record, forget, filter, or cap the version. */
+const BUFFERED_ROUTES: ReadonlySet<RouteKind> = new Set<RouteKind>([
+  "version",
   "container-create",
+  "exec-create",
   "network-create",
   "volume-create",
-  "exec-create",
+  "container-remove",
+  "network-remove",
+  "volume-remove",
+  "container-list",
+  "network-list",
+  "network-inspect",
+  "volume-list",
 ]);
 
-/** Everything the per-request proxy logic needs. */
-export interface DockerProxyOptions {
-  /** The agent this proxy serves; also namespaces its ownership label checks. */
-  readonly agentId: string;
-  /** Plugin-owned unix socket path the sandboxed client connects to. */
-  readonly socketPath: string;
-  /** Trusted upstream daemon socket path on the host. */
-  readonly upstreamSocketPath: string;
-  /** The agent's ownership record (shared with the lifecycle handlers). */
-  readonly ownership: OwnershipRecord;
-  /** Receives proxy warnings (for example a failed name lookup after create). */
-  readonly onWarning?: (message: string) => void;
+export function isBufferedRoute(route: RouteKind): boolean {
+  return BUFFERED_ROUTES.has(route);
 }
 
-/** A listening Docker proxy and its shutdown handle. */
-export interface DockerProxyHandle {
-  readonly socketPath: string;
-  /** Stops listening, ends live client connections, and removes nothing else. */
-  close(): Promise<void>;
+/** The API version the proxy advertises: the daemon's, never above the reviewed version. */
+export function advertisedApiVersion(daemonApiVersion: string): string {
+  return lowerApiVersion(daemonApiVersion, REVIEWED_DOCKER_API_VERSION);
 }
 
-/**
- * Starts the per-agent Docker proxy on its unix socket.
- *
- * The socket directory is created mode 0700 and any stale socket file is removed first, so a
- * reopen always re-listens at the same path. Every connection is parsed request by request
- * (keep-alive included): checked bodies are size-capped and strictly decided, owned-object refs
- * are resolved upstream to full IDs, listings are filtered, created IDs are recorded before the
- * response is relayed, and hijacked streams are piped both ways only after an allowed decision.
- */
-export async function startDockerProxy(options: DockerProxyOptions): Promise<DockerProxyHandle> {
-  await mkdir(dirname(options.socketPath), { recursive: true, mode: PROXY_DIRECTORY_MODE });
-  await unlink(options.socketPath).catch((error: unknown) => {
-    if ((error as { code?: unknown }).code !== "ENOENT") {
-      throw error;
-    }
-  });
-  const sockets = new Set<Socket>();
-  const server: Server = createServer((req, res) => {
-    void handleRequest(req, res, options).catch((error: unknown) => {
-      logWarning(options, `request handling failed: ${describeError(error)}`);
-      if (!res.headersSent) {
-        sendMessage(res, 502, daemonUnreachableMessage(options.upstreamSocketPath));
-      }
-      res.destroy();
-    });
-  });
-  server.on("connection", (socket: Socket) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-  });
-  server.on("upgrade", (req: IncomingMessage, socket: Socket, head: Buffer) => {
-    sockets.add(socket);
-    socket.once("close", () => sockets.delete(socket));
-    void handleUpgrade(req, socket, head, options).catch((error: unknown) => {
-      logWarning(options, `hijack handling failed: ${describeError(error)}`);
-      socket.destroy();
-    });
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(options.socketPath, resolve);
-  });
-  await chmod(options.socketPath, PROXY_SOCKET_MODE).catch(() => undefined);
-  return {
-    socketPath: options.socketPath,
-    close: async () => {
-      for (const socket of sockets) {
-        socket.destroy();
-      }
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    },
-  };
+/** Response headers without hop-by-hop headers; a ping advertises the capped version and the legacy builder. */
+export function responseHeaders(headers: IncomingHttpHeaders, exchange: Exchange): OutgoingHttpHeaders {
+  const result: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value !== undefined && !HOP_BY_HOP_HEADERS.includes(name)) result[name] = value;
+  }
+  if (exchange.decision.route === "ping") {
+    result["api-version"] = advertisedApiVersion(exchange.daemonApiVersion);
+    result["builder-version"] = "1";
+  }
+  return result;
 }
 
-interface Resolution {
-  readonly forwardInputPath: string;
-  readonly resolvedNetworkName: string | null;
-}
-
-/** Resolves one path ref upstream; relays upstream status when the ref does not resolve. */
-async function resolveRequestRef(
-  res: ServerResponse,
-  ref: ResolvedRouteRef,
-  originalPath: string,
-  options: DockerProxyOptions,
-): Promise<Resolution | null> {
-  let inspected: { readonly status: number; readonly json: unknown; readonly text: string };
-  try {
-    const upstreamPath =
-      ref.kind === "container"
-        ? `/v${PINNED_API_VERSION}/containers/${encodeURIComponent(ref.ref)}/json`
-        : ref.kind === "network"
-          ? `/v${PINNED_API_VERSION}/networks/${encodeURIComponent(ref.ref)}`
-          : `/v${PINNED_API_VERSION}/volumes/${encodeURIComponent(ref.ref)}`;
-    inspected = await upstreamJsonRequest(options.upstreamSocketPath, "GET", upstreamPath);
-  } catch (error) {
-    if (error instanceof UpstreamUnavailableError) {
-      sendMessage(res, 502, daemonUnreachableMessage(options.upstreamSocketPath));
-      return null;
-    }
-    throw error;
-  }
-  if (inspected.status < 200 || inspected.status >= 300 || !isRecord(inspected.json)) {
-    relayText(res, inspected.status === 0 ? 502 : inspected.status, inspected.text);
-    return null;
-  }
-  const json = inspected.json;
-  if (ref.kind === "volume") {
-    const name = typeof json["Name"] === "string" ? json["Name"] : ref.ref;
-    return {
-      forwardInputPath: rewriteRefSegment(originalPath, name),
-      resolvedNetworkName: null,
-    };
-  }
-  const id = typeof json["Id"] === "string" ? json["Id"] : null;
-  if (id === null) {
-    relayText(res, 502, daemonUnreachableMessage(options.upstreamSocketPath));
-    return null;
-  }
-  return {
-    forwardInputPath: rewriteRefSegment(originalPath, id),
-    resolvedNetworkName:
-      ref.kind === "network" && typeof json["Name"] === "string" ? json["Name"] : null,
-  };
-}
-
-async function handleRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  options: DockerProxyOptions,
-): Promise<void> {
-  const method = req.method ?? "GET";
-  const url = new URL(req.url ?? "/", "http://docker");
-  const originalPath = url.pathname;
-  const handling = dockerBodyHandling(method, originalPath);
-
-  let bodyText: string | null = null;
-  if (handling === "checked-json") {
-    let bodyBuffer: Buffer;
-    try {
-      bodyBuffer = await readCheckedBody(req);
-    } catch (error) {
-      if (error instanceof BodyTooLargeError) {
-        sendMessage(res, 400, "nono-paseo: request body exceeds the 1 MiB checked-body limit");
-        return;
-      }
-      throw error;
-    }
-    bodyText = bodyBuffer.length === 0 ? null : bodyBuffer.toString("utf8");
-  } else if (handling === "no-body") {
-    req.resume();
-  }
-
-  const ref = routeRefForResolution(method, originalPath);
-  let decisionInputPath = originalPath;
-  let resolvedNetworkName: string | null = null;
-  if (ref !== null) {
-    const resolution = await resolveRequestRef(res, ref, originalPath, options);
-    if (resolution === null) {
-      return;
-    }
-    decisionInputPath = resolution.forwardInputPath;
-    resolvedNetworkName = resolution.resolvedNetworkName;
-  }
-
-  const decision = decideDockerRequest(
-    {
-      method,
-      path: decisionInputPath,
-      query: url.searchParams,
-      body: bodyText,
-      contentType: typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : null,
-      resolvedNetworkName,
-    } satisfies DockerRequestInput,
-    options.ownership,
-  );
-  if (decision.outcome === "deny") {
-    if (handling === "stream-through") req.resume();
-    sendMessage(res, 403, `nono-paseo: ${decision.reason}`);
-    return;
-  }
-  if (decision.outcome === "bad-request") {
-    sendMessage(res, 400, `nono-paseo: ${decision.reason}`);
-    return;
-  }
-
-  await forwardRequest(req, res, decision, handling, options);
-}
-
-async function forwardRequest(
-  req: IncomingMessage,
-  res: ServerResponse,
-  decision: Extract<PolicyDecision, { outcome: "allow" }>,
-  handling: ReturnType<typeof dockerBodyHandling>,
-  options: DockerProxyOptions,
-): Promise<void> {
-  const queryString = decision.forwardQuery.toString();
-  const forwardPath = queryString === "" ? decision.forwardPath : `${decision.forwardPath}?${queryString}`;
-  const headers: Record<string, string | string[]> = {};
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (HOP_BY_HOP_HEADERS.has(name) || name === "host" || name === "content-length" || value === undefined) {
-      continue;
-    }
-    headers[name] = value;
-  }
-  if (decision.forwardBody !== null) {
-    headers["content-length"] = String(Buffer.byteLength(decision.forwardBody, "utf8"));
-  }
-  const upstreamReq = httpRequest({
-    socketPath: options.upstreamSocketPath,
-    method: req.method ?? "GET",
-    path: forwardPath,
-    headers,
-  });
-  upstreamReq.on("error", (error: Error) => {
-    if (!res.headersSent) {
-      sendMessage(res, 502, daemonUnreachableMessage(options.upstreamSocketPath, error));
-    } else {
-      res.destroy(error);
-    }
-  });
-  let buffered = BUFFERED_ROUTES.has(decision.route);
-  if (decision.route === "owned-container" || decision.route === "owned-network" || decision.route === "owned-volume") {
-    buffered = buffered || req.method === "DELETE";
-  }
-  if (decision.route === "owned-network" && req.method === "GET") {
-    buffered = true;
-  }
-
-  upstreamReq.on("upgrade", (_upRes, upSocket, _head) => {
-    // A request-event client that the daemon hijacks: answer 101 raw on the client socket.
-    const clientSocket = res.socket;
-    if (clientSocket === null) {
-      upSocket.destroy();
-      return;
-    }
-    clientSocket.write(
-      `HTTP/1.1 101 Switching Protocols\r\n${rawHeaders(_upRes.rawHeaders)}\r\n`,
-    );
-    upSocket.pipe(clientSocket);
-    clientSocket.pipe(upSocket);
-  });
-
-  upstreamReq.on("response", (upRes) => {
-    const status = upRes.statusCode ?? 502;
-    if (!buffered) {
-      res.writeHead(status, forwardHeaders(upRes.headers));
-      upRes.pipe(res);
-      return;
-    }
-    void collectResponse(upRes, res, status, decision, req.method ?? "GET", options).catch((error: unknown) => {
-      logWarning(options, `response handling failed: ${describeError(error)}`);
-      res.destroy();
-    });
-  });
-
-  if (decision.forwardBody !== null) {
-    upstreamReq.write(decision.forwardBody);
-    upstreamReq.end();
-  } else if (handling === "stream-through") {
-    req.pipe(upstreamReq);
-  } else {
-    upstreamReq.end();
-  }
-}
-
-async function collectResponse(
-  upRes: IncomingMessage,
-  res: ServerResponse,
-  status: number,
-  decision: Extract<PolicyDecision, { outcome: "allow" }>,
-  method: string,
-  options: DockerProxyOptions,
-): Promise<void> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of upRes) {
-    const buffer = chunk as Buffer;
-    total += buffer.length;
-    if (total > BUFFERED_RESPONSE_LIMIT_BYTES) {
-      throw new Error("upstream response too large to filter");
-    }
-    chunks.push(buffer);
-  }
-  let body = Buffer.concat(chunks);
-  const success = status >= 200 && status < 300;
-  if (success) {
-    body = await transformBufferedBody(body, decision, method, options);
-  }
-  const headers = forwardHeaders(upRes.headers);
-  headers["content-length"] = String(body.length);
-  res.writeHead(status, headers);
-  res.end(body);
-}
-
-async function transformBufferedBody(
-  body: Buffer,
-  decision: Extract<PolicyDecision, { outcome: "allow" }>,
-  method: string,
-  options: DockerProxyOptions,
-): Promise<Buffer> {
-  const record = options.ownership;
-  const text = body.toString("utf8");
-  let parsed: unknown;
-  try {
-    parsed = text === "" ? null : (JSON.parse(text) as unknown);
-  } catch {
-    parsed = null;
-  }
-  const segments = decision.forwardPath.split("/").filter((segment) => segment !== "");
-  const pathRef = segments[2] ?? "";
-  switch (decision.route) {
-    case "container-list": {
-      if (parsed === null) return body;
-      return jsonBuffer(filterContainerList(parsed, (id) => record.ownsContainerRef(id)));
-    }
-    case "network-list": {
-      if (parsed === null) return body;
-      return jsonBuffer(
-        filterNamedList(parsed, (row) => {
-          const id = typeof row["Id"] === "string" ? row["Id"] : "";
-          const name = typeof row["Name"] === "string" ? row["Name"] : "";
-          return (
-            record.ownsNetworkRef(id) ||
-            record.ownsNetworkRef(name) ||
-            (PREDEFINED_NETWORK_NAMES as readonly string[]).includes(name)
-          );
-        }),
-      );
-    }
-    case "volume-list": {
-      if (parsed === null) return body;
-      return jsonBuffer(
-        filterNamedList(parsed, (row) => typeof row["Name"] === "string" && record.ownsVolumeName(row["Name"])),
-      );
-    }
-    case "container-create": {
-      if (isRecord(parsed)) {
-        for (const name of decision.anonymousVolumes) {
-          await record.recordVolume(name);
-        }
-        const id = typeof parsed["Id"] === "string" ? parsed["Id"] : null;
-        if (id !== null) {
-          await record.recordContainer(id, await lookupContainerName(id, options));
-        }
-      }
-      return body;
-    }
-    case "network-create": {
-      if (isRecord(parsed) && typeof parsed["Id"] === "string" && typeof parsed["Name"] === "string") {
-        await record.recordNetwork(parsed["Id"], parsed["Name"]);
-      }
-      return body;
-    }
-    case "volume-create": {
-      if (isRecord(parsed) && typeof parsed["Name"] === "string") {
-        await record.recordVolume(parsed["Name"]);
-      }
-      return body;
-    }
+/** After a 2xx response: records created agent Docker resources and forgets removed ones. */
+export async function recordExchange(exchange: Exchange, status: number, body: unknown): Promise<void> {
+  if (status < 200 || status >= 300) return;
+  const { resources } = exchange;
+  const pathId = pathResourceId(exchange);
+  switch (exchange.decision.route) {
+    case "container-create":
+      return recordCreatedContainer(exchange, stringField(body, "Id"));
     case "exec-create": {
-      if (isRecord(parsed) && typeof parsed["Id"] === "string") {
-        record.recordExec(parsed["Id"], safeDecode(pathRef));
-      }
-      return body;
+      const execId = stringField(body, "Id");
+      if (execId !== null && pathId !== null) resources.addExec(execId, pathId);
+      return;
     }
-    case "owned-container": {
-      if (method === "DELETE") {
-        await record.forgetContainer(safeDecode(pathRef));
-      }
-      return body;
-    }
-    case "owned-network": {
-      if (method === "DELETE") {
-        await record.forgetNetwork(safeDecode(pathRef));
-        return body;
-      }
-      // Network inspect bodies carry a Containers map; connect/disconnect responses do not.
-      return isRecord(parsed) && "Containers" in parsed
-        ? jsonBuffer(filterNetworkInspect(parsed, (r) => record.ownsContainerRef(r)))
-        : body;
-    }
-    case "owned-volume": {
-      if (method === "DELETE") {
-        await record.forgetVolume(safeDecode(pathRef));
-      }
-      return body;
-    }
+    case "network-create":
+      return ifPresent(stringField(body, "Id"), (id) => resources.addNetwork(id));
+    case "volume-create":
+      return ifPresent(stringField(body, "Name"), (name) => resources.addVolume(name));
+    case "container-remove":
+      return ifPresent(pathId, (id) => resources.removeContainer(id));
+    case "network-remove":
+      return ifPresent(pathId, (id) => resources.removeNetwork(id));
+    case "volume-remove":
+      return ifPresent(pathId, (name) => resources.removeVolume(name));
+    default:
+      return;
+  }
+}
+
+/** The body to send back: listings filtered, `/version` capped, other bodies unchanged. */
+export function responseBody(exchange: Exchange, body: unknown): unknown {
+  const { resources } = exchange;
+  switch (exchange.decision.route) {
+    case "container-list":
+      return filterContainerList(body, resources);
+    case "network-list":
+      return filterNetworkList(body, resources);
+    case "network-inspect":
+      return filterNetworkInspect(body, resources);
+    case "volume-list":
+      return filterVolumeList(body, resources);
+    case "version":
+      return isJsonObject(body) ? { ...body, ApiVersion: advertisedApiVersion(exchange.daemonApiVersion) } : body;
     default:
       return body;
   }
 }
 
-async function lookupContainerName(id: string, options: DockerProxyOptions): Promise<string | null> {
-  try {
-    const inspected = await upstreamJsonRequest(
-      options.upstreamSocketPath,
-      "GET",
-      `/v${PINNED_API_VERSION}/containers/${encodeURIComponent(id)}/json`,
-    );
-    if (isRecord(inspected.json) && typeof inspected.json["Name"] === "string") {
-      return inspected.json["Name"].replace(/^\//, "");
-    }
-  } catch (error) {
-    logWarning(options, `could not inspect created container ${id}: ${describeError(error)}`);
-  }
-  return null;
+async function recordCreatedContainer(exchange: Exchange, id: string | null): Promise<void> {
+  if (id === null) return;
+  await exchange.resources.addContainer(id);
+  for (const name of exchange.decision.anonymousVolumes) await exchange.resources.addVolume(name);
 }
 
-async function handleUpgrade(
-  req: IncomingMessage,
-  socket: Socket,
-  head: Buffer,
-  options: DockerProxyOptions,
-): Promise<void> {
+/** The full ID (container, network) or name (volume) the request path names, or `null`. */
+function pathResourceId(exchange: Exchange): string | null {
+  const reference = exchange.prepared.route.reference;
+  if (reference === null) return null;
+  if (reference.type === "container") return exchange.resolved.containerId(reference.value);
+  if (reference.type === "network") return exchange.resolved.network(reference.value)?.id ?? null;
+  return reference.value;
+}
+
+async function ifPresent(value: string | null, action: (value: string) => Promise<void>): Promise<void> {
+  if (value !== null) await action(value);
+}
+
+function stringField(body: unknown, field: string): string | null {
+  return isJsonObject(body) && typeof body[field] === "string" ? body[field] : null;
+}
+```
+
+- [ ] **Step 7: Write the proxy**
+
+Create `src/runtime-security/container-access/proxy.ts`:
+
+```ts
+import { chmod, mkdir, rm } from "node:fs/promises";
+import {
+  createServer,
+  request as httpRequest,
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import type { Socket } from "node:net";
+import { dirname } from "node:path";
+import type { Duplex } from "node:stream";
+import type { AgentDockerResources } from "./agent-docker-resources.ts";
+import type { AllowedDecision, DockerDecision } from "./decisions.ts";
+import { decideDockerRequest, isDecision, MAX_CHECKED_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
+import {
+  HOP_BY_HOP_HEADERS,
+  isBufferedRoute,
+  recordExchange,
+  responseBody,
+  responseHeaders,
+  type Exchange,
+} from "./proxy-responses.ts";
+import { resolveReferences } from "./reference-resolution.ts";
+import { matchRoute, splitApiPath, type BodyHandling } from "./routes.ts";
+import { collectBody, describeError, parseJsonOrNull, readDaemonApiVersion } from "./upstream.ts";
+
+const PROXY_DIRECTORY_MODE = 0o700;
+const PROXY_SOCKET_MODE = 0o600;
+const BUFFERED_RESPONSE_LIMIT_BYTES = 32 * 1_048_576;
+const REFUSAL_STATUS = { deny: 403, "bad-request": 400, "not-found": 404 } as const;
+
+export interface DockerProxyOptions {
+  /** Unix socket the sandboxed Docker client connects to. */
+  readonly socketPath: string;
+  /** The host's Docker daemon socket. */
+  readonly upstreamSocketPath: string;
+  /** The agent's Docker resources; the proxy records and forgets resources in it. */
+  readonly resources: AgentDockerResources;
+  readonly onWarning?: (message: string) => void;
+}
+
+export interface DockerProxyHandle {
+  readonly socketPath: string;
+  /** Stops listening and ends open connections. Safe to call more than once. */
+  close(): Promise<void>;
+}
+
+interface ProxyState {
+  readonly upstreamSocketPath: string;
+  readonly resources: AgentDockerResources;
+  readonly daemonApiVersion: () => Promise<string | null>;
+  readonly warn: (message: string) => void;
+}
+
+interface IncomingDockerRequest {
+  readonly method: string;
+  readonly url: URL;
+  readonly bodyText: string | null;
+}
+
+interface Reply {
+  readonly kind: "reply";
+  readonly status: number;
+  readonly message: string;
+}
+
+type Handling = Reply | { readonly kind: "forward"; readonly exchange: Exchange };
+
+/** Starts the agent's Docker proxy; replaces a stale socket file and makes the socket private. */
+export async function startDockerProxy(options: DockerProxyOptions): Promise<DockerProxyHandle> {
+  await mkdir(dirname(options.socketPath), { recursive: true, mode: PROXY_DIRECTORY_MODE });
+  await rm(options.socketPath, { force: true });
+  const proxy = proxyState(options);
+  const sockets = new Set<Duplex>();
+  const server = createServer((req, res) => {
+    handleRequest(req, res, proxy).catch((error: unknown) => failRequest(res, proxy, error));
+  });
+  server.on("connection", (socket: Socket) => track(sockets, socket));
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    track(sockets, socket);
+    handleUpgrade(req, socket, head, proxy).catch((error: unknown) => failUpgrade(socket, proxy, error));
+  });
+  await listen(server, options.socketPath);
+  await chmod(options.socketPath, PROXY_SOCKET_MODE);
+  return { socketPath: options.socketPath, close: () => closeServer(server, sockets) };
+}
+
+function proxyState(options: DockerProxyOptions): ProxyState {
+  let known: string | null = null;
+  return {
+    upstreamSocketPath: options.upstreamSocketPath,
+    resources: options.resources,
+    daemonApiVersion: async () => {
+      known ??= await readDaemonApiVersion(options.upstreamSocketPath);
+      return known;
+    },
+    warn: (message) => options.onWarning?.(`nono-paseo: ${message}`),
+  };
+}
+
+/** Steps 2–4: daemon version, preparation, name resolution, and the policy decision. */
+async function decideIncoming(incoming: IncomingDockerRequest, proxy: ProxyState): Promise<Handling> {
+  const daemonApiVersion = await proxy.daemonApiVersion();
+  if (daemonApiVersion === null) return unreachable(proxy);
+  const prepared = prepareDockerRequest({
+    method: incoming.method,
+    path: incoming.url.pathname,
+    query: incoming.url.searchParams,
+    body: incoming.bodyText,
+    daemonApiVersion,
+  });
+  if (isDecision(prepared)) return refusal(prepared);
+  const resolution = await resolveReferences(proxy.upstreamSocketPath, prepared.references);
+  if (!resolution.reachable) return unreachable(proxy);
+  const decision = decideDockerRequest(prepared, proxy.resources, resolution.resolved);
+  if (decision.outcome !== "allow") return refusal(decision);
+  const exchange = { prepared, decision, resolved: resolution.resolved, resources: proxy.resources, daemonApiVersion };
+  return { kind: "forward", exchange };
+}
+
+async function handleRequest(req: IncomingMessage, res: ServerResponse, proxy: ProxyState): Promise<void> {
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", "http://docker");
-  const contentLength = Number.parseInt(req.headers["content-length"] ?? "0", 10) || 0;
-  const { body, early } = await readUpgradePrefix(socket, head, contentLength);
-  const bodyText = body.length === 0 ? null : body.toString("utf8");
-
-  const ref = routeRefForResolution(method, url.pathname);
-  let decisionInputPath = url.pathname;
-  let resolvedNetworkName: string | null = null;
-  if (ref !== null) {
-    let inspected: { readonly status: number; readonly json: unknown; readonly text: string };
-    try {
-      const upstreamPath =
-        ref.kind === "container"
-          ? `/v${PINNED_API_VERSION}/containers/${encodeURIComponent(ref.ref)}/json`
-          : ref.kind === "network"
-            ? `/v${PINNED_API_VERSION}/networks/${encodeURIComponent(ref.ref)}`
-            : `/v${PINNED_API_VERSION}/volumes/${encodeURIComponent(ref.ref)}`;
-      inspected = await upstreamJsonRequest(options.upstreamSocketPath, "GET", upstreamPath);
-    } catch (error) {
-      if (error instanceof UpstreamUnavailableError) {
-        writeRawMessage(socket, 502, daemonUnreachableMessage(options.upstreamSocketPath));
-        return;
-      }
-      throw error;
-    }
-    if (inspected.status < 200 || inspected.status >= 300 || !isRecord(inspected.json)) {
-      writeRawMessage(socket, inspected.status === 0 ? 502 : inspected.status, inspected.text);
-      return;
-    }
-    if (ref.kind === "volume") {
-      const name = typeof inspected.json["Name"] === "string" ? inspected.json["Name"] : ref.ref;
-      decisionInputPath = rewriteRefSegment(url.pathname, name);
-    } else {
-      const id = typeof inspected.json["Id"] === "string" ? inspected.json["Id"] : null;
-      if (id === null) {
-        writeRawMessage(socket, 502, daemonUnreachableMessage(options.upstreamSocketPath));
-        return;
-      }
-      decisionInputPath = rewriteRefSegment(url.pathname, id);
-      resolvedNetworkName =
-        ref.kind === "network" && typeof inspected.json["Name"] === "string"
-          ? inspected.json["Name"]
-          : null;
-    }
+  const bodyHandling = bodyHandlingOf(method, url);
+  let bodyText: string | null = null;
+  if (bodyHandling === "checked-json") {
+    bodyText = await readCheckedBody(req);
+    if (bodyText === null) return sendReply(res, { kind: "reply", status: 400, message: "nono-paseo: request body exceeds the 1 MiB checked-body limit" });
+  } else if (bodyHandling === "none") {
+    req.resume();
   }
-
-  const decision = decideDockerRequest(
-    {
-      method,
-      path: decisionInputPath,
-      query: url.searchParams,
-      body: bodyText,
-      contentType: typeof req.headers["content-type"] === "string" ? req.headers["content-type"] : null,
-      resolvedNetworkName,
-    } satisfies DockerRequestInput,
-    options.ownership,
-  );
-  if (decision.outcome !== "allow") {
-    const status = decision.outcome === "deny" ? 403 : 400;
-    writeRawMessage(socket, status, `nono-paseo: ${decision.reason}`);
-    return;
-  }
-
-  const queryString = decision.forwardQuery.toString();
-  const headers: Record<string, string | string[]> = {};
-  for (const [name, value] of Object.entries(req.headers)) {
-    if (name === "host" || name === "content-length" || value === undefined) continue;
-    headers[name] = value;
-  }
-  if (decision.forwardBody !== null) {
-    headers["content-length"] = String(Buffer.byteLength(decision.forwardBody, "utf8"));
-  }
-  const upstreamReq = httpRequest({
-    socketPath: options.upstreamSocketPath,
-    method,
-    path: queryString === "" ? decision.forwardPath : `${decision.forwardPath}?${queryString}`,
-    headers,
-    setHost: false,
-  });
-  upstreamReq.on("error", (error: Error) => {
-    logWarning(options, `upstream hijack failed: ${error.message}`);
-    socket.destroy();
-  });
-  upstreamReq.on("upgrade", (_upRes, upSocket) => {
-    socket.write(`HTTP/1.1 101 Switching Protocols\r\n${rawHeaders(_upRes.rawHeaders)}\r\n`);
-    if (early.length > 0) {
-      upSocket.write(early);
-    }
-    socket.pipe(upSocket);
-    upSocket.pipe(socket);
-    upSocket.once("error", () => socket.destroy());
-    socket.once("error", () => upSocket.destroy());
-  });
-  upstreamReq.on("response", (upRes) => {
-    const chunks: Buffer[] = [];
-    upRes.on("data", (chunk: Buffer) => chunks.push(chunk));
-    upRes.on("end", () => {
-      const status = upRes.statusCode ?? 502;
-      const reason = upRes.statusMessage ?? "";
-      socket.end(
-        `HTTP/1.1 ${status} ${reason}\r\n${rawHeaders(upRes.rawHeaders)}${Buffer.concat(chunks).toString("utf8")}`,
-      );
-    });
-  });
-  if (decision.forwardBody !== null) {
-    upstreamReq.write(decision.forwardBody);
-  }
-  upstreamReq.end();
+  const handling = await decideIncoming({ method, url, bodyText: bodyText === "" ? null : bodyText }, proxy);
+  if (handling.kind === "forward") return forward(req, res, handling.exchange, bodyHandling, proxy);
+  if (bodyHandling === "stream") req.resume();
+  sendReply(res, handling);
 }
 
-class BodyTooLargeError extends Error {}
-
-async function readCheckedBody(req: IncomingMessage): Promise<Buffer> {
+/** Reads a checked-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
+async function readCheckedBody(req: IncomingMessage): Promise<string | null> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buffer = chunk as Buffer;
     total += buffer.length;
-    if (total > MAX_CHECKED_BODY_BYTES) {
-      req.resume();
-      throw new BodyTooLargeError("checked body too large");
-    }
-    chunks.push(buffer);
+    if (total <= MAX_CHECKED_BODY_BYTES) chunks.push(buffer);
   }
-  return Buffer.concat(chunks);
+  return total > MAX_CHECKED_BODY_BYTES ? null : Buffer.concat(chunks).toString("utf8");
 }
 
-async function readUpgradePrefix(
-  socket: Socket,
-  head: Buffer,
-  contentLength: number,
-): Promise<{ readonly body: Buffer; readonly early: Buffer }> {
-  if (head.length >= contentLength) {
-    return {
-      body: head.subarray(0, contentLength),
-      early: head.subarray(contentLength),
-    };
+function forward(req: IncomingMessage, res: ServerResponse, exchange: Exchange, bodyHandling: BodyHandling, proxy: ProxyState): void {
+  const upstream = httpRequest({
+    socketPath: proxy.upstreamSocketPath,
+    method: exchange.prepared.method,
+    path: forwardTarget(exchange.decision),
+    headers: forwardRequestHeaders(req.headers, exchange.decision, { upgrade: false, streamBody: bodyHandling === "stream" }),
+  });
+  upstream.on("error", (error) => failRequest(res, proxy, error));
+  upstream.on("response", (upstreamResponse) => {
+    relayResponse(upstreamResponse, res, exchange).catch((error: unknown) => failRequest(res, proxy, error));
+  });
+  if (exchange.decision.forwardBody !== null) upstream.end(exchange.decision.forwardBody);
+  else if (bodyHandling === "stream") req.pipe(upstream);
+  else upstream.end();
+}
+
+/** Step 5: buffered routes are recorded and filtered before the reply; others are piped. */
+async function relayResponse(upstreamResponse: IncomingMessage, res: ServerResponse, exchange: Exchange): Promise<void> {
+  const status = upstreamResponse.statusCode ?? 502;
+  const headers = responseHeaders(upstreamResponse.headers, exchange);
+  if (!isBufferedRoute(exchange.decision.route)) {
+    res.writeHead(status, headers);
+    upstreamResponse.pipe(res);
+    return;
   }
+  const text = await collectBody(upstreamResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+  const json = parseJsonOrNull(text);
+  await recordExchange(exchange, status, json);
+  const body = json === null ? text : JSON.stringify(responseBody(exchange, json));
+  res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body, "utf8") });
+  res.end(body);
+}
+
+/** Step 6: an upgrade request is decided like any other; only an allowed one reaches the daemon. */
+async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, proxy: ProxyState): Promise<void> {
+  const method = req.method ?? "GET";
+  const url = new URL(req.url ?? "/", "http://docker");
+  const length = bodyHandlingOf(method, url) === "checked-json" ? Number(req.headers["content-length"] ?? "0") : 0;
+  if (!Number.isSafeInteger(length) || length < 0 || length > MAX_CHECKED_BODY_BYTES) {
+    return writeRawReply(socket, 400, JSON.stringify({ message: "nono-paseo: invalid request body length" }));
+  }
+  const { body, rest } = await readExactly(socket, head, length);
+  const handling = await decideIncoming({ method, url, bodyText: body.length === 0 ? null : body.toString("utf8") }, proxy);
+  if (handling.kind === "reply") return writeRawReply(socket, handling.status, JSON.stringify({ message: handling.message }));
+  pipeUpgrade(req, socket, rest, handling.exchange, proxy);
+}
+
+function pipeUpgrade(req: IncomingMessage, socket: Duplex, early: Buffer, exchange: Exchange, proxy: ProxyState): void {
+  const upstream = httpRequest({
+    socketPath: proxy.upstreamSocketPath,
+    method: exchange.prepared.method,
+    path: forwardTarget(exchange.decision),
+    headers: forwardRequestHeaders(req.headers, exchange.decision, { upgrade: true, streamBody: false }),
+  });
+  upstream.on("upgrade", (upstreamResponse: IncomingMessage, upstreamSocket: Duplex, upstreamHead: Buffer) => {
+    socket.write(rawResponseHead(upstreamResponse));
+    if (upstreamHead.length > 0) socket.write(upstreamHead);
+    if (early.length > 0) upstreamSocket.write(early);
+    socket.pipe(upstreamSocket);
+    upstreamSocket.pipe(socket);
+    socket.on("close", () => upstreamSocket.destroy());
+    upstreamSocket.on("close", () => socket.destroy());
+  });
+  upstream.on("response", (upstreamResponse) => {
+    collectBody(upstreamResponse, BUFFERED_RESPONSE_LIMIT_BYTES).then(
+      (text) => writeRawReply(socket, upstreamResponse.statusCode ?? 502, text),
+      (error: unknown) => failUpgrade(socket, proxy, error),
+    );
+  });
+  upstream.on("error", (error) => failUpgrade(socket, proxy, error));
+  upstream.end(exchange.decision.forwardBody ?? undefined);
+}
+
+/** Reads `length` body bytes that follow an upgrade request's headers; returns them and any bytes after. */
+async function readExactly(socket: Duplex, head: Buffer, length: number): Promise<{ body: Buffer; rest: Buffer }> {
   const chunks: Buffer[] = [head];
   let total = head.length;
-  socket.resume();
-  await new Promise<void>((resolve, reject) => {
-    const onData = (chunk: Buffer) => {
-      chunks.push(chunk);
-      total += chunk.length;
-      if (total >= contentLength) {
-        socket.removeListener("data", onData);
-        socket.pause();
-        resolve();
-      }
-    };
-    socket.once("error", reject);
-    socket.once("close", () => {
-      socket.removeListener("data", onData);
-      resolve();
-    });
-    socket.on("data", onData);
-  });
+  while (total < length) {
+    const chunk = await nextChunk(socket);
+    if (chunk === null) break;
+    chunks.push(chunk);
+    total += chunk.length;
+  }
   const combined = Buffer.concat(chunks);
-  return {
-    body: combined.subarray(0, contentLength),
-    early: combined.subarray(contentLength),
-  };
+  return { body: combined.subarray(0, length), rest: combined.subarray(length) };
 }
 
-function rewriteRefSegment(path: string, resolvedId: string): string {
-  const parts = path.split("/");
-  const offset = /^\/v\d+\.\d+\//.test(path) ? 3 : 2;
-  parts[offset] = encodeURIComponent(resolvedId);
-  return parts.join("/");
+function nextChunk(socket: Duplex): Promise<Buffer | null> {
+  return new Promise((resolve) => {
+    const onData = (chunk: Buffer): void => finish(chunk);
+    const onEnd = (): void => finish(null);
+    const finish = (chunk: Buffer | null): void => {
+      socket.off("data", onData);
+      socket.off("end", onEnd);
+      socket.off("close", onEnd);
+      socket.pause();
+      resolve(chunk);
+    };
+    socket.on("data", onData);
+    socket.once("end", onEnd);
+    socket.once("close", onEnd);
+    socket.resume();
+  });
 }
 
-function forwardHeaders(
-  headers: IncomingMessage["headers"],
-): Record<string, string | string[]> {
-  const result: Record<string, string | string[]> = {};
+function bodyHandlingOf(method: string, url: URL): BodyHandling {
+  const path = splitApiPath(url.pathname);
+  return "problem" in path ? "none" : (matchRoute(method, path.segments)?.bodyHandling ?? "none");
+}
+
+function forwardTarget(decision: AllowedDecision): string {
+  const query = decision.forwardQuery.toString();
+  return query === "" ? decision.forwardPath : `${decision.forwardPath}?${query}`;
+}
+
+function forwardRequestHeaders(
+  headers: IncomingHttpHeaders,
+  decision: AllowedDecision,
+  options: { readonly upgrade: boolean; readonly streamBody: boolean },
+): OutgoingHttpHeaders {
+  const forwarded: OutgoingHttpHeaders = {};
   for (const [name, value] of Object.entries(headers)) {
-    if (HOP_BY_HOP_HEADERS.has(name) || name === "content-length" || value === undefined) {
-      continue;
-    }
-    result[name] = value;
+    if (value === undefined || name === "host" || HOP_BY_HOP_HEADERS.includes(name)) continue;
+    if (name === "content-length" && !options.streamBody) continue;
+    forwarded[name] = value;
   }
-  return result;
+  if (decision.forwardBody !== null) forwarded["content-length"] = Buffer.byteLength(decision.forwardBody, "utf8");
+  if (options.upgrade) {
+    forwarded["connection"] = "Upgrade";
+    forwarded["upgrade"] = typeof headers.upgrade === "string" ? headers.upgrade : "tcp";
+  }
+  return forwarded;
 }
 
-function rawHeaders(raw: readonly string[]): string {
-  let result = "";
-  for (let index = 0; index + 1 < raw.length; index += 2) {
-    result += `${raw[index]}: ${raw[index + 1]}\r\n`;
+function refusal(decision: DockerDecision): Reply {
+  if (decision.outcome === "allow") {
+    return { kind: "reply", status: 500, message: "nono-paseo: request was allowed before its names were resolved" };
   }
-  return result;
+  return { kind: "reply", status: REFUSAL_STATUS[decision.outcome], message: `nono-paseo: ${decision.reason}` };
 }
 
-function sendMessage(res: ServerResponse, status: number, message: string): void {
-  const body = JSON.stringify({ message });
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(body, "utf8"),
-  });
+function unreachable(proxy: ProxyState): Reply {
+  return { kind: "reply", status: 502, message: `nono-paseo: Docker daemon unreachable at ${proxy.upstreamSocketPath}` };
+}
+
+function sendReply(res: ServerResponse, reply: Reply): void {
+  const body = JSON.stringify({ message: reply.message });
+  res.writeHead(reply.status, { "content-type": "application/json", "content-length": Buffer.byteLength(body, "utf8") });
   res.end(body);
 }
 
-function relayText(res: ServerResponse, status: number, text: string): void {
-  const body = text === "" ? JSON.stringify({ message: "nono-paseo: upstream error" }) : text;
-  res.writeHead(status, {
-    "content-type": "application/json",
-    "content-length": Buffer.byteLength(body, "utf8"),
-  });
-  res.end(body);
+function failRequest(res: ServerResponse, proxy: ProxyState, error: unknown): void {
+  proxy.warn(`Docker proxy request failed: ${describeError(error)}`);
+  if (res.headersSent) res.destroy();
+  else sendReply(res, unreachable(proxy));
 }
 
-function writeRawMessage(socket: Socket, status: number, message: string): void {
-  const reason = status === 403 ? "Forbidden" : status === 400 ? "Bad Request" : "Bad Gateway";
-  const body = JSON.stringify({ message });
+function failUpgrade(socket: Duplex, proxy: ProxyState, error: unknown): void {
+  proxy.warn(`Docker proxy stream failed: ${describeError(error)}`);
+  socket.destroy();
+}
+
+function writeRawReply(socket: Duplex, status: number, body: string): void {
+  const reason = STATUS_CODES[status] ?? "";
   socket.end(
     `HTTP/1.1 ${status} ${reason}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body, "utf8")}\r\nConnection: close\r\n\r\n${body}`,
   );
 }
 
-function daemonUnreachableMessage(socketPath: string, cause?: unknown): string {
-  const suffix = cause === undefined ? "" : `: ${describeError(cause)}`;
-  return `nono-paseo: Docker daemon unreachable at ${socketPath}${suffix}`;
-}
-
-function jsonBuffer(value: unknown): Buffer {
-  return Buffer.from(JSON.stringify(value), "utf8");
-}
-
-function safeDecode(segment: string): string {
-  try {
-    return decodeURIComponent(segment);
-  } catch {
-    return segment;
+function rawResponseHead(response: IncomingMessage): string {
+  let head = `HTTP/1.1 ${response.statusCode ?? 101} ${response.statusMessage ?? ""}\r\n`;
+  for (let index = 0; index + 1 < response.rawHeaders.length; index += 2) {
+    head += `${response.rawHeaders[index]}: ${response.rawHeaders[index + 1]}\r\n`;
   }
+  return `${head}\r\n`;
 }
 
-function logWarning(options: DockerProxyOptions, message: string): void {
-  options.onWarning?.(`nono-paseo: ${message}`);
+function track(sockets: Set<Duplex>, socket: Duplex): void {
+  sockets.add(socket);
+  socket.once("close", () => sockets.delete(socket));
 }
 
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function listen(server: Server, socketPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+async function closeServer(server: Server, sockets: Set<Duplex>): Promise<void> {
+  for (const socket of sockets) socket.destroy();
+  if (!server.listening) return;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
 }
 ```
 
-Behavior notes the implementer must preserve:
-- `forwardRequest` decides buffering before any response is sent; streamed routes (pull progress,
-  logs, build, stats, events) pipe chunk-by-chunk.
-- Delete-recording happens inside `transformBufferedBody` only on 2xx (`success` gate in
-  `collectResponse`), so a failed upstream delete keeps the object recorded.
-- `collectResponse`'s `for await` over `upRes` requires the response to flow; do not add
-  `upRes.resume()` delays.
-
-- [ ] **Step 5: Run the tests and typecheck**
+- [ ] **Step 8: Run the tests and typecheck**
 
 Run: `node --test test/runtime-security/container-access/proxy.test.ts`
-Expected: PASS (9 tests).
+Expected: PASS (18 tests).
+
+Run: `node --test test/runtime-security/container-access/*.test.ts`
+Expected: PASS (all container access tests, including tasks 01–04).
 
 Run: `pnpm run typecheck`
 Expected: PASS.
 
-If the hijack tests fail because the fake upstream's `upgrade` handling and Node's client
-`upgrade` event disagree on header casing, adjust only the test fake (echo format), never the
-proxy's 101 construction: the proxy must relay the upstream `rawHeaders` unchanged after the
-status line.
-
-- [ ] **Step 6: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
-git add src/runtime-security/container-access/proxy.ts src/runtime-security/container-access/upstream.ts test/runtime-security/container-access/proxy.test.ts
-git commit -m "feat: add filtering Docker proxy"
+git add src/runtime-security/container-access/upstream.ts src/runtime-security/container-access/reference-resolution.ts src/runtime-security/container-access/proxy-responses.ts src/runtime-security/container-access/proxy.ts test/runtime-security/container-access/fake-docker-daemon.ts test/runtime-security/container-access/proxy.test.ts
+git commit -m "feat: proxy sandboxed Docker requests through the agent's policy"
 ```
