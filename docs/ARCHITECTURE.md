@@ -11,7 +11,7 @@ context](contexts/runtime-security/CONTEXT.md).
 |---|---|
 | Paseo | Workspaces and agent identity, provider selection, the hook, server and process lifecycle, plugin enable/disable |
 | nono | Pack download and installation, profile resolution, pack preparation, OS enforcement |
-| nono-paseo | Selecting covered openings, supplying the workspace scope and OpenCode runtime directory, checking prerequisites, pulling the missing official pack once, refusing inconsistent launches |
+| nono-paseo | Selecting covered openings, supplying the workspace scope, OpenCode runtime directory, and linked-worktree git directories (read-only), checking prerequisites, pulling the missing official pack once, refusing inconsistent launches |
 
 ## Hook boundary
 
