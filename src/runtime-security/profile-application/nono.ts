@@ -18,6 +18,11 @@ export interface BuildNonoLaunchCommandInput {
   readonly scope: DirectoryPath;
   /** Paseo's OpenCode runtime directory, which receives read access only. */
   readonly openCodeRuntimeDirectory: DirectoryPath;
+  /**
+   * Git directories outside the scope, which receive read access only. Omitted or empty means
+   * no git grants, producing exactly the vector without them.
+   */
+  readonly gitReadDirectories?: readonly DirectoryPath[];
 }
 
 /** Inputs for building a nono launch command. */
@@ -47,7 +52,8 @@ let packPull: Promise<void> | undefined;
  * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, and remains bounded by the Paseo hook budget.
+ * each as one literal argument, plus a read-only grant for each git directory, and remains
+ * bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
@@ -61,7 +67,7 @@ export async function buildNonoLaunchCommand(
 
 function buildNonoArguments(
   executable: string,
-  { scope, openCodeRuntimeDirectory }: BuildNonoLaunchCommandInput,
+  { scope, openCodeRuntimeDirectory, gitReadDirectories = [] }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
   return [
     executable,
@@ -77,6 +83,7 @@ function buildNonoArguments(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
+    ...gitReadDirectories.flatMap((directory) => ["--read", directory]),
     "--",
   ];
 }
