@@ -5,7 +5,7 @@
 # command therefore materializes the home-directory payload from /opt before the daemon starts.
 # BuildKit preserves the payload directly; keeping both paths identical makes the image work with
 # either builder.
-FROM ghcr.io/getpaseo/paseo:0.18.2@sha256:7cdb7a514f5b6036e0a2bab64caa8e114d303469286c68b3ea1ca4eb5ccf8348 AS paseo
+FROM ghcr.io/getpaseo/paseo:0.21.1@sha256:240bf45867d4f94c58b5aa1293b0199fa5c86cdcb4686d6803a423bd97e2cd2c AS paseo
 
 FROM ghcr.io/nolabs-ai/nono:0.83.0@sha256:e5d5b91dc7a7ade7d413b72cb3d93d69d8a2f0d19610d339895343b3663b510d AS nono
 
