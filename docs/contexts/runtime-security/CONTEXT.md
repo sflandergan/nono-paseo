@@ -50,3 +50,20 @@ The selection and maintenance of nono policies and their resource-access rules.
 Authentication to approved external systems without exposing real credential material to
 the agent.
 _Avoid_: Credential mediation
+
+**Docker access**:
+An agent's mediated use of the host's Docker daemon from inside its sandbox.
+_Avoid_: Docker socket access, Docker-in-sandbox
+
+**Docker proxy**:
+The per-agent mediator, outside the sandbox, through which all of an agent's Docker access passes.
+_Avoid_: Socket proxy, Docker gateway
+
+**Owned object**:
+A container, exec, network, or volume created through an agent's Docker proxy; it belongs to that
+agent across openings until the agent is archived.
+_Avoid_: Labelled container, agent container
+
+**Host bind mount**:
+A container mount whose source is a host filesystem path.
+_Avoid_: Volume, when a host path is meant
