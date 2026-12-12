@@ -24,7 +24,19 @@ import {
   decideImageTag,
   decideRegistryLogin,
 } from "./general-rules.ts";
-import { containerCreateReferences } from "./references.ts";
+import { containerCreateReferences, networkConnectReferences } from "./references.ts";
+import {
+  decideContainerOperation,
+  decideContainerUpdate,
+  decideEvents,
+  decideExecOperation,
+  decideExecStart,
+  decideNetworkConnect,
+  decideNetworkDisconnect,
+  decideNetworkInspect,
+  decideNetworkRemove,
+  decideVolumeOperation,
+} from "./resource-rules.ts";
 import { matchRoute, splitApiPath, type RouteKind, type RouteMatch } from "./routes.ts";
 
 /** Maximum byte size of a checked JSON request body. */
@@ -62,6 +74,22 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
   "exec-create": decideExecCreate,
   "network-create": decideNetworkCreate,
   "volume-create": decideVolumeCreate,
+  "container-list": allowAsRequested,
+  "container-operation": decideContainerOperation,
+  "container-archive-upload": decideContainerOperation,
+  "container-update": decideContainerUpdate,
+  "container-remove": decideContainerOperation,
+  "exec-start": decideExecStart,
+  "exec-operation": decideExecOperation,
+  "network-list": allowAsRequested,
+  "network-inspect": decideNetworkInspect,
+  "network-remove": decideNetworkRemove,
+  "network-connect": decideNetworkConnect,
+  "network-disconnect": decideNetworkDisconnect,
+  "volume-list": allowAsRequested,
+  "volume-inspect": decideVolumeOperation,
+  "volume-remove": decideVolumeOperation,
+  events: decideEvents,
 };
 
 /**
@@ -140,13 +168,16 @@ function collectReferences(route: RouteMatch, body: Record<string, unknown> | nu
   };
 }
 
-/** Names used in a request's query or body, by route kind. Tasks 03–04 add cases. */
+/** Names used in a request's query or body, by route kind. */
 function bodyReferences(kind: RouteKind, body: Record<string, unknown> | null, query: URLSearchParams): ReferenceSet {
   switch (kind) {
     case "build":
       return buildReferences(query);
     case "container-create":
       return containerCreateReferences(body);
+    case "network-connect":
+    case "network-disconnect":
+      return networkConnectReferences(body);
     default:
       return NO_REFERENCES;
   }
