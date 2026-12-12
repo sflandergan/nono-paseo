@@ -1,0 +1,319 @@
+import { chmod, mkdir, rm } from "node:fs/promises";
+import {
+  createServer,
+  request as httpRequest,
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type OutgoingHttpHeaders,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import type { Socket } from "node:net";
+import { dirname } from "node:path";
+import type { Duplex } from "node:stream";
+import type { AgentDockerResources } from "./agent-docker-resources.ts";
+import type { AllowedDecision, DockerDecision } from "./decisions.ts";
+import { decideDockerRequest, isDecision, MAX_CHECKED_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
+import {
+  HOP_BY_HOP_HEADERS,
+  isBufferedRoute,
+  recordExchange,
+  responseBody,
+  responseHeaders,
+  type Exchange,
+} from "./proxy-responses.ts";
+import { resolveReferences } from "./reference-resolution.ts";
+import { matchRoute, splitApiPath, type BodyHandling } from "./routes.ts";
+import { collectBody, describeError, parseJsonOrNull, readDaemonApiVersion } from "./upstream.ts";
+
+const PROXY_DIRECTORY_MODE = 0o700;
+const PROXY_SOCKET_MODE = 0o600;
+const BUFFERED_RESPONSE_LIMIT_BYTES = 32 * 1_048_576;
+const REFUSAL_STATUS = { deny: 403, "bad-request": 400, "not-found": 404 } as const;
+
+export interface DockerProxyOptions {
+  /** Unix socket the sandboxed Docker client connects to. */
+  readonly socketPath: string;
+  /** The host's Docker daemon socket. */
+  readonly upstreamSocketPath: string;
+  /** The agent's Docker resources; the proxy records and forgets resources in it. */
+  readonly resources: AgentDockerResources;
+  readonly onWarning?: (message: string) => void;
+}
+
+export interface DockerProxyHandle {
+  readonly socketPath: string;
+  /** Stops listening and ends open connections. Safe to call more than once. */
+  close(): Promise<void>;
+}
+
+interface ProxyState {
+  readonly upstreamSocketPath: string;
+  readonly resources: AgentDockerResources;
+  readonly daemonApiVersion: () => Promise<string | null>;
+  readonly warn: (message: string) => void;
+}
+
+interface IncomingDockerRequest {
+  readonly method: string;
+  readonly url: URL;
+  readonly bodyText: string | null;
+}
+
+interface Reply {
+  readonly kind: "reply";
+  readonly status: number;
+  readonly message: string;
+}
+
+type Handling = Reply | { readonly kind: "forward"; readonly exchange: Exchange };
+
+/** Starts the agent's Docker proxy; replaces a stale socket file and makes the socket private. */
+export async function startDockerProxy(options: DockerProxyOptions): Promise<DockerProxyHandle> {
+  await mkdir(dirname(options.socketPath), { recursive: true, mode: PROXY_DIRECTORY_MODE });
+  await rm(options.socketPath, { force: true });
+  const proxy = proxyState(options);
+  const sockets = new Set<Duplex>();
+  const server = createServer((req, res) => {
+    handleRequest(req, res, proxy).catch((error: unknown) => failRequest(res, proxy, error));
+  });
+  server.on("connection", (socket: Socket) => track(sockets, socket));
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    track(sockets, socket);
+    handleUpgrade(req, socket, head, proxy).catch((error: unknown) => failUpgrade(socket, proxy, error));
+  });
+  await listen(server, options.socketPath);
+  await chmod(options.socketPath, PROXY_SOCKET_MODE);
+  return { socketPath: options.socketPath, close: () => closeServer(server, sockets) };
+}
+
+function proxyState(options: DockerProxyOptions): ProxyState {
+  let known: string | null = null;
+  return {
+    upstreamSocketPath: options.upstreamSocketPath,
+    resources: options.resources,
+    daemonApiVersion: async () => {
+      known ??= await readDaemonApiVersion(options.upstreamSocketPath);
+      return known;
+    },
+    warn: (message) => options.onWarning?.(`nono-paseo: ${message}`),
+  };
+}
+
+/** Steps 2–4: daemon version, preparation, name resolution, and the policy decision. */
+async function decideIncoming(incoming: IncomingDockerRequest, proxy: ProxyState): Promise<Handling> {
+  const daemonApiVersion = await proxy.daemonApiVersion();
+  if (daemonApiVersion === null) return unreachable(proxy);
+  const prepared = prepareDockerRequest({
+    method: incoming.method,
+    path: incoming.url.pathname,
+    query: incoming.url.searchParams,
+    body: incoming.bodyText,
+    daemonApiVersion,
+  });
+  if (isDecision(prepared)) return refusal(prepared);
+  const resolution = await resolveReferences(proxy.upstreamSocketPath, prepared.references);
+  if (!resolution.reachable) return unreachable(proxy);
+  const decision = decideDockerRequest(prepared, proxy.resources, resolution.resolved);
+  if (decision.outcome !== "allow") return refusal(decision);
+  const exchange = { prepared, decision, resolved: resolution.resolved, resources: proxy.resources, daemonApiVersion };
+  return { kind: "forward", exchange };
+}
+
+async function handleRequest(req: IncomingMessage, res: ServerResponse, proxy: ProxyState): Promise<void> {
+  const method = req.method ?? "GET";
+  const url = new URL(req.url ?? "/", "http://docker");
+  const bodyHandling = bodyHandlingOf(method, url);
+  let bodyText: string | null = null;
+  if (bodyHandling === "checked-json") {
+    bodyText = await readCheckedBody(req);
+    if (bodyText === null) return sendReply(res, { kind: "reply", status: 400, message: "nono-paseo: request body exceeds the 1 MiB checked-body limit" });
+  } else if (bodyHandling === "none") {
+    req.resume();
+  }
+  const handling = await decideIncoming({ method, url, bodyText: bodyText === "" ? null : bodyText }, proxy);
+  if (handling.kind === "forward") return forward(req, res, handling.exchange, bodyHandling, proxy);
+  if (bodyHandling === "stream") req.resume();
+  sendReply(res, handling);
+}
+
+/** Reads a checked-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
+async function readCheckedBody(req: IncomingMessage): Promise<string | null> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = chunk as Buffer;
+    total += buffer.length;
+    if (total <= MAX_CHECKED_BODY_BYTES) chunks.push(buffer);
+  }
+  return total > MAX_CHECKED_BODY_BYTES ? null : Buffer.concat(chunks).toString("utf8");
+}
+
+function forward(req: IncomingMessage, res: ServerResponse, exchange: Exchange, bodyHandling: BodyHandling, proxy: ProxyState): void {
+  const upstream = httpRequest({
+    socketPath: proxy.upstreamSocketPath,
+    method: exchange.prepared.method,
+    path: forwardTarget(exchange.decision),
+    headers: forwardRequestHeaders(req.headers, exchange.decision, { upgrade: false, streamBody: bodyHandling === "stream" }),
+  });
+  upstream.on("error", (error) => failRequest(res, proxy, error));
+  upstream.on("response", (upstreamResponse) => {
+    relayResponse(upstreamResponse, res, exchange).catch((error: unknown) => failRequest(res, proxy, error));
+  });
+  if (exchange.decision.forwardBody !== null) upstream.end(exchange.decision.forwardBody);
+  else if (bodyHandling === "stream") req.pipe(upstream);
+  else upstream.end();
+}
+
+/** Step 5: buffered routes are recorded and filtered before the reply; others are piped. */
+async function relayResponse(upstreamResponse: IncomingMessage, res: ServerResponse, exchange: Exchange): Promise<void> {
+  const status = upstreamResponse.statusCode ?? 502;
+  const headers = responseHeaders(upstreamResponse.headers, exchange);
+  if (!isBufferedRoute(exchange.decision.route)) {
+    res.writeHead(status, headers);
+    upstreamResponse.pipe(res);
+    return;
+  }
+  const text = await collectBody(upstreamResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+  const json = parseJsonOrNull(text);
+  await recordExchange(exchange, status, json);
+  const body = json === null ? text : JSON.stringify(responseBody(exchange, json));
+  res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body, "utf8") });
+  res.end(body);
+}
+
+/** Step 6: an upgrade request is decided like any other; only an allowed one reaches the daemon. */
+async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, proxy: ProxyState): Promise<void> {
+  const method = req.method ?? "GET";
+  const url = new URL(req.url ?? "/", "http://docker");
+  let bodyText: string | null = null;
+  if (bodyHandlingOf(method, url) === "checked-json") {
+    bodyText = await readCheckedBody(req);
+    if (bodyText === null) {
+      return writeRawReply(socket, 400, JSON.stringify({ message: "nono-paseo: request body exceeds the 1 MiB checked-body limit" }));
+    }
+  }
+  const handling = await decideIncoming({ method, url, bodyText: bodyText === "" ? null : bodyText }, proxy);
+  if (handling.kind === "reply") return writeRawReply(socket, handling.status, JSON.stringify({ message: handling.message }));
+  pipeUpgrade(req, socket, head, handling.exchange, proxy);
+}
+
+function pipeUpgrade(req: IncomingMessage, socket: Duplex, early: Buffer, exchange: Exchange, proxy: ProxyState): void {
+  const upstream = httpRequest({
+    socketPath: proxy.upstreamSocketPath,
+    method: exchange.prepared.method,
+    path: forwardTarget(exchange.decision),
+    headers: forwardRequestHeaders(req.headers, exchange.decision, { upgrade: true, streamBody: false }),
+  });
+  upstream.on("upgrade", (upstreamResponse: IncomingMessage, upstreamSocket: Duplex, upstreamHead: Buffer) => {
+    socket.write(rawResponseHead(upstreamResponse));
+    if (upstreamHead.length > 0) socket.write(upstreamHead);
+    if (early.length > 0) upstreamSocket.write(early);
+    socket.pipe(upstreamSocket);
+    upstreamSocket.pipe(socket);
+    socket.on("close", () => upstreamSocket.destroy());
+    upstreamSocket.on("close", () => socket.destroy());
+  });
+  upstream.on("response", (upstreamResponse) => {
+    collectBody(upstreamResponse, BUFFERED_RESPONSE_LIMIT_BYTES).then(
+      (text) => writeRawReply(socket, upstreamResponse.statusCode ?? 502, text),
+      (error: unknown) => failUpgrade(socket, proxy, error),
+    );
+  });
+  upstream.on("error", (error) => failUpgrade(socket, proxy, error));
+  upstream.end(exchange.decision.forwardBody ?? undefined);
+}
+
+function bodyHandlingOf(method: string, url: URL): BodyHandling {
+  const path = splitApiPath(url.pathname);
+  return "problem" in path ? "none" : (matchRoute(method, path.segments)?.bodyHandling ?? "none");
+}
+
+function forwardTarget(decision: AllowedDecision): string {
+  const query = decision.forwardQuery.toString();
+  return query === "" ? decision.forwardPath : `${decision.forwardPath}?${query}`;
+}
+
+function forwardRequestHeaders(
+  headers: IncomingHttpHeaders,
+  decision: AllowedDecision,
+  options: { readonly upgrade: boolean; readonly streamBody: boolean },
+): OutgoingHttpHeaders {
+  const forwarded: OutgoingHttpHeaders = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined || name === "host" || HOP_BY_HOP_HEADERS.includes(name)) continue;
+    if (name === "content-length" && !options.streamBody) continue;
+    forwarded[name] = value;
+  }
+  if (decision.forwardBody !== null) forwarded["content-length"] = Buffer.byteLength(decision.forwardBody, "utf8");
+  if (options.upgrade) {
+    forwarded["connection"] = "Upgrade";
+    forwarded["upgrade"] = typeof headers.upgrade === "string" ? headers.upgrade : "tcp";
+  }
+  return forwarded;
+}
+
+function refusal(decision: DockerDecision): Reply {
+  if (decision.outcome === "allow") {
+    return { kind: "reply", status: 500, message: "nono-paseo: request was allowed before its names were resolved" };
+  }
+  return { kind: "reply", status: REFUSAL_STATUS[decision.outcome], message: `nono-paseo: ${decision.reason}` };
+}
+
+function unreachable(proxy: ProxyState): Reply {
+  return { kind: "reply", status: 502, message: `nono-paseo: Docker daemon unreachable at ${proxy.upstreamSocketPath}` };
+}
+
+function sendReply(res: ServerResponse, reply: Reply): void {
+  const body = JSON.stringify({ message: reply.message });
+  res.writeHead(reply.status, { "content-type": "application/json", "content-length": Buffer.byteLength(body, "utf8") });
+  res.end(body);
+}
+
+function failRequest(res: ServerResponse, proxy: ProxyState, error: unknown): void {
+  proxy.warn(`Docker proxy request failed: ${describeError(error)}`);
+  if (res.headersSent) res.destroy();
+  else sendReply(res, unreachable(proxy));
+}
+
+function failUpgrade(socket: Duplex, proxy: ProxyState, error: unknown): void {
+  proxy.warn(`Docker proxy stream failed: ${describeError(error)}`);
+  socket.destroy();
+}
+
+function writeRawReply(socket: Duplex, status: number, body: string): void {
+  const reason = STATUS_CODES[status] ?? "";
+  socket.end(
+    `HTTP/1.1 ${status} ${reason}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body, "utf8")}\r\nConnection: close\r\n\r\n${body}`,
+  );
+}
+
+function rawResponseHead(response: IncomingMessage): string {
+  let head = `HTTP/1.1 ${response.statusCode ?? 101} ${response.statusMessage ?? ""}\r\n`;
+  for (let index = 0; index + 1 < response.rawHeaders.length; index += 2) {
+    head += `${response.rawHeaders[index]}: ${response.rawHeaders[index + 1]}\r\n`;
+  }
+  return `${head}\r\n`;
+}
+
+function track(sockets: Set<Duplex>, socket: Duplex): void {
+  sockets.add(socket);
+  socket.once("close", () => sockets.delete(socket));
+}
+
+function listen(server: Server, socketPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
+}
+
+async function closeServer(server: Server, sockets: Set<Duplex>): Promise<void> {
+  for (const socket of sockets) socket.destroy();
+  if (!server.listening) return;
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+}

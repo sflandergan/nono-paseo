@@ -1,0 +1,148 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { join } from "node:path";
+import type { Duplex } from "node:stream";
+
+/** A request that reached the daemon on a versioned path, as the proxy forwards it. */
+export interface ForwardedRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly body: string;
+}
+
+/**
+ * An in-process stand-in for the Docker daemon on a unix socket. Name lookups and pings arrive on
+ * unversioned paths and are not listed in `forwarded`; requests the proxy forwards carry `/vX.Y`.
+ */
+export interface FakeDockerDaemon {
+  readonly socketPath: string;
+  readonly forwarded: ForwardedRequest[];
+  /** Every request the daemon received, versioned or not. */
+  readonly received: ForwardedRequest[];
+  readonly upgrades: ForwardedRequest[];
+  /** The API version the daemon reports from `/_ping` and `/version`. */
+  apiVersion: string;
+  /** The status a container create answers with. */
+  createStatus: number;
+  /** The status a volume remove answers with. */
+  volumeRemoveStatus: number;
+  addContainer(name: string, id: string): void;
+  hasContainer(id: string): boolean;
+  close(): Promise<void>;
+}
+
+interface FakeContainer {
+  readonly id: string;
+  readonly name: string;
+}
+
+export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
+
+export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
+  const containers = new Map<string, FakeContainer>();
+  const upgraded = new Set<Duplex>();
+  const server = createServer((req, res) => {
+    void readText(req).then((body) => answer(daemon, containers, req, res, body));
+  });
+  const daemon: FakeDockerDaemon = {
+    socketPath: join(directory, "docker.sock"),
+    forwarded: [],
+    received: [],
+    upgrades: [],
+    apiVersion: "1.56",
+    createStatus: 201,
+    volumeRemoveStatus: 204,
+    addContainer: (name, id) => {
+      containers.set(name, { id, name });
+      containers.set(id, { id, name });
+    },
+    hasContainer: (id) => containers.has(id),
+    close: async () => {
+      for (const socket of upgraded) socket.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    upgraded.add(socket);
+    daemon.upgrades.push({ method: req.method ?? "", path: req.url ?? "", body: head.toString("utf8") });
+    socket.write("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
+    socket.on("data", (chunk: Buffer) => socket.write(chunk));
+  });
+  server.listen(daemon.socketPath);
+  await once(server, "listening");
+  return daemon;
+}
+
+/** Answers the few daemon routes the proxy tests use; `:ref` stands for the second path segment. */
+function answer(
+  daemon: FakeDockerDaemon,
+  containers: Map<string, FakeContainer>,
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: string,
+): void {
+  const url = new URL(req.url ?? "/", "http://docker");
+  const versioned = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname);
+  daemon.received.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+  if (versioned !== null) daemon.forwarded.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+  const path = versioned === null ? url.pathname : url.pathname.slice(versioned[0].length);
+  const [, first = "", reference = "", action = ""] = path.split("/");
+  const container = containers.get(decodeURIComponent(reference));
+  switch (`${req.method} ${first}${reference === "" ? "" : "/:ref"}${action === "" ? "" : `/${action}`}`) {
+    case "GET _ping":
+    case "HEAD _ping":
+      return reply(res, 200, "OK", { "Api-Version": daemon.apiVersion, "Builder-Version": "2" });
+    case "GET version":
+      return reply(res, 200, { ApiVersion: daemon.apiVersion, MinAPIVersion: "1.24", Version: "29.0.0" });
+    case "GET containers/:ref": // GET /containers/json lists all containers
+      return reply(res, 200, [...new Set(containers.values())].map(listRow));
+    case "POST containers/:ref": // POST /containers/create
+      return createContainer(daemon, url, res);
+    case "GET containers/:ref/json":
+      return container === undefined ? reply(res, 404, { message: "No such container" }) : reply(res, 200, { Id: container.id, Name: `/${container.name}` });
+    case "DELETE containers/:ref":
+      return removeContainer(containers, container, res);
+    case "POST containers/:ref/exec":
+      return reply(res, 201, { Id: randomBytes(32).toString("hex") });
+    case "GET networks/:ref":
+      return reference === "bridge" || reference === BRIDGE_NETWORK.Id ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} }) : reply(res, 404, { message: "network not found" });
+    case "DELETE networks/:ref":
+      return reply(res, 204, "");
+    case "DELETE volumes/:ref":
+      return reply(res, daemon.volumeRemoveStatus, daemon.volumeRemoveStatus === 204 ? "" : { message: "volume is in use" });
+    default:
+      return reply(res, 404, { message: "page not found" });
+  }
+}
+
+function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse): void {
+  if (daemon.createStatus !== 201) return reply(res, daemon.createStatus, { message: "create failed" });
+  const id = randomBytes(32).toString("hex");
+  daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
+  reply(res, 201, { Id: id, Warnings: [] });
+}
+
+function removeContainer(containers: Map<string, FakeContainer>, container: FakeContainer | undefined, res: ServerResponse): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  containers.delete(container.id);
+  containers.delete(container.name);
+  reply(res, 204, "");
+}
+
+function listRow(container: FakeContainer): Record<string, unknown> {
+  return { Id: container.id, Names: [`/${container.name}`], Image: "alpine", State: "running", Status: "Up", Ports: [], Mounts: [{ Source: "/secret" }] };
+}
+
+function reply(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), ...headers });
+  res.end(text);
+}
+
+async function readText(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}
