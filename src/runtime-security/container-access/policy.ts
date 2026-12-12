@@ -11,6 +11,7 @@ import {
   type ResolvedReferences,
   type RouteRule,
 } from "./decisions.ts";
+import { decideContainerCreate, decideExecCreate, decideNetworkCreate, decideVolumeCreate } from "./create-rules.ts";
 import { compareApiVersions, lowerApiVersion, REVIEWED_DOCKER_API_VERSION } from "./docker-api-version.ts";
 import {
   allowAsRequested,
@@ -23,6 +24,7 @@ import {
   decideImageTag,
   decideRegistryLogin,
 } from "./general-rules.ts";
+import { containerCreateReferences } from "./references.ts";
 import { matchRoute, splitApiPath, type RouteKind, type RouteMatch } from "./routes.ts";
 
 /** Maximum byte size of a checked JSON request body. */
@@ -56,6 +58,10 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
   "image-load": decideImageLoad,
   "image-save": decideImageSave,
   build: decideBuild,
+  "container-create": decideContainerCreate,
+  "exec-create": decideExecCreate,
+  "network-create": decideNetworkCreate,
+  "volume-create": decideVolumeCreate,
 };
 
 /**
@@ -139,6 +145,8 @@ function bodyReferences(kind: RouteKind, body: Record<string, unknown> | null, q
   switch (kind) {
     case "build":
       return buildReferences(query);
+    case "container-create":
+      return containerCreateReferences(body);
     default:
       return NO_REFERENCES;
   }
