@@ -7,32 +7,30 @@ import {
   resolveDirectoryPath,
 } from "./directory-path.ts";
 
-/** Files that discovery reads or checks inside a scope or a git directory. */
+/** Files that discovery reads or checks inside a worktree directory or a git directory. */
 type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
 
 /** Folders that discovery checks inside a git directory or git common directory. */
 type GitFolderName = "objects" | "refs" | "worktrees";
 
 /**
- * Resolves the git directories a linked-worktree scope needs read-only access to.
+ * Resolves the git directories a linked worktree needs read-only access to.
  *
- * The scope's `.git` file is repo-controlled input, and the sandboxed agent can write it, so it
- * is not trusted on its own. A directory is returned only when `.git` is a plain file (not a
- * symbolic link), the git directory it names records this scope's `.git` as its owner in its
- * `gitdir` file, and both directories have the structure git creates: `HEAD` in the git
- * directory; `objects/` and `refs/` in the git common directory; the git directory directly
- * under the common directory's `worktrees/` folder, or the git directory itself holding
- * `objects/` and `refs/` when there is no `commondir` file. Any malformed or missing input,
- * failed check, or IO error yields no directories. Degraded discovery never refuses the launch:
- * the caller proceeds with today's launch vector. Returned directories are canonical, unique,
- * in git-directory then git-common-directory order, and outside the scope; a directory already
- * inside the scope needs no extra grant.
+ * The worktree's `.git` file is repository-controlled input, and the sandboxed agent can write it,
+ * so it is not trusted on its own. A directory is returned only when `.git` is a plain file (not a
+ * symbolic link), the git directory it names links back to the worktree, and both directories have
+ * the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git common
+ * directory; the git directory directly under the common directory's `worktrees/` folder, or the
+ * git directory itself holding `objects/` and `refs/` when there is no `commondir` file. Any
+ * malformed or missing input, failed check, or IO error yields no directories instead of an error.
+ * Returned directories are canonical, unique, in git-directory then git-common-directory order, and
+ * outside `worktreeDirectory`; a directory already inside it is omitted.
  */
 export async function resolveGitReadDirectories(
-  scope: DirectoryPath,
+  worktreeDirectory: DirectoryPath,
 ): Promise<readonly DirectoryPath[]> {
   try {
-    return await discoverGitReadDirectories(scope);
+    return await discoverGitReadDirectories(worktreeDirectory);
   } catch {
     // Discovery problems are never launch failures: doubt resolves to no grant.
     return [];
@@ -40,43 +38,48 @@ export async function resolveGitReadDirectories(
 }
 
 async function discoverGitReadDirectories(
-  scope: DirectoryPath,
+  worktreeDirectory: DirectoryPath,
 ): Promise<readonly DirectoryPath[]> {
-  const gitDirectory = await resolveGitDirectory(scope);
+  const gitDirectory = await resolveGitDirectory(worktreeDirectory);
   if (gitDirectory === null) {
     return [];
   }
   if (!(await isPlainFile(gitDirectory, "HEAD"))) {
     return [];
   }
-  if (!(await namesWorkspaceAsOwner(scope, gitDirectory))) {
+  if (!(await linksBack(gitDirectory, worktreeDirectory))) {
     return [];
   }
   const gitCommonDirectory = await resolveGitCommonDirectory(gitDirectory);
   if (gitCommonDirectory === null) {
     return [];
   }
-  return outsideScope(scope, [gitDirectory, gitCommonDirectory]);
+  return distinctOutside(worktreeDirectory, [gitDirectory, gitCommonDirectory]);
 }
 
-async function resolveGitDirectory(scope: DirectoryPath): Promise<DirectoryPath | null> {
-  const firstLine = await readFirstLine(scope, ".git");
+async function resolveGitDirectory(worktreeDirectory: DirectoryPath): Promise<DirectoryPath | null> {
+  const firstLine = await readFirstLine(worktreeDirectory, ".git");
   if (firstLine === null || !firstLine.startsWith("gitdir:")) {
     return null;
   }
-  return resolvePointedDirectory(scope, firstLine.slice("gitdir:".length), "git directory");
+  return resolvePointedDirectory(
+    worktreeDirectory,
+    firstLine.slice("gitdir:".length),
+    "git directory",
+  );
 }
 
-async function namesWorkspaceAsOwner(
-  scope: DirectoryPath,
+/** True when the git directory's `gitdir` file holds the path back to this worktree's `.git` file. */
+async function linksBack(
   gitDirectory: DirectoryPath,
+  worktreeDirectory: DirectoryPath,
 ): Promise<boolean> {
   const pointer = (await readFirstLine(gitDirectory, "gitdir"))?.trim();
   if (pointer === undefined || pointer === "") {
     return false;
   }
   try {
-    return (await realpath(resolve(gitDirectory, pointer))) === fileIn(scope, ".git");
+    return (await realpath(resolve(gitDirectory, pointer))) === fileIn(worktreeDirectory, ".git");
   } catch {
     return false;
   }
@@ -138,21 +141,26 @@ async function readFirstLine(directory: DirectoryPath, name: GitFileName): Promi
   return firstLine.endsWith("\r") ? firstLine.slice(0, -1) : firstLine;
 }
 
-function outsideScope(
-  scope: DirectoryPath,
+/**
+ * Keeps the candidates that lie outside `worktreeDirectory`, dropping duplicates and any directory
+ * that is `worktreeDirectory` itself or beneath it. Order is preserved. Duplicates occur when the
+ * git directory is also the git common directory.
+ */
+function distinctOutside(
+  worktreeDirectory: DirectoryPath,
   candidates: readonly DirectoryPath[],
 ): readonly DirectoryPath[] {
-  const granted: DirectoryPath[] = [];
+  const outside: DirectoryPath[] = [];
   for (const candidate of candidates) {
-    if (granted.includes(candidate)) {
+    if (outside.includes(candidate)) {
       continue;
     }
-    if (isWithinDirectory({ scope, candidate })) {
+    if (isWithinDirectory({ scope: worktreeDirectory, candidate })) {
       continue;
     }
-    granted.push(candidate);
+    outside.push(candidate);
   }
-  return granted;
+  return outside;
 }
 
 function fileIn(directory: DirectoryPath, name: GitFileName): string {
@@ -172,7 +180,11 @@ async function isPlainFile(directory: DirectoryPath, name: GitFileName): Promise
   }
 }
 
-/** True for any entry, including a dangling symbolic link. */
+/**
+ * True for any entry, including a dangling symbolic link. Discovery uses it for `commondir`,
+ * whose presence selects the linked-worktree shape: a dangling link must count as present so that
+ * discovery grants nothing, instead of falling back to the shape without a `commondir` file.
+ */
 async function entryExists(directory: DirectoryPath, name: GitFileName): Promise<boolean> {
   try {
     await lstat(fileIn(directory, name));
