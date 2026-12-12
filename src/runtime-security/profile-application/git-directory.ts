@@ -79,7 +79,9 @@ async function linksBack(
     return false;
   }
   try {
-    return (await realpath(resolve(gitDirectory, pointer))) === fileIn(worktreeDirectory, ".git");
+    const resolvedPointerPath = resolve(gitDirectory, pointer);
+    const canonicalPointerPath = await realpath(resolvedPointerPath);
+    return canonicalPointerPath === fileIn(worktreeDirectory, ".git");
   } catch {
     return false;
   }
