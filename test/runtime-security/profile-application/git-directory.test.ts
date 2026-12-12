@@ -136,6 +136,12 @@ test("a linked worktree is granted its git directories", async (t) => {
           );
         },
       },
+      {
+        situation: "the git directory's path back to the worktree is relative",
+        arrange: async (fixture) => {
+          await writeFile(join(fixture.directory, "gitdir"), "../../../../agent/.git\n", "utf8");
+        },
+      },
     ],
     grantsBoth,
   );
@@ -155,6 +161,18 @@ test("git directories inside the workspace are not granted", async () => {
   await withFixture(async (fixture) => {
     assert.deepEqual(await resolveGitReadDirectories(fixture.scope), []);
   }, "inside scope");
+});
+
+test("only the git common directory is granted when the git directory is inside the workspace", async () => {
+  await withFixture(async (fixture) => {
+    const worktreesFolder = await resolveDirectoryPath(
+      join(fixture.commonDirectory, "worktrees"),
+      "workspace directory",
+    );
+    await linkWorktree(worktreesFolder, fixture.directory);
+
+    assert.deepEqual(await resolveGitReadDirectories(worktreesFolder), [fixture.commonDirectory]);
+  });
 });
 
 test("a .git that is not a plain file grants nothing", async (t) => {
@@ -296,6 +314,15 @@ test("a git directory lacking git's worktree structure grants nothing", async (t
         situation: "there is no commondir file and the git directory has no objects or refs",
         arrange: async (fixture) => {
           await rm(join(fixture.directory, "commondir"));
+        },
+      },
+      {
+        situation: "the commondir entry is a dangling symbolic link",
+        arrange: async (fixture) => {
+          await rm(join(fixture.directory, "commondir"));
+          await symlink(join(fixture.root, "missing-target"), join(fixture.directory, "commondir"));
+          await mkdir(join(fixture.directory, "objects"), { recursive: true });
+          await mkdir(join(fixture.directory, "refs"), { recursive: true });
         },
       },
     ],
