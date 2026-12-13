@@ -9,8 +9,16 @@ import test, { type TestContext } from "node:test";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import { agentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import {
+  createDockerDaemonClient,
+  type DockerDaemonClient,
+} from "../../../src/runtime-security/docker-access/docker-daemon-client.ts";
+import {
+  startDockerDaemonProxy,
+  type DockerDaemonProxy,
+} from "../../../src/runtime-security/docker-access/docker-daemon-proxy.ts";
 import { parseContainerId, type ContainerId } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
-import { startDockerProxy, type DockerProxyHandle } from "../../../src/runtime-security/docker-access/proxy.ts";
+import { unixSocketPath, type UnixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
@@ -19,7 +27,7 @@ const UPGRADE_HEADERS = "Connection: Upgrade\r\nUpgrade: tcp\r\n";
 
 interface ProxyFixture {
   readonly daemon: FakeDockerDaemon;
-  readonly proxy: DockerProxyHandle;
+  readonly proxy: DockerDaemonProxy;
   readonly resources: AgentDockerObjects;
 }
 
@@ -38,16 +46,25 @@ async function temporaryDirectory(t: TestContext, prefix: string): Promise<strin
   return directory;
 }
 
+function daemonClientFor(daemon: FakeDockerDaemon): DockerDaemonClient {
+  return createDockerDaemonClient(unixSocketPath(daemon.socketPath, "Docker daemon socket"));
+}
+
+function proxySocketPathIn(directory: string): UnixSocketPath {
+  return unixSocketPath(join(directory, "proxy", "agent.sock"), "Docker daemon proxy socket");
+}
+
 async function startFixture(t: TestContext): Promise<ProxyFixture> {
   const directory = await temporaryDirectory(t, "docker-proxy-");
   const daemon = await startFakeDockerDaemon(directory);
   daemon.addContainer("other-db", OTHER_CONTAINER_ID);
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
   const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
-  const proxy = await startDockerProxy({
-    socketPath: join(directory, "proxy", "agent.sock"),
-    upstreamSocketPath: daemon.socketPath,
-    resources,
+  const proxy = await startDockerDaemonProxy({
+    socketPath: proxySocketPathIn(directory),
+    daemon: daemonClientFor(daemon),
+    objects: resources,
+    logger: { warn: () => undefined },
   });
   t.after(async () => {
     await proxy.close();
@@ -246,13 +263,18 @@ test("a command in the agent's container streams both ways once it is allowed", 
 });
 
 test("an exec instance created before the plugin restarted can still be started", async (t) => {
-  const directory = await temporaryDirectory(t, "docker-proxy-restart-");
+  const directory = await temporaryDirectory(t, "docker-restart-");
   const daemon = await startFakeDockerDaemon(directory);
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
-  const socketPath = join(directory, "proxy", "agent.sock");
+  const socketPath = proxySocketPathIn(directory);
   const startProxy = async (): Promise<ProxyFixture> => {
     const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
-    const proxy = await startDockerProxy({ socketPath, upstreamSocketPath: daemon.socketPath, resources });
+    const proxy = await startDockerDaemonProxy({
+      socketPath,
+      daemon: daemonClientFor(daemon),
+      objects: resources,
+      logger: { warn: () => undefined },
+    });
     return { daemon, proxy, resources };
   };
   const first = await startProxy();
@@ -365,7 +387,12 @@ test("starting the proxy replaces a stale socket file and makes the socket priva
   await writeFile(socketPath, "stale");
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
   const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
-  const proxy = await startDockerProxy({ socketPath, upstreamSocketPath: join(directory, "missing.sock"), resources });
+  const proxy = await startDockerDaemonProxy({
+    socketPath: unixSocketPath(socketPath, "Docker daemon proxy socket"),
+    daemon: createDockerDaemonClient(unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket")),
+    objects: resources,
+    logger: { warn: () => undefined },
+  });
   t.after(() => proxy.close());
   const status = await stat(socketPath);
   assert.equal(status.isSocket(), true);

@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
+import { describeError } from "../docker-access/error-description.ts";
 
 declare const directoryPathBrand: unique symbol;
 
@@ -93,8 +94,4 @@ function isMissingPathError(error: unknown): boolean {
     return false;
   }
   return error.code === "ENOENT" || error.code === "ENOTDIR";
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

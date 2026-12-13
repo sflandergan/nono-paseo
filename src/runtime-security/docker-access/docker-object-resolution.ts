@@ -7,7 +7,7 @@ import {
   type NetworkId,
 } from "./docker-object-id.ts";
 import type { ContainerReference, NetworkReference } from "./docker-object-reference.ts";
-import { upstreamJsonRequest } from "./upstream.ts";
+import type { DockerDaemonClient } from "./docker-daemon-client.ts";
 
 /** A network as the daemon identifies it: its full ID and its name. */
 export interface NetworkIdentity {
@@ -57,24 +57,24 @@ export type DockerObjectResolution =
  * answer with `200` resolves to `null`.
  */
 export async function resolveDockerObjectReferences(
-  socketPath: string,
+  daemon: DockerDaemonClient,
   references: ReferenceSet,
 ): Promise<DockerObjectResolution> {
   const containers = new Map<ContainerReference, ContainerId | null>();
   const networks = new Map<NetworkReference, NetworkIdentity | null>();
   const execs = new Map<ExecId, ContainerId | null>();
   for (const reference of new Set(references.containers)) {
-    const result = await upstreamJsonRequest(socketPath, "GET", `/containers/${encodeURIComponent(reference)}/json`);
+    const result = await daemon.requestJson("GET", `/containers/${encodeURIComponent(reference)}/json`);
     if (!result.reachable) return result;
     containers.set(reference, result.status === 200 ? parseContainerId(stringField(result.json, "Id")) : null);
   }
   for (const reference of new Set(references.networks)) {
-    const result = await upstreamJsonRequest(socketPath, "GET", `/networks/${encodeURIComponent(reference)}`);
+    const result = await daemon.requestJson("GET", `/networks/${encodeURIComponent(reference)}`);
     if (!result.reachable) return result;
     networks.set(reference, result.status === 200 ? networkIdentity(result.json) : null);
   }
   for (const execId of new Set(references.execs)) {
-    const result = await upstreamJsonRequest(socketPath, "GET", `/exec/${encodeURIComponent(execId)}/json`);
+    const result = await daemon.requestJson("GET", `/exec/${encodeURIComponent(execId)}/json`);
     if (!result.reachable) return result;
     execs.set(execId, result.status === 200 ? parseContainerId(stringField(result.json, "ContainerID")) : null);
   }

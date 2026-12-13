@@ -1,4 +1,5 @@
 import { isAbsolute, join } from "node:path";
+import { describeError } from "../docker-access/error-description.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 
 const PASEO_HOME_VARIABLE = "PASEO_HOME";
@@ -84,8 +85,4 @@ async function resolveRuntimeDirectoryUnderHome(
     );
   }
   return openCodeRuntimeDirectory;
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

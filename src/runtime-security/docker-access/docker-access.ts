@@ -7,11 +7,12 @@ import { resolvePaseoHomeDirectory } from "../profile-application/opencode-runti
 import { agentDockerObjectsFiles, type AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
+import { createDockerDaemonClient, type DockerDaemonClient } from "./docker-daemon-client.ts";
+import { startDockerDaemonProxy, type DockerDaemonProxy } from "./docker-daemon-proxy.ts";
 import { resolveDockerEndpoint } from "./docker-endpoint.ts";
 import type { ContainerId, NetworkId } from "./docker-object-id.ts";
-import { startDockerProxy, type DockerProxyHandle } from "./proxy.ts";
+import { describeError } from "./error-description.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
-import { describeError, upstreamJsonRequest } from "./upstream.ts";
 import type { VolumeName } from "./volume-name.ts";
 
 const OPENCODE_PROVIDER = "opencode";
@@ -43,7 +44,7 @@ interface AccessState {
   readonly resolvePaseoHome: () => Promise<DirectoryPath>;
   readonly warn: (message: string) => void;
   /** Started or starting proxies by agent ID; `null` when the agent opened without Docker access. */
-  readonly proxies: Map<string, Promise<DockerProxyHandle | null>>;
+  readonly proxies: Map<string, Promise<DockerDaemonProxy | null>>;
   reportedUnavailable: boolean;
   sweep: Promise<void> | null;
   files: AgentDockerObjectsFiles | null;
@@ -113,14 +114,19 @@ async function ensureProxy(state: AccessState, agentId: string): Promise<string 
   return handle?.socketPath ?? null;
 }
 
-async function startProxy(state: AccessState, agentId: string): Promise<DockerProxyHandle | null> {
-  const upstreamSocketPath = await availableUpstream(state);
-  if (upstreamSocketPath === null) return null;
+async function startProxy(state: AccessState, agentId: string): Promise<DockerDaemonProxy | null> {
+  const daemonSocketPath = await availableUpstream(state);
+  if (daemonSocketPath === null) return null;
   try {
     const paseoHome = await state.resolvePaseoHome();
     const socketPath = dockerSocketPathForAgent(paseoHome, agentId);
     const objects = await filesFor(state, paseoHome).load(agentIdFrom(agentId));
-    return await startDockerProxy({ socketPath, upstreamSocketPath, resources: objects, onWarning: state.warn });
+    return await startDockerDaemonProxy({
+      socketPath,
+      daemon: createDockerDaemonClient(daemonSocketPath),
+      objects,
+      logger: { warn: state.warn },
+    });
   } catch (error) {
     state.warn(`nono-paseo: Docker proxy for agent "${agentId}" could not start (${describeError(error)}); opening without Docker access`);
     return null;
@@ -128,7 +134,7 @@ async function startProxy(state: AccessState, agentId: string): Promise<DockerPr
 }
 
 /** The usable daemon socket, or `null`; the reason for `null` is reported once per process. */
-async function availableUpstream(state: AccessState): Promise<string | null> {
+async function availableUpstream(state: AccessState): Promise<UnixSocketPath | null> {
   const endpoint = await resolveDockerEndpoint(state.env);
   if (endpoint.available) return endpoint.socketPath;
   if (!state.reportedUnavailable) {
@@ -154,17 +160,18 @@ async function stopAll(state: AccessState): Promise<void> {
  * networks, then volumes; deletes the file once nothing is left.
  */
 async function removeAgentObjects(state: AccessState, agentId: AgentId): Promise<void> {
-  const upstreamSocketPath = await availableUpstream(state);
-  if (upstreamSocketPath === null) return;
+  const daemonSocketPath = await availableUpstream(state);
+  if (daemonSocketPath === null) return;
+  const daemon = createDockerDaemonClient(daemonSocketPath);
   const files = filesFor(state, await state.resolvePaseoHome());
   const objects = await files.load(agentId);
-  await removeEach(state, upstreamSocketPath, objects.containers(), containerPath, (id) =>
+  await removeEach(state, daemon, objects.containers(), containerPath, (id) =>
     objects.remove({ kind: "container", id }),
   );
-  await removeEach(state, upstreamSocketPath, objects.networks(), networkPath, (id) =>
+  await removeEach(state, daemon, objects.networks(), networkPath, (id) =>
     objects.remove({ kind: "network", id }),
   );
-  await removeEach(state, upstreamSocketPath, objects.volumes(), volumePath, (name) =>
+  await removeEach(state, daemon, objects.volumes(), volumePath, (name) =>
     objects.remove({ kind: "volume", name }),
   );
   if (objects.containers().length + objects.networks().length + objects.volumes().length === 0) {
@@ -174,13 +181,13 @@ async function removeAgentObjects(state: AccessState, agentId: AgentId): Promise
 
 async function removeEach<Id>(
   state: AccessState,
-  socketPath: string,
+  daemon: DockerDaemonClient,
   ids: readonly Id[],
   pathOf: (id: Id) => string,
   remove: (id: Id) => Promise<void>,
 ): Promise<void> {
   for (const id of ids) {
-    if (await removeFromDaemon(state, socketPath, pathOf(id))) await remove(id);
+    if (await removeFromDaemon(state, daemon, pathOf(id))) await remove(id);
   }
 }
 
@@ -196,8 +203,8 @@ function volumePath(name: VolumeName): string {
   return `/volumes/${encodeURIComponent(name)}`;
 }
 
-async function removeFromDaemon(state: AccessState, socketPath: string, path: string): Promise<boolean> {
-  const result = await upstreamJsonRequest(socketPath, "DELETE", path);
+async function removeFromDaemon(state: AccessState, daemon: DockerDaemonClient, path: string): Promise<boolean> {
+  const result = await daemon.requestJson("DELETE", path);
   if (result.reachable && (result.status < 300 || result.status === 404)) return true;
   const cause = result.reachable ? `status ${result.status}` : result.reason;
   state.warn(`nono-paseo: removing the agent's Docker object ${path} failed (${cause}); it stays saved for the next plugin start`);
