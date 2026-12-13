@@ -20,13 +20,16 @@ audits do not apply to bundled shell or browser code.
 
 ## Domain language and structure
 
-- Use established domain terminology when an actual glossary exists. Name technical mechanics by
-  their effect. If a change needs a domain concept no glossary defines, request design or domain
-  clarification rather than inventing glossary authority.
-- Module, type, and exported function names use glossary terms. A technical mechanic named "by its
-  effect" states one concrete effect (`strict-json`, `unix-socket-path`). Vague collective nouns
-  (`rules`, `decisions`, `references`, `general`, `helpers`, `utils`, `common`, `misc`, `state`,
-  `handling`) are not effect names.
+- Name each module, type, and exported function after what it is:
+  - **Domain code** — anything modelling a concept the context glossary defines — uses that
+    glossary term (`AgentDockerObjects`, `docker-request-policy`). If the concept is not in the
+    glossary, request design or domain clarification instead of inventing a term.
+  - **Infrastructure code** — code with no domain meaning, such as parsing, transport,
+    persistence, or operating-system details — is named after the single job it does
+    (`strict-json`, `docker-daemon-client`, `unix-socket-path`).
+  - A name that only groups things without saying what they are (`rules`, `decisions`,
+    `references`, `general`, `helpers`, `utils`, `common`, `misc`, `state`, `handling`) fits
+    neither and is not allowed.
 - Organize modules around domain concepts (one aggregate or one kind of domain object per module),
   not around processing stages or mechanisms. All rules about one concept live with that concept.
 - Model identifiers and validated domain values as value objects: branded types created only by a
