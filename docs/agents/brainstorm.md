@@ -8,6 +8,7 @@
   terms
 - `docs/adr/index.md` for documented decisions
 - `docs/features/index.md` for implemented capabilities and the capability maps it links
+- `docs/CODING_GUIDELINES.md` for the domain-structure rules the spec's architecture must follow
 - Area docs listed below when the feature touches that area
 
 Ask for clarification before a concrete task depends on an architectural or domain decision the
