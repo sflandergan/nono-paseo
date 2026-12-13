@@ -1,10 +1,10 @@
-import { createHash } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { agentIdFrom } from "../agent-id.ts";
+import { agentPathKeyFor } from "./agent-path-key.ts";
 
 const RECORD_DIRECTORY_MODE = 0o700;
 const RECORD_FILE_MODE = 0o600;
-const AGENT_HASH_LENGTH = 16;
 
 /** Receives a human-readable warning about an agent Docker resource record. */
 export type RecordWarning = (message: string) => void;
@@ -63,15 +63,6 @@ interface StoredRecord {
 }
 
 /**
- * Returns a short, stable, file-name-safe hash of an agent ID. Agent IDs can be long or contain
- * characters unsafe in file names; the hash keeps per-agent socket paths under the 104-byte macOS
- * limit and names record files and generated volumes.
- */
-export function shortAgentHash(agentId: string): string {
-  return createHash("sha256").update(agentId, "utf8").digest("hex").slice(0, AGENT_HASH_LENGTH);
-}
-
-/**
  * Creates the store for records under `directory` (created mode 0700). Files are written
  * atomically (temporary file, then rename). An unreadable record loads as empty and is reported
  * once through `onWarning`, so ownership checks fail closed.
@@ -81,7 +72,8 @@ export function createAgentDockerResourceStore(
   onWarning: RecordWarning = () => undefined,
 ): AgentDockerResourceStore {
   const loaded = new Map<string, Promise<AgentDockerResources>>();
-  const recordPath = (agentId: string): string => join(directory, `${shortAgentHash(agentId)}.json`);
+  const recordPath = (agentId: string): string =>
+    join(directory, `${agentPathKeyFor(agentIdFrom(agentId))}.json`);
   return {
     load(agentId) {
       let pending = loaded.get(agentId);
@@ -148,7 +140,7 @@ function createAgentDockerResources(
     removeVolume: (name) => change(() => volumes.delete(name)),
     nextAnonymousVolumeName: () => {
       anonymousVolumeCount += 1;
-      return `nono-paseo-${shortAgentHash(stored.agentId)}-anon-${anonymousVolumeCount}`;
+      return `nono-paseo-${agentPathKeyFor(agentIdFrom(stored.agentId))}-anon-${anonymousVolumeCount}`;
     },
     containers: () => [...containers],
     networks: () => [...networks],

@@ -13,6 +13,7 @@ import type { Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 import type { AgentDockerResources } from "./agent-docker-resources.ts";
+import type { DockerApiVersion } from "./docker-api-version.ts";
 import type { AllowedDecision, DockerDecision } from "./decisions.ts";
 import { decideDockerRequest, isDecision, MAX_CHECKED_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
 import {
@@ -51,7 +52,7 @@ export interface DockerProxyHandle {
 interface ProxyState {
   readonly upstreamSocketPath: string;
   readonly resources: AgentDockerResources;
-  readonly daemonApiVersion: () => Promise<string | null>;
+  readonly daemonApiVersion: () => Promise<DockerApiVersion | null>;
   readonly warn: (message: string) => void;
 }
 
@@ -89,7 +90,7 @@ export async function startDockerProxy(options: DockerProxyOptions): Promise<Doc
 }
 
 function proxyState(options: DockerProxyOptions): ProxyState {
-  let known: string | null = null;
+  let known: DockerApiVersion | null = null;
   return {
     upstreamSocketPath: options.upstreamSocketPath,
     resources: options.resources,

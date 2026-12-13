@@ -1,5 +1,5 @@
 import { request, type IncomingHttpHeaders } from "node:http";
-import { isApiVersion } from "./docker-api-version.ts";
+import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-version.ts";
 
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const UPSTREAM_RESPONSE_LIMIT_BYTES = 16 * 1_048_576;
@@ -35,10 +35,10 @@ export function upstreamJsonRequest(
 }
 
 /** The newest API version the daemon supports, from `GET /_ping`, or `null` when it cannot be read. */
-export async function readDaemonApiVersion(socketPath: string): Promise<string | null> {
+export async function readDaemonApiVersion(socketPath: string): Promise<DockerApiVersion | null> {
   const result = await upstreamJsonRequest(socketPath, "GET", "/_ping");
   const version = result.reachable ? result.headers["api-version"] : undefined;
-  return typeof version === "string" && isApiVersion(version) ? version : null;
+  return parseDockerApiVersion(version);
 }
 
 /** Reads a whole daemon response body as UTF-8; rejects when it exceeds `limit` bytes. */

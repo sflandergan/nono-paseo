@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { parseDockerApiVersion, type DockerApiVersion } from "../../../src/runtime-security/docker-access/docker-api-version.ts";
 import type {
   AgentResourceView,
   AllowedDecision,
@@ -20,6 +21,13 @@ export const OTHER_NETWORK_ID = "e".repeat(64);
 export const BRIDGE_NETWORK_ID = "1".repeat(64);
 export const HOST_NETWORK_ID = "3".repeat(64);
 export const AGENT_EXEC_ID = "f".repeat(64);
+
+/** Parses a daemon API version for a test; the literal must have the `major.minor` form. */
+export function testApiVersion(value: string): DockerApiVersion {
+  const version = parseDockerApiVersion(value);
+  assert.ok(version !== null, `test Docker API version ${value} is invalid`);
+  return version;
+}
 
 /** Names the fake daemon knows; "reused-name" once named an agent container but now names another. */
 const CONTAINER_IDS: Readonly<Record<string, string>> = {
@@ -75,7 +83,7 @@ export function decide(
     path: "/_ping",
     query: new URLSearchParams(),
     body: null,
-    daemonApiVersion: "1.56",
+    daemonApiVersion: testApiVersion("1.56"),
     ...request,
   });
   return isDecision(prepared) ? prepared : decideDockerRequest(prepared, resources, lookups);

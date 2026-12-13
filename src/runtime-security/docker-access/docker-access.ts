@@ -1,20 +1,20 @@
 import { join } from "node:path";
 import type { PluginHookContext, PluginHookPayload, PluginHookResult, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { agentIdFrom } from "../agent-id.ts";
 import { applyProfile } from "../profile-application/apply-profile.ts";
 import { resolvePaseoHomeDirectory } from "../profile-application/opencode-runtime-directory.ts";
 import {
   createAgentDockerResourceStore,
-  shortAgentHash,
   type AgentDockerResources,
   type AgentDockerResourceStore,
 } from "./agent-docker-resources.ts";
+import { agentPathKeyFor } from "./agent-path-key.ts";
 import { resolveDockerEndpoint } from "./docker-endpoint.ts";
 import { startDockerProxy, type DockerProxyHandle } from "./proxy.ts";
+import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 import { describeError, upstreamJsonRequest } from "./upstream.ts";
 
 const OPENCODE_PROVIDER = "opencode";
-/** macOS limits a unix socket path to 104 bytes including the terminator; keep a margin. */
-const MAX_SOCKET_PATH_LENGTH = 100;
 
 export interface DockerAccessDependencies {
   /** Resolves the canonical Paseo home; defaults to the trusted plugin environment's `PASEO_HOME`. */
@@ -68,8 +68,15 @@ const REMOVAL_ORDER = [
   },
 ] as const;
 
-export function dockerSocketPathForAgent(paseoHome: string, agentId: string): string {
-  return join(paseoHome, "nono-paseo", "docker", `${shortAgentHash(agentId)}.sock`);
+/**
+ * Returns the agent's proxy socket path under the Paseo home.
+ *
+ * Throws when the path would exceed the unix socket limit; the caller opens the agent without
+ * Docker access and reports why.
+ */
+export function dockerSocketPathForAgent(paseoHome: string, agentId: string): UnixSocketPath {
+  const socketPath = join(paseoHome, "nono-paseo", "docker", `${agentPathKeyFor(agentIdFrom(agentId))}.sock`);
+  return unixSocketPath(socketPath, "Docker daemon proxy socket");
 }
 
 export function agentDockerResourceDirectory(paseoHome: string): string {
@@ -135,10 +142,6 @@ async function startProxy(state: AccessState, agentId: string): Promise<DockerPr
   try {
     const paseoHome = await state.resolvePaseoHome();
     const socketPath = dockerSocketPathForAgent(paseoHome, agentId);
-    if (socketPath.length > MAX_SOCKET_PATH_LENGTH) {
-      state.warn(`nono-paseo: Docker proxy socket path ${socketPath} exceeds ${MAX_SOCKET_PATH_LENGTH} characters; agent "${agentId}" opens without Docker access`);
-      return null;
-    }
     const resources = await storeFor(state, paseoHome).load(agentId);
     return await startDockerProxy({ socketPath, upstreamSocketPath, resources, onWarning: state.warn });
   } catch (error) {

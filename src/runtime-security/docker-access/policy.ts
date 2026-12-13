@@ -12,7 +12,12 @@ import {
   type RouteRule,
 } from "./decisions.ts";
 import { decideContainerCreate, decideExecCreate, decideNetworkCreate, decideVolumeCreate } from "./create-rules.ts";
-import { compareApiVersions, lowerApiVersion, REVIEWED_DOCKER_API_VERSION } from "./docker-api-version.ts";
+import {
+  compareDockerApiVersions,
+  olderDockerApiVersion,
+  REVIEWED_DOCKER_API_VERSION,
+  type DockerApiVersion,
+} from "./docker-api-version.ts";
 import {
   allowAsRequested,
   buildReferences,
@@ -51,7 +56,7 @@ export interface DockerRequest {
   /** Raw body text of a checked-JSON route; `null` otherwise. */
   readonly body: string | null;
   /** The daemon's maximum API version, from its `/_ping` `Api-Version` header. */
-  readonly daemonApiVersion: string;
+  readonly daemonApiVersion: DockerApiVersion;
 }
 
 /** Route rules by kind. A kind without a rule is refused (default deny). */
@@ -100,7 +105,7 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
 export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequest | DockerDecision {
   const path = splitApiPath(request.path);
   if ("problem" in path) return deny(path.problem);
-  if (path.version !== null && compareApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0) {
+  if (path.version !== null && compareDockerApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0) {
     return deny(`Docker API version ${path.version} is newer than the reviewed version ${REVIEWED_DOCKER_API_VERSION}`);
   }
   const route = matchRoute(request.method, path.segments);
@@ -112,7 +117,7 @@ export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequ
   return {
     method: request.method,
     route,
-    forwardVersion: path.version ?? lowerApiVersion(REVIEWED_DOCKER_API_VERSION, request.daemonApiVersion),
+    forwardVersion: path.version ?? olderDockerApiVersion(REVIEWED_DOCKER_API_VERSION, request.daemonApiVersion),
     query: request.query,
     body: body.value,
     references: collectReferences(route, body.value, request.query),

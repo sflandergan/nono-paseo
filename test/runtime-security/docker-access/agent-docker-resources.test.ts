@@ -3,14 +3,14 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  createAgentDockerResourceStore,
-  shortAgentHash,
-} from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
+import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
+import { createAgentDockerResourceStore } from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
+import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const CONTAINER_ID = "a".repeat(64);
 const NETWORK_ID = "b".repeat(64);
+const AGENT_PATH_KEY = agentPathKeyFor(agentIdFrom("agent-1"));
 
 async function createRecordDirectory(): Promise<{
   readonly directory: string;
@@ -92,7 +92,7 @@ test("an unreadable record is treated as empty and reported", async () => {
   const fixture = await createRecordDirectory();
   try {
     await mkdir(fixture.directory, { recursive: true });
-    await writeFile(join(fixture.directory, `${shortAgentHash("agent-1")}.json`), "{not json", "utf8");
+    await writeFile(join(fixture.directory, `${AGENT_PATH_KEY}.json`), "{not json", "utf8");
     const store = createAgentDockerResourceStore(fixture.directory, (m) => fixture.warnings.push(m));
     const resources = await store.load("agent-1");
     assert.deepEqual(resources.containers(), []);
@@ -107,7 +107,7 @@ test("generated volume names carry the agent hash and continue after a restart",
   const fixture = await createRecordDirectory();
   try {
     const resources = await createAgentDockerResourceStore(fixture.directory).load("agent-1");
-    const prefix = `nono-paseo-${shortAgentHash("agent-1")}-anon-`;
+    const prefix = `nono-paseo-${AGENT_PATH_KEY}-anon-`;
     assert.equal(resources.nextAnonymousVolumeName(), `${prefix}1`);
     const second = resources.nextAnonymousVolumeName();
     assert.equal(second, `${prefix}2`);
@@ -160,7 +160,7 @@ test("concurrent changes leave one complete record file in a private directory",
       resources.addVolume("agent-cache"),
     ]);
     const files = await readdir(fixture.directory);
-    assert.deepEqual(files, [`${shortAgentHash("agent-1")}.json`]);
+    assert.deepEqual(files, [`${AGENT_PATH_KEY}.json`]);
     const stored = JSON.parse(await readFile(join(fixture.directory, files[0] ?? ""), "utf8")) as {
       volumes: string[];
     };

@@ -1,3 +1,5 @@
+import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-version.ts";
+
 /** How the proxy reads a request body before deciding. */
 export type BodyHandling = "checked-json" | "stream" | "none";
 
@@ -31,7 +33,7 @@ export interface RouteMatch {
 
 /** A request path split into its optional API version and decoded segments, or why it is refused. */
 export type ApiPath =
-  | { readonly version: string | null; readonly segments: readonly string[] }
+  | { readonly version: DockerApiVersion | null; readonly segments: readonly string[] }
   | { readonly problem: string };
 
 interface RouteSpec {
@@ -106,7 +108,7 @@ export function splitApiPath(rawPath: string): ApiPath {
     if (decoded === null) return { problem: `path segment "${raw}" is not allowed` };
     segments.push(decoded);
   }
-  return { version: versionMatch?.[1] ?? null, segments };
+  return { version: parseDockerApiVersion(versionMatch?.[1]), segments };
 }
 
 /** Matches a method and decoded segments to a reviewed route, or `null` when none matches. */

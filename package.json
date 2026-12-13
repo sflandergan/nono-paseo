@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test test/runtime-security/profile-application/*.test.ts test/runtime-security/docker-access/*.test.ts",
+    "test": "node --test test/runtime-security/*.test.ts test/runtime-security/profile-application/*.test.ts test/runtime-security/docker-access/*.test.ts",
     "test:integration": "node --test test/integration/profile-application.test.ts"
   },
   "devDependencies": {

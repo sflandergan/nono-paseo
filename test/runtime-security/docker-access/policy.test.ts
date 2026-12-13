@@ -7,6 +7,7 @@ import {
   assertOutcome,
   assertRefused,
   decide,
+  testApiVersion,
 } from "./policy-test-support.ts";
 
 const JSON_POST = { method: "POST", path: "/auth" } as const;
@@ -16,7 +17,7 @@ test("a request without an API version is forwarded at the reviewed version", ()
 });
 
 test("a request without an API version is forwarded at an older daemon's version", () => {
-  const decision = assertAllowed(decide({ path: "/info", daemonApiVersion: "1.47" }));
+  const decision = assertAllowed(decide({ path: "/info", daemonApiVersion: testApiVersion("1.47") }));
   assert.equal(decision.forwardPath, "/v1.47/info");
 });
 

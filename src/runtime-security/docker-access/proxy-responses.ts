@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
 import type { AgentDockerResources } from "./agent-docker-resources.ts";
 import { isJsonObject } from "./checked-json.ts";
 import type { AllowedDecision, PreparedDockerRequest, ResolvedReferences } from "./decisions.ts";
-import { lowerApiVersion, REVIEWED_DOCKER_API_VERSION } from "./docker-api-version.ts";
+import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION, type DockerApiVersion } from "./docker-api-version.ts";
 import { filterContainerList, filterNetworkInspect, filterNetworkList, filterVolumeList } from "./listing-filters.ts";
 import type { RouteKind } from "./routes.ts";
 
@@ -12,7 +12,7 @@ export interface Exchange {
   readonly decision: AllowedDecision;
   readonly resolved: ResolvedReferences;
   readonly resources: AgentDockerResources;
-  readonly daemonApiVersion: string;
+  readonly daemonApiVersion: DockerApiVersion;
 }
 
 /** Headers that describe one connection and are never copied between connections. */
@@ -48,8 +48,8 @@ export function isBufferedRoute(route: RouteKind): boolean {
 }
 
 /** The API version the proxy advertises: the daemon's, never above the reviewed version. */
-export function advertisedApiVersion(daemonApiVersion: string): string {
-  return lowerApiVersion(daemonApiVersion, REVIEWED_DOCKER_API_VERSION);
+export function advertisedApiVersion(daemonApiVersion: DockerApiVersion): DockerApiVersion {
+  return olderDockerApiVersion(daemonApiVersion, REVIEWED_DOCKER_API_VERSION);
 }
 
 /** Response headers without hop-by-hop headers; a ping advertises the capped version and the legacy builder. */
