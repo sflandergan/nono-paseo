@@ -1,17 +1,4 @@
-import { isJsonObject, parseStrictJson } from "./strict-json.ts";
-import {
-  badRequest,
-  deny,
-  NO_REFERENCES,
-  notFound,
-  type AgentDockerObjectsView,
-  type DockerDecision,
-  type PreparedDockerRequest,
-  type ReferenceSet,
-  type ResolvedReferences,
-  type RouteRule,
-} from "./decisions.ts";
-import { decideContainerCreate, decideExecCreate, decideNetworkCreate, decideVolumeCreate } from "./create-rules.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import {
   compareDockerApiVersions,
   olderDockerApiVersion,
@@ -19,7 +6,21 @@ import {
   type DockerApiVersion,
 } from "./docker-api-version.ts";
 import {
-  allowAsRequested,
+  NO_REFERENCES,
+  type ReferenceSet,
+  type ResolvedDockerObjects,
+} from "./docker-object-resolution.ts";
+import { deny, forwardUnchanged, type Deny, type DockerPolicyDecision } from "./docker-policy-decision.ts";
+import { matchRoute, splitApiPath, type RouteKind, type RouteMatch } from "./docker-routes.ts";
+import {
+  containerCreateReferences,
+  decideContainerCreate,
+  decideContainerOperation,
+  decideContainerUpdate,
+} from "./policy/containers.ts";
+import { decideDaemonInfo, decideEvents } from "./policy/daemon-info.ts";
+import { decideExecCreate, decideExecOperation, decideExecStart } from "./policy/exec-instances.ts";
+import {
   buildReferences,
   decideBuild,
   decideImageLoad,
@@ -28,24 +29,26 @@ import {
   decideImageSave,
   decideImageTag,
   decideRegistryLogin,
-} from "./general-rules.ts";
-import { containerCreateReferences, networkConnectReferences } from "./references.ts";
+} from "./policy/images.ts";
 import {
-  decideContainerOperation,
-  decideContainerUpdate,
-  decideEvents,
-  decideExecOperation,
-  decideExecStart,
   decideNetworkConnect,
+  decideNetworkCreate,
   decideNetworkDisconnect,
   decideNetworkInspect,
   decideNetworkRemove,
-  decideVolumeOperation,
-} from "./resource-rules.ts";
-import { matchRoute, splitApiPath, type RouteKind, type RouteMatch } from "./routes.ts";
+  networkConnectReferences,
+} from "./policy/networks.ts";
+import { decideVolumeCreate, decideVolumeOperation } from "./policy/volumes.ts";
+import { isJsonObject, parseStrictJson } from "./strict-json.ts";
 
 /** Maximum byte size of a strict-JSON request body. */
 export const MAX_STRICT_JSON_BODY_BYTES = 1_048_576;
+
+/** The read members of an agent's Docker objects that the Docker request policy consults. */
+export type AgentDockerObjectsView = Pick<
+  AgentDockerObjects,
+  "agentId" | "hasContainer" | "hasNetwork" | "hasVolume"
+>;
 
 /** One Docker HTTP request as the proxy read it. */
 export interface DockerRequest {
@@ -59,17 +62,36 @@ export interface DockerRequest {
   readonly daemonApiVersion: DockerApiVersion;
 }
 
+/** A request whose path, version, body, and references passed the first policy stage. */
+export interface DockerRequestReading {
+  readonly method: string;
+  readonly route: RouteMatch;
+  /** The API version the request is forwarded at. */
+  readonly forwardVersion: string;
+  readonly query: URLSearchParams;
+  /** The strictly parsed body of a strict-JSON route, or `null` when it has none. */
+  readonly body: Record<string, unknown> | null;
+  readonly references: ReferenceSet;
+}
+
+/** Decides one read request of a given route kind. */
+export type RouteRule = (
+  reading: DockerRequestReading,
+  objects: AgentDockerObjectsView,
+  resolved: ResolvedDockerObjects,
+) => DockerPolicyDecision;
+
 /** Route rules by kind. A kind without a rule is refused (default deny). */
 const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
-  ping: allowAsRequested,
-  version: allowAsRequested,
-  info: allowAsRequested,
+  ping: decideDaemonInfo,
+  version: decideDaemonInfo,
+  info: decideDaemonInfo,
   auth: decideRegistryLogin,
   "image-pull": decideImagePull,
-  "image-list": allowAsRequested,
-  "image-inspect": allowAsRequested,
-  "image-history": allowAsRequested,
-  distribution: allowAsRequested,
+  "image-list": forwardUnchanged,
+  "image-inspect": forwardUnchanged,
+  "image-history": forwardUnchanged,
+  distribution: forwardUnchanged,
   "image-tag": decideImageTag,
   "image-remove": decideImageRemove,
   "image-load": decideImageLoad,
@@ -79,19 +101,19 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
   "exec-create": decideExecCreate,
   "network-create": decideNetworkCreate,
   "volume-create": decideVolumeCreate,
-  "container-list": allowAsRequested,
+  "container-list": forwardUnchanged,
   "container-operation": decideContainerOperation,
   "container-archive-upload": decideContainerOperation,
   "container-update": decideContainerUpdate,
   "container-remove": decideContainerOperation,
   "exec-start": decideExecStart,
   "exec-operation": decideExecOperation,
-  "network-list": allowAsRequested,
+  "network-list": forwardUnchanged,
   "network-inspect": decideNetworkInspect,
   "network-remove": decideNetworkRemove,
   "network-connect": decideNetworkConnect,
   "network-disconnect": decideNetworkDisconnect,
-  "volume-list": allowAsRequested,
+  "volume-list": forwardUnchanged,
   "volume-inspect": decideVolumeOperation,
   "volume-remove": decideVolumeOperation,
   events: decideEvents,
@@ -99,20 +121,23 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
 
 /**
  * First policy stage: decodes the path, applies the API version rules, matches a reviewed route,
- * parses a strict-JSON body, and lists the container and network names and exec instances the
- * request uses. Returns a decision instead when the request is refused or malformed at this stage.
+ * parses a strict-JSON body, and lists the container and network references and exec instances the
+ * request uses. Denies the request when it is refused or malformed at this stage.
  */
-export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequest | DockerDecision {
+export function readDockerRequest(request: DockerRequest): DockerRequestReading | Deny {
   const path = splitApiPath(request.path);
-  if ("problem" in path) return deny(path.problem);
+  if ("denial" in path) return deny(path.denial, "forbidden");
   if (path.version !== null && compareDockerApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0) {
-    return deny(`Docker API version ${path.version} is newer than the reviewed version ${REVIEWED_DOCKER_API_VERSION}`);
+    return deny(
+      `Docker API version ${path.version} is newer than the reviewed version ${REVIEWED_DOCKER_API_VERSION}`,
+      "forbidden",
+    );
   }
   const matched = matchRoute(request.method, path.segments);
   if (matched === null) {
-    return deny(`${request.method} /${path.segments.join("/")} is not allowed for sandboxed agents`);
+    return deny(`${request.method} /${path.segments.join("/")} is not allowed for sandboxed agents`, "forbidden");
   }
-  if (!matched.matched) return badRequest(matched.problem);
+  if (!matched.matched) return deny(matched.denial, "malformed");
   const route = matched.route;
   const body = parseStrictJsonBody(route, request.body);
   if ("outcome" in body) return body;
@@ -126,44 +151,44 @@ export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequ
   };
 }
 
-/**
- * Second policy stage: with the daemon's answers for every referenced name, applies the route's
- * rule. A name the daemon does not know is reported as not found. Pure; never performs I/O.
- */
-export function decideDockerRequest(
-  prepared: PreparedDockerRequest,
-  resources: AgentDockerObjectsView,
-  resolved: ResolvedReferences,
-): DockerDecision {
-  const missing = firstUnknownReference(prepared.references, resolved);
-  if (missing !== null) return notFound(missing);
-  const rule = ROUTE_RULES[prepared.route.kind];
-  if (rule === undefined) {
-    return deny(`${prepared.method} /${prepared.route.segments.join("/")} is not allowed for sandboxed agents`);
-  }
-  return rule(prepared, { resources, resolved });
+/** True when the first stage already denied the request. */
+export function isDenied(value: DockerRequestReading | DockerPolicyDecision): value is Deny {
+  return "outcome" in value;
 }
 
-/** True when the first stage already produced a decision. */
-export function isDecision(value: PreparedDockerRequest | DockerDecision): value is DockerDecision {
-  return "outcome" in value;
+/**
+ * Second policy stage: with the daemon's answers for every referenced name, applies the route's
+ * rule. A reference the daemon does not know is denied as not found. Pure; never performs I/O.
+ */
+export function judgeDockerRequest(
+  reading: DockerRequestReading,
+  objects: AgentDockerObjectsView,
+  resolved: ResolvedDockerObjects,
+): DockerPolicyDecision {
+  const missing = firstUnknownReference(reading.references, resolved);
+  if (missing !== null) return deny(missing, "not-found");
+  const rule = ROUTE_RULES[reading.route.kind];
+  if (rule === undefined) {
+    return deny(`${reading.method} /${reading.route.segments.join("/")} is not allowed for sandboxed agents`, "forbidden");
+  }
+  return rule(reading, objects, resolved);
 }
 
 function parseStrictJsonBody(
   route: RouteMatch,
   raw: string | null,
-): { readonly value: Record<string, unknown> | null } | DockerDecision {
+): { readonly value: Record<string, unknown> | null } | Deny {
   if (route.bodyHandling !== "strict-json" || raw === null || raw === "") return { value: null };
   if (Buffer.byteLength(raw, "utf8") > MAX_STRICT_JSON_BODY_BYTES) {
-    return badRequest("request body exceeds the 1 MiB strict-JSON body limit");
+    return deny("request body exceeds the 1 MiB strict-JSON body limit", "malformed");
   }
   let value: unknown;
   try {
     value = parseStrictJson(raw);
   } catch {
-    return badRequest("malformed JSON request body");
+    return deny("malformed JSON request body", "malformed");
   }
-  return isJsonObject(value) ? { value } : badRequest("request body must be a JSON object");
+  return isJsonObject(value) ? { value } : deny("request body must be a JSON object", "malformed");
 }
 
 function collectReferences(route: RouteMatch, body: Record<string, unknown> | null, query: URLSearchParams): ReferenceSet {
@@ -176,7 +201,7 @@ function collectReferences(route: RouteMatch, body: Record<string, unknown> | nu
   };
 }
 
-/** Names used in a request's query or body, by route kind. */
+/** References used in a request's query or body, by route kind. */
 function bodyReferences(kind: RouteKind, body: Record<string, unknown> | null, query: URLSearchParams): ReferenceSet {
   switch (kind) {
     case "build":
@@ -191,7 +216,7 @@ function bodyReferences(kind: RouteKind, body: Record<string, unknown> | null, q
   }
 }
 
-function firstUnknownReference(references: ReferenceSet, resolved: ResolvedReferences): string | null {
+function firstUnknownReference(references: ReferenceSet, resolved: ResolvedDockerObjects): string | null {
   const container = references.containers.find((reference) => resolved.containerId(reference) === null);
   if (container !== undefined) return `no such container: ${container}`;
   const network = references.networks.find((reference) => resolved.network(reference) === null);

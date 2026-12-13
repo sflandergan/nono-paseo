@@ -1,14 +1,32 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerDecision } from "../../../src/runtime-security/docker-access/decisions.ts";
+import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
+import {
+  createAgentDockerObjects,
+  type AgentDockerObjectsState,
+} from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import type { DockerPolicyDecision } from "../../../src/runtime-security/docker-access/docker-policy-decision.ts";
+import type { ResolvedDockerObjects } from "../../../src/runtime-security/docker-access/docker-object-resolution.ts";
+import {
+  isDenied,
+  judgeDockerRequest,
+  readDockerRequest,
+} from "../../../src/runtime-security/docker-access/docker-request-policy.ts";
+import { filterContainerList } from "../../../src/runtime-security/docker-access/policy/containers.ts";
+import { filterNetworkInspect, filterNetworkList } from "../../../src/runtime-security/docker-access/policy/networks.ts";
+import { filterVolumeList } from "../../../src/runtime-security/docker-access/policy/volumes.ts";
 import {
   AGENT_CONTAINER_ID,
   AGENT_NETWORK_ID,
+  OTHER_CONTAINER_ID,
+  agentResources,
   assertAllowed,
-  assertOutcome,
+  assertStatus,
   assertRefused,
+  daemonLookups,
   decide,
   forwardedField,
+  testApiVersion,
 } from "./policy-test-support.ts";
 
 function containerCreateRequestBody(fields: Record<string, unknown> = {}): string {
@@ -19,12 +37,12 @@ function withHostConfig(hostConfig: Record<string, unknown>): string {
   return containerCreateRequestBody({ HostConfig: hostConfig });
 }
 
-function decideContainerCreate(body: string): DockerDecision {
+function decideContainerCreate(body: string): DockerPolicyDecision {
   return decide({ method: "POST", path: "/containers/create", query: new URLSearchParams("name=work"), body });
 }
 
-function decideJsonPost(path: string, body: string): DockerDecision {
-  return decide({ method: "POST", path, body });
+function request(method: string, path: string, options: { query?: string; body?: string } = {}): DockerPolicyDecision {
+  return decide({ method, path, query: new URLSearchParams(options.query ?? ""), body: options.body ?? null });
 }
 
 test("a minimal container create is allowed and labelled with the owning agent", () => {
@@ -109,9 +127,9 @@ test("a privileged flag spelled in lower case is refused", () => {
 });
 
 test("a repeated privileged flag is malformed", () => {
-  assertOutcome(
+  assertStatus(
     decideContainerCreate('{"Image":"alpine","HostConfig":{"Privileged":false,"Privileged":true}}'),
-    "bad-request",
+    "malformed",
   );
 });
 
@@ -215,45 +233,138 @@ test("joining another agent's network is refused", () => {
 });
 
 test("creating a container on an unknown network is reported as not found", () => {
-  assertOutcome(decideContainerCreate(withHostConfig({ NetworkMode: "missing-net" })), "not-found");
+  assertStatus(decideContainerCreate(withHostConfig({ NetworkMode: "missing-net" })), "not-found");
 });
 
-test("running a command in the agent's container is allowed", () => {
-  assertAllowed(decideJsonPost("/containers/agent-db/exec", '{"Cmd":["true"],"AttachStdout":true,"WorkingDir":""}'));
+test("judging a container create with anonymous volumes reserves no names", async () => {
+  const saved: AgentDockerObjectsState[] = [];
+  const objects = createAgentDockerObjects(
+    { agentId: agentIdFrom("agent-1"), containers: [], networks: [], volumes: [], anonymousVolumeCount: 0 },
+    async (state) => {
+      saved.push(state);
+    },
+  );
+  const reading = readDockerRequest({
+    method: "POST",
+    path: "/containers/create",
+    query: new URLSearchParams("name=work"),
+    body: containerCreateRequestBody({ HostConfig: { Binds: ["/data"] } }),
+    daemonApiVersion: testApiVersion("1.56"),
+  });
+  if (isDenied(reading)) assert.fail(`the container create was denied: ${reading.reason}`);
+  assert.equal(judgeDockerRequest(reading, objects, daemonLookups()).outcome, "allow");
+  await objects.add({ kind: "container", id: AGENT_CONTAINER_ID });
+  assert.equal(saved.at(-1)?.anonymousVolumeCount, 0);
 });
 
-test("running a privileged command is refused", () => {
-  assertRefused(decideJsonPost("/containers/agent-db/exec", '{"Cmd":["true"],"Privileged":true}'), /Privileged/);
+test("a container reference the daemon could not resolve is never forwarded", () => {
+  const lookups: ResolvedDockerObjects = { ...daemonLookups(), containerId: () => null };
+  const judged = decide(
+    {
+      method: "POST",
+      path: "/containers/create",
+      query: new URLSearchParams("name=work"),
+      body: containerCreateRequestBody({ HostConfig: { VolumesFrom: ["agent-db"] } }),
+    },
+    agentResources(),
+    lookups,
+  );
+  const denied = assertStatus(judged, "not-found");
+  assert.equal(Object.hasOwn(denied, "forwardBody"), false);
 });
 
-test("running a command in another container is refused", () => {
-  assertRefused(decideJsonPost("/containers/other-db/exec", '{"Cmd":["true"]}'), /does not belong/);
+test("inspecting the agent's container by name, short ID, or full ID is forwarded by full ID", () => {
+  for (const reference of ["agent-db", "cccccccccccc", AGENT_CONTAINER_ID]) {
+    const decision = assertAllowed(request("GET", `/containers/${reference}/json`));
+    assert.equal(decision.forwardPath, `/v1.56/containers/${AGENT_CONTAINER_ID}/json`);
+  }
 });
 
-test("a bridge network labelled with the owning agent can be created", () => {
-  const decision = decideJsonPost("/networks/create", '{"Name":"agent-net-2","Driver":"bridge","IPAM":{"Driver":"default","Options":{},"Config":[]}}');
-  assert.equal(forwardedField(decision, "Labels", "nono-paseo.agent"), "agent-1");
+test("inspecting another container by name, short ID, or full ID is refused", () => {
+  for (const reference of ["other-db", "dddddddddddd", OTHER_CONTAINER_ID]) {
+    assertRefused(request("GET", `/containers/${reference}/json`), /does not belong to this agent/);
+  }
 });
 
-test("a network with another driver, copied configuration, or interface options is refused", () => {
-  assertRefused(decideJsonPost("/networks/create", '{"Name":"x","Driver":"macvlan"}'), /Driver/);
-  assertRefused(decideJsonPost("/networks/create", '{"Name":"x","ConfigFrom":{"Network":"bridge"}}'), /ConfigFrom/);
+test("reading logs, files, and statistics of the agent's container and controlling it are allowed", () => {
+  const allowed: Array<[string, string, string]> = [
+    ["GET", "logs", "stdout=1&tail=10"],
+    ["GET", "archive", "path=/data/file.txt"],
+    ["HEAD", "archive", "path=/data"],
+    ["GET", "stats", "stream=0"],
+    ["GET", "top", ""],
+    ["GET", "changes", ""],
+    ["POST", "start", ""],
+    ["POST", "stop", "t=1"],
+    ["POST", "kill", "signal=KILL"],
+    ["POST", "restart", ""],
+    ["POST", "pause", ""],
+    ["POST", "unpause", ""],
+    ["POST", "wait", "condition=not-running"],
+    ["POST", "attach", "stream=1&stdout=1"],
+    ["POST", "resize", "h=24&w=80"],
+    ["POST", "rename", "name=agent-db-2"],
+  ];
+  for (const [method, action, query] of allowed) {
+    assertAllowed(request(method, `/containers/agent-db/${action}`, { query }));
+  }
+});
+
+test("reading logs or files of another container is refused", () => {
+  assertRefused(request("GET", "/containers/other-db/logs", { query: "stdout=1" }), /does not belong/);
+  assertRefused(request("GET", "/containers/other-db/archive", { query: "path=/etc" }), /does not belong/);
+});
+
+test("copying files into the agent's container is allowed and into another container is refused", () => {
+  assertAllowed(request("PUT", "/containers/agent-db/archive", { query: "path=/data" }));
+  assertRefused(request("PUT", "/containers/other-db/archive", { query: "path=/data" }), /does not belong/);
+});
+
+test("removing the agent's container is allowed and removing another container is refused", () => {
+  assertAllowed(request("DELETE", "/containers/agent-db", { query: "force=1&v=1" }));
+  assertRefused(request("DELETE", "/containers/other-db", { query: "force=1" }), /does not belong/);
+});
+
+test("changing the resource limits and restart policy of the agent's container is allowed", () => {
+  const body = '{"Memory":268435456,"CpuShares":512,"RestartPolicy":{"Name":"on-failure","MaximumRetryCount":2}}';
+  assertAllowed(request("POST", "/containers/agent-db/update", { body }));
+});
+
+test("moving the agent's container to another cgroup or giving it devices is refused", () => {
+  assertRefused(request("POST", "/containers/agent-db/update", { body: '{"CgroupParent":"/host.slice"}' }), /CgroupParent/);
   assertRefused(
-    decideJsonPost("/networks/create", '{"Name":"x","Options":{"com.docker.network.bridge.name":"docker0"}}'),
-    /unreviewed field "com\.docker\.network\.bridge\.name"/,
+    request("POST", "/containers/agent-db/update", { body: '{"Devices":[{"PathOnHost":"/dev/sda"}]}' }),
+    /Devices/,
   );
 });
 
-test("a local volume labelled with the owning agent can be created", () => {
-  const decision = decideJsonPost("/volumes/create", '{"Name":"agent-cache","Driver":"local"}');
-  assert.equal(forwardedField(decision, "Labels", "nono-paseo.agent"), "agent-1");
+test("changing another container's resource limits is refused", () => {
+  assertRefused(request("POST", "/containers/other-db/update", { body: '{"Memory":1}' }), /does not belong/);
 });
 
-test("a volume backed by a host device or bind options is refused", () => {
-  assertRefused(decideJsonPost("/volumes/create", '{"Name":"v","DriverOpts":{"device":"/etc"}}'), /DriverOpts must be empty/);
-  assertRefused(decideJsonPost("/volumes/create", '{"Name":"v","DriverOpts":{"o":"bind"}}'), /DriverOpts must be empty/);
+test("a container listing keeps the agent's rows whole and shows other containers only by name, image, and state", () => {
+  const agentRow = { Id: AGENT_CONTAINER_ID, Names: ["/agent-db"], Mounts: [{ Source: "agent-data" }], Labels: {} };
+  const otherRow = {
+    Id: OTHER_CONTAINER_ID,
+    Names: ["/other-db"],
+    Image: "postgres",
+    State: "running",
+    Status: "Up 1 minute",
+    Ports: [],
+    Mounts: [{ Source: "/home/user/secrets" }],
+    Labels: { secret: "value" },
+    Command: "postgres --password=x",
+  };
+  assert.deepEqual(filterContainerList([agentRow, otherRow], agentResources()), [
+    agentRow,
+    { Id: OTHER_CONTAINER_ID, Names: ["/other-db"], Image: "postgres", State: "running", Status: "Up 1 minute", Ports: [] },
+  ]);
 });
 
-test("a volume with another driver is refused", () => {
-  assertRefused(decideJsonPost("/volumes/create", '{"Name":"v","Driver":"nfs"}'), /Driver/);
+test("a daemon error body is passed through every listing filter unchanged", () => {
+  const error = { message: "daemon error" };
+  assert.deepEqual(filterContainerList(error, agentResources()), error);
+  assert.deepEqual(filterNetworkList(error, agentResources()), error);
+  assert.deepEqual(filterVolumeList(error, agentResources()), error);
+  assert.deepEqual(filterNetworkInspect(error, agentResources()), error);
 });

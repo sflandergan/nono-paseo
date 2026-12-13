@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import { parseDockerApiVersion, type DockerApiVersion } from "../../../src/runtime-security/docker-access/docker-api-version.ts";
-import type {
-  AgentDockerObjectsView,
-  AllowedDecision,
-  DockerDecision,
-  NetworkIdentity,
-  ResolvedReferences,
-} from "../../../src/runtime-security/docker-access/decisions.ts";
+import {
+  withCompletedBody,
+  type Allow,
+  type DenialStatus,
+  type Deny,
+  type DockerPolicyDecision,
+} from "../../../src/runtime-security/docker-access/docker-policy-decision.ts";
 import {
   parseContainerId,
   parseExecId,
@@ -17,11 +17,17 @@ import {
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
 import {
-  decideDockerRequest,
-  isDecision,
-  prepareDockerRequest,
+  type NetworkIdentity,
+  type ResolvedDockerObjects,
+} from "../../../src/runtime-security/docker-access/docker-object-resolution.ts";
+import {
+  isDenied,
+  judgeDockerRequest,
+  readDockerRequest,
+  type AgentDockerObjectsView,
   type DockerRequest,
-} from "../../../src/runtime-security/docker-access/policy.ts";
+  type DockerRequestReading,
+} from "../../../src/runtime-security/docker-access/docker-request-policy.ts";
 import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
 
 export const AGENT_CONTAINER_ID = containerIdFixture("c");
@@ -65,7 +71,7 @@ export function testApiVersion(value: string): DockerApiVersion {
 }
 
 /** Names the fake daemon knows; "reused-name" once named an agent container but now names another. */
-const CONTAINER_IDS: Readonly<Record<string, string>> = {
+const CONTAINER_IDS: Readonly<Record<string, ContainerId>> = {
   [AGENT_CONTAINER_ID]: AGENT_CONTAINER_ID,
   cccccccccccc: AGENT_CONTAINER_ID,
   "agent-db": AGENT_CONTAINER_ID,
@@ -92,16 +98,23 @@ const EXEC_CONTAINERS: Readonly<Record<string, ContainerId>> = {
 };
 
 /** What the fake daemon answers when the proxy looks up a container, network, or exec instance. */
-export function daemonLookups(): ResolvedReferences {
+export function daemonLookups(): ResolvedDockerObjects {
   return {
-    containerId: (reference) => (Object.hasOwn(CONTAINER_IDS, reference) ? (CONTAINER_IDS[reference] ?? null) : null),
-    network: (reference) => (Object.hasOwn(NETWORKS, reference) ? (NETWORKS[reference] ?? null) : null),
-    containerOfExec: (execId) => (Object.hasOwn(EXEC_CONTAINERS, execId) ? (EXEC_CONTAINERS[execId] ?? null) : null),
+    containerId: (reference) => CONTAINER_IDS[reference] ?? null,
+    network: (reference) => NETWORKS[reference] ?? null,
+    containerOfExec: (execId) => EXEC_CONTAINERS[execId] ?? null,
   };
 }
 
-/** The agent's Docker objects: one container, the "agent-net" network, and the "agent-data" volume. */
-export function agentResources(): AgentDockerObjectsView {
+/**
+ * The agent's Docker objects: one container, the "agent-net" network, and the "agent-data" volume.
+ * The anonymous volume counter lets a test complete a container create the way the proxy does.
+ */
+export type AgentDockerObjectsFixture = AgentDockerObjectsView & {
+  reserveAnonymousVolumeName(): VolumeName;
+};
+
+export function agentResources(): AgentDockerObjectsFixture {
   let anonymousCount = 0;
   return {
     agentId: agentIdFrom("agent-1"),
@@ -112,13 +125,9 @@ export function agentResources(): AgentDockerObjectsView {
   };
 }
 
-/** Runs a request through both policy stages with the fake daemon's answers. */
-export function decide(
-  request: Partial<DockerRequest>,
-  resources: AgentDockerObjectsView = agentResources(),
-  lookups: ResolvedReferences = daemonLookups(),
-): DockerDecision {
-  const prepared = prepareDockerRequest({
+/** Reads a request with the test defaults; the caller inspects a denial instead of failing. */
+export function readRequest(request: Partial<DockerRequest>): DockerRequestReading | Deny {
+  return readDockerRequest({
     method: "GET",
     path: "/_ping",
     query: new URLSearchParams(),
@@ -126,26 +135,48 @@ export function decide(
     daemonApiVersion: testApiVersion("1.56"),
     ...request,
   });
-  return isDecision(prepared) ? prepared : decideDockerRequest(prepared, resources, lookups);
 }
 
-export function assertAllowed(decision: DockerDecision): AllowedDecision {
-  assert.equal(decision.outcome, "allow", JSON.stringify(decision));
-  return decision as AllowedDecision;
+/** Applies the generated anonymous volume names exactly as the Docker daemon proxy does. */
+export function completeAnonymousVolumes(
+  judged: DockerPolicyDecision,
+  resources: AgentDockerObjectsFixture,
+): DockerPolicyDecision {
+  if (judged.outcome !== "allow" || judged.completeBody === null) return judged;
+  const names = Array.from({ length: judged.anonymousVolumeSlots }, () => resources.reserveAnonymousVolumeName());
+  return withCompletedBody(judged, names);
 }
 
-export function assertRefused(decision: DockerDecision, pattern: RegExp): void {
-  assert.equal(decision.outcome, "deny", JSON.stringify(decision));
-  assert.match(decision.outcome === "deny" ? decision.reason : "", pattern);
+/** Runs a request through both policy stages with the fake daemon's answers and proxy completion. */
+export function decide(
+  request: Partial<DockerRequest>,
+  resources: AgentDockerObjectsFixture = agentResources(),
+  lookups: ResolvedDockerObjects = daemonLookups(),
+): DockerPolicyDecision {
+  const reading = readRequest(request);
+  return isDenied(reading) ? reading : completeAnonymousVolumes(judgeDockerRequest(reading, resources, lookups), resources);
 }
 
-export function assertOutcome(decision: DockerDecision, outcome: DockerDecision["outcome"]): void {
-  assert.equal(decision.outcome, outcome, JSON.stringify(decision));
+export function assertAllowed(judged: DockerPolicyDecision): Allow {
+  assert.equal(judged.outcome, "allow", JSON.stringify(judged));
+  return judged as Allow;
+}
+
+export function assertRefused(judged: DockerPolicyDecision, pattern: RegExp): void {
+  assert.equal(judged.outcome, "deny", JSON.stringify(judged));
+  assert.match(judged.outcome === "deny" ? judged.reason : "", pattern);
+}
+
+export function assertStatus(judged: DockerPolicyDecision, status: DenialStatus): Deny {
+  assert.equal(judged.outcome, "deny", JSON.stringify(judged));
+  const denied = judged as Deny;
+  assert.equal(denied.status, status, JSON.stringify(judged));
+  return denied;
 }
 
 /** Reads a value from the forwarded JSON body by field path, e.g. `forwardedField(d, "HostConfig", "Binds")`. */
-export function forwardedField(decision: DockerDecision, ...path: string[]): unknown {
-  const allowed = assertAllowed(decision);
+export function forwardedField(judged: DockerPolicyDecision, ...path: string[]): unknown {
+  const allowed = assertAllowed(judged);
   assert.ok(allowed.forwardBody !== null, "the allowed request forwards a JSON body");
   let value: unknown = JSON.parse(allowed.forwardBody);
   for (const key of path) {

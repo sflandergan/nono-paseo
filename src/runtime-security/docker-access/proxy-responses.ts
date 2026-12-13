@@ -1,18 +1,31 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
-import { isJsonObject } from "./strict-json.ts";
-import type { AllowedDecision, PreparedDockerRequest, ResolvedReferences } from "./decisions.ts";
+import type { Allow } from "./docker-policy-decision.ts";
+import type { DockerRequestReading } from "./docker-request-policy.ts";
 import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION, type DockerApiVersion } from "./docker-api-version.ts";
-import { parseContainerId, parseNetworkId, type ContainerId } from "./docker-object-id.ts";
-import { filterContainerList, filterNetworkInspect, filterNetworkList, filterVolumeList } from "./listing-filters.ts";
-import type { RouteKind } from "./routes.ts";
+import type { ResolvedDockerObjects } from "./docker-object-resolution.ts";
+import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
+import {
+  afterContainerCreate,
+  afterContainerRemove,
+  filterContainerList,
+} from "./policy/containers.ts";
+import {
+  afterNetworkCreate,
+  afterNetworkRemove,
+  filterNetworkInspect,
+  filterNetworkList,
+} from "./policy/networks.ts";
+import { afterVolumeCreate, afterVolumeRemove, filterVolumeList } from "./policy/volumes.ts";
+import type { RouteKind } from "./docker-routes.ts";
+import { isJsonObject } from "./strict-json.ts";
 import { parseVolumeName } from "./volume-name.ts";
 
 /** Everything known about one allowed request while its response is handled. */
 export interface Exchange {
-  readonly prepared: PreparedDockerRequest;
-  readonly decision: AllowedDecision;
-  readonly resolved: ResolvedReferences;
+  readonly prepared: DockerRequestReading;
+  readonly allowed: Allow;
+  readonly resolved: ResolvedDockerObjects;
   readonly resources: AgentDockerObjects;
   readonly daemonApiVersion: DockerApiVersion;
 }
@@ -59,7 +72,7 @@ export function responseHeaders(headers: IncomingHttpHeaders, exchange: Exchange
   for (const [name, value] of Object.entries(headers)) {
     if (value !== undefined && !HOP_BY_HOP_HEADERS.includes(name)) result[name] = value;
   }
-  if (exchange.decision.route === "ping") {
+  if (exchange.allowed.route === "ping") {
     result["api-version"] = advertisedApiVersion(exchange.daemonApiVersion);
     result["builder-version"] = "1";
   }
@@ -71,21 +84,19 @@ export async function saveExchange(exchange: Exchange, status: number, body: unk
   if (status < 200 || status >= 300) return;
   const { resources } = exchange;
   const pathId = pathResourceId(exchange);
-  switch (exchange.decision.route) {
+  switch (exchange.allowed.route) {
     case "container-create":
-      return saveCreatedContainer(exchange, parseContainerId(stringField(body, "Id")));
+      return afterContainerCreate(resources, body, exchange.allowed.anonymousVolumes);
     case "network-create":
-      return ifPresent(parseNetworkId(stringField(body, "Id")), (id) => resources.add({ kind: "network", id }));
+      return afterNetworkCreate(resources, body);
     case "volume-create":
-      return ifPresent(parseVolumeName(stringField(body, "Name")), (name) =>
-        resources.add({ kind: "volume", name }),
-      );
+      return afterVolumeCreate(resources, body);
     case "container-remove":
-      return ifPresent(parseContainerId(pathId), (id) => resources.remove({ kind: "container", id }));
+      return afterContainerRemove(resources, parseContainerId(pathId));
     case "network-remove":
-      return ifPresent(parseNetworkId(pathId), (id) => resources.remove({ kind: "network", id }));
+      return afterNetworkRemove(resources, parseNetworkId(pathId));
     case "volume-remove":
-      return ifPresent(parseVolumeName(pathId), (name) => resources.remove({ kind: "volume", name }));
+      return afterVolumeRemove(resources, parseVolumeName(pathId));
     default:
       return;
   }
@@ -94,7 +105,7 @@ export async function saveExchange(exchange: Exchange, status: number, body: unk
 /** The body to send back: listings filtered, `/version` capped, other bodies unchanged. */
 export function responseBody(exchange: Exchange, body: unknown): unknown {
   const { resources } = exchange;
-  switch (exchange.decision.route) {
+  switch (exchange.allowed.route) {
     case "container-list":
       return filterContainerList(body, resources);
     case "network-list":
@@ -110,12 +121,6 @@ export function responseBody(exchange: Exchange, body: unknown): unknown {
   }
 }
 
-async function saveCreatedContainer(exchange: Exchange, id: ContainerId | null): Promise<void> {
-  if (id === null) return;
-  await exchange.resources.add({ kind: "container", id });
-  for (const name of exchange.decision.anonymousVolumes) await exchange.resources.add({ kind: "volume", name });
-}
-
 /** The full ID (container, network) or name (volume) the request path names, or `null`. */
 function pathResourceId(exchange: Exchange): string | null {
   const reference = exchange.prepared.route.reference;
@@ -123,12 +128,4 @@ function pathResourceId(exchange: Exchange): string | null {
   if (reference.type === "container") return exchange.resolved.containerId(reference.value);
   if (reference.type === "network") return exchange.resolved.network(reference.value)?.id ?? null;
   return reference.value;
-}
-
-async function ifPresent<T>(value: T | null, action: (value: T) => Promise<void>): Promise<void> {
-  if (value !== null) await action(value);
-}
-
-function stringField(body: unknown, field: string): string | null {
-  return isJsonObject(body) && typeof body[field] === "string" ? body[field] : null;
 }

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerDecision } from "../../../src/runtime-security/docker-access/decisions.ts";
+import type { DockerPolicyDecision } from "../../../src/runtime-security/docker-access/docker-policy-decision.ts";
 import { AGENT_EXEC_ID, AGENT_NETWORK_ID, assertAllowed, decide, forwardedField } from "./policy-test-support.ts";
 
 interface ClientRequest {
@@ -55,7 +55,7 @@ const DOCKER_CLI_REQUESTS: readonly ClientRequest[] = [
   },
 ];
 
-function decideClientRequest(clientRequest: ClientRequest): DockerDecision {
+function decideClientRequest(clientRequest: ClientRequest): DockerPolicyDecision {
   const url = new URL(clientRequest.path, "http://docker");
   return decide({ method: clientRequest.method, path: url.pathname, query: url.searchParams, body: clientRequest.body });
 }

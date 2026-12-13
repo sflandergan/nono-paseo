@@ -1,7 +1,13 @@
 import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-version.ts";
 import { parseExecId, type ExecId } from "./docker-object-id.ts";
+import {
+  containerReference,
+  networkReference,
+  type ContainerReference,
+  type NetworkReference,
+} from "./docker-object-reference.ts";
 
-/** How the proxy reads a request body before deciding. */
+/** How the proxy reads a request body before the policy judges it. */
 export type BodyHandling = "strict-json" | "stream" | "none";
 
 /** Every Docker route the policy knows; anything else is refused. */
@@ -19,7 +25,9 @@ export type RouteKind =
 
 /** The one container, network, volume, or exec a matched route path names, and its segment position. */
 export type RouteReference =
-  | { readonly type: "container" | "network" | "volume"; readonly index: number; readonly value: string }
+  | { readonly type: "container"; readonly index: number; readonly value: ContainerReference }
+  | { readonly type: "network"; readonly index: number; readonly value: NetworkReference }
+  | { readonly type: "volume"; readonly index: number; readonly value: string }
   | { readonly type: "exec"; readonly index: number; readonly value: ExecId };
 
 /** A request path matched to a known route. `segments` are decoded and exclude the version. */
@@ -30,15 +38,15 @@ export interface RouteMatch {
   readonly bodyHandling: BodyHandling;
 }
 
-/** A match for a method and path, or the malformed exec reference that prevents one. */
+/** A route match, or the denial reason that prevents one. */
 export type RouteMatchResult =
   | { readonly matched: true; readonly route: RouteMatch }
-  | { readonly matched: false; readonly problem: string };
+  | { readonly matched: false; readonly denial: string };
 
-/** A request path split into its optional API version and decoded segments, or why it is refused. */
+/** A request path split into its optional API version and decoded segments, or the denial reason. */
 export type ApiPath =
   | { readonly version: DockerApiVersion | null; readonly segments: readonly string[] }
-  | { readonly problem: string };
+  | { readonly denial: string };
 
 interface RouteSpec {
   readonly kind: RouteKind;
@@ -110,7 +118,7 @@ export function splitApiPath(rawPath: string): ApiPath {
   for (const raw of rest.split("/")) {
     if (raw === "") continue;
     const decoded = decodeSegment(raw);
-    if (decoded === null) return { problem: `path segment "${raw}" is not allowed` };
+    if (decoded === null) return { denial: `path segment "${raw}" is not allowed` };
     segments.push(decoded);
   }
   return { version: parseDockerApiVersion(versionMatch?.[1]), segments };
@@ -125,7 +133,7 @@ export function matchRoute(method: string, segments: readonly string[]): RouteMa
     if (!spec.methods.includes(method)) continue;
     const matched = matchPattern(spec.pattern, segments);
     if (matched === NO_MATCH) continue;
-    if (matched !== null && "problem" in matched) return { matched: false, problem: matched.problem };
+    if (matched !== null && "denial" in matched) return { matched: false, denial: matched.denial };
     return { matched: true, route: { kind: spec.kind, segments, reference: matched, bodyHandling: spec.bodyHandling } };
   }
   return null;
@@ -133,7 +141,7 @@ export function matchRoute(method: string, segments: readonly string[]): RouteMa
 
 const NO_MATCH = Symbol("no match");
 
-type PatternMatch = RouteReference | { readonly problem: string } | null | typeof NO_MATCH;
+type PatternMatch = RouteReference | { readonly denial: string } | null | typeof NO_MATCH;
 
 function matchPattern(pattern: readonly string[], segments: readonly string[]): PatternMatch {
   const imageIndex = pattern.indexOf(":image");
@@ -144,7 +152,7 @@ function matchPattern(pattern: readonly string[], segments: readonly string[]): 
     const segment = segments[index] ?? "";
     if (token.startsWith(":")) {
       const parsed = parseReference(token.slice(1) as RouteReference["type"], index, segment);
-      if ("problem" in parsed) return parsed;
+      if ("denial" in parsed) return parsed;
       reference = parsed.reference;
     } else if (token !== segment) {
       return NO_MATCH;
@@ -153,15 +161,34 @@ function matchPattern(pattern: readonly string[], segments: readonly string[]): 
   return reference;
 }
 
-/** A path's reference parsed into its value object; an exec ID that fails parsing is a problem. */
+/** A path's reference parsed into its value object; a reference that fails parsing is a denial. */
 function parseReference(
   type: RouteReference["type"],
   index: number,
   value: string,
-): { readonly reference: RouteReference } | { readonly problem: string } {
-  if (type !== "exec") return { reference: { type, index, value } };
-  const execId = parseExecId(value);
-  return execId === null ? { problem: `exec ID "${value}" is malformed` } : { reference: { type, index, value: execId } };
+): { readonly reference: RouteReference } | { readonly denial: string } {
+  switch (type) {
+    case "container": {
+      const reference = containerReference(value);
+      return reference === null
+        ? { denial: `container reference "${value}" is malformed` }
+        : { reference: { type, index, value: reference } };
+    }
+    case "network": {
+      const reference = networkReference(value);
+      return reference === null
+        ? { denial: `network reference "${value}" is malformed` }
+        : { reference: { type, index, value: reference } };
+    }
+    case "volume":
+      return { reference: { type, index, value } };
+    case "exec": {
+      const execId = parseExecId(value);
+      return execId === null
+        ? { denial: `exec ID "${value}" is malformed` }
+        : { reference: { type, index, value: execId } };
+    }
+  }
 }
 
 function matchImagePattern(pattern: readonly string[], segments: readonly string[], imageIndex: number): null | typeof NO_MATCH {

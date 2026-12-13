@@ -14,9 +14,14 @@ import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { DockerApiVersion } from "./docker-api-version.ts";
-import type { AllowedDecision, DockerDecision } from "./decisions.ts";
+import { withCompletedBody, type Allow, type DockerPolicyDecision } from "./docker-policy-decision.ts";
 import { resolveDockerObjectReferences } from "./docker-object-resolution.ts";
-import { decideDockerRequest, isDecision, MAX_STRICT_JSON_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
+import {
+  isDenied,
+  judgeDockerRequest,
+  MAX_STRICT_JSON_BODY_BYTES,
+  readDockerRequest,
+} from "./docker-request-policy.ts";
 import {
   HOP_BY_HOP_HEADERS,
   isBufferedRoute,
@@ -25,13 +30,13 @@ import {
   saveExchange,
   type Exchange,
 } from "./proxy-responses.ts";
-import { matchRoute, splitApiPath, type BodyHandling } from "./routes.ts";
+import { matchRoute, splitApiPath, type BodyHandling } from "./docker-routes.ts";
 import { collectBody, describeError, parseJsonOrNull, readDaemonApiVersion } from "./upstream.ts";
 
 const PROXY_DIRECTORY_MODE = 0o700;
 const PROXY_SOCKET_MODE = 0o600;
 const BUFFERED_RESPONSE_LIMIT_BYTES = 32 * 1_048_576;
-const REFUSAL_STATUS = { deny: 403, "bad-request": 400, "not-found": 404 } as const;
+const REFUSAL_STATUS = { forbidden: 403, malformed: 400, "not-found": 404 } as const;
 
 export interface DockerProxyOptions {
   /** Unix socket the sandboxed Docker client connects to. */
@@ -102,24 +107,32 @@ function proxyState(options: DockerProxyOptions): ProxyState {
   };
 }
 
-/** Steps 2–4: daemon version, preparation, name resolution, and the policy decision. */
+/** Steps 2–4: daemon version, reading, name resolution, and the policy judgement. */
 async function decideIncoming(incoming: IncomingDockerRequest, proxy: ProxyState): Promise<Handling> {
   const daemonApiVersion = await proxy.daemonApiVersion();
   if (daemonApiVersion === null) return unreachable(proxy);
-  const prepared = prepareDockerRequest({
+  const reading = readDockerRequest({
     method: incoming.method,
     path: incoming.url.pathname,
     query: incoming.url.searchParams,
     body: incoming.bodyText,
     daemonApiVersion,
   });
-  if (isDecision(prepared)) return refusal(prepared);
-  const resolution = await resolveDockerObjectReferences(proxy.upstreamSocketPath, prepared.references);
+  if (isDenied(reading)) return refusal(reading);
+  const resolution = await resolveDockerObjectReferences(proxy.upstreamSocketPath, reading.references);
   if (!resolution.reachable) return unreachable(proxy);
-  const decision = decideDockerRequest(prepared, proxy.resources, resolution.resolved);
-  if (decision.outcome !== "allow") return refusal(decision);
-  const exchange = { prepared, decision, resolved: resolution.resolved, resources: proxy.resources, daemonApiVersion };
+  const judged = judgeDockerRequest(reading, proxy.resources, resolution.resolved);
+  if (judged.outcome !== "allow") return refusal(judged);
+  const allowed = completeAnonymousVolumes(judged, proxy.resources);
+  const exchange = { prepared: reading, allowed, resolved: resolution.resolved, resources: proxy.resources, daemonApiVersion };
   return { kind: "forward", exchange };
+}
+
+/** Reserves the anonymous volume names the policy says the body needs and completes the body. */
+function completeAnonymousVolumes(allowed: Allow, resources: AgentDockerObjects): Allow {
+  if (allowed.completeBody === null) return allowed;
+  const names = Array.from({ length: allowed.anonymousVolumeSlots }, () => resources.reserveAnonymousVolumeName());
+  return withCompletedBody(allowed, names);
 }
 
 async function handleRequest(req: IncomingMessage, res: ServerResponse, proxy: ProxyState): Promise<void> {
@@ -161,14 +174,14 @@ function forward(req: IncomingMessage, res: ServerResponse, exchange: Exchange, 
   const upstream = httpRequest({
     socketPath: proxy.upstreamSocketPath,
     method: exchange.prepared.method,
-    path: forwardTarget(exchange.decision),
-    headers: forwardRequestHeaders(req.headers, exchange.decision, { upgrade: false, streamBody: bodyHandling === "stream" }),
+    path: forwardTarget(exchange.allowed),
+    headers: forwardRequestHeaders(req.headers, exchange.allowed, { upgrade: false, streamBody: bodyHandling === "stream" }),
   });
   upstream.on("error", (error) => failRequest(res, proxy, error));
   upstream.on("response", (upstreamResponse) => {
     relayResponse(upstreamResponse, res, exchange).catch((error: unknown) => failRequest(res, proxy, error));
   });
-  if (exchange.decision.forwardBody !== null) upstream.end(exchange.decision.forwardBody);
+  if (exchange.allowed.forwardBody !== null) upstream.end(exchange.allowed.forwardBody);
   else if (bodyHandling === "stream") req.pipe(upstream);
   else upstream.end();
 }
@@ -177,7 +190,7 @@ function forward(req: IncomingMessage, res: ServerResponse, exchange: Exchange, 
 async function relayResponse(upstreamResponse: IncomingMessage, res: ServerResponse, exchange: Exchange): Promise<void> {
   const status = upstreamResponse.statusCode ?? 502;
   const headers = responseHeaders(upstreamResponse.headers, exchange);
-  if (!isBufferedRoute(exchange.decision.route)) {
+  if (!isBufferedRoute(exchange.allowed.route)) {
     res.writeHead(status, headers);
     // A held response (for example `POST /containers/{id}/wait`) sends its headers long before its
     // body; without flushing, Node holds them until the first body chunk and the client deadlocks.
@@ -262,8 +275,8 @@ function pipeUpgrade(req: IncomingMessage, socket: Duplex, early: Buffer, exchan
   const upstream = httpRequest({
     socketPath: proxy.upstreamSocketPath,
     method: exchange.prepared.method,
-    path: forwardTarget(exchange.decision),
-    headers: forwardRequestHeaders(req.headers, exchange.decision, { upgrade: true, streamBody: false }),
+    path: forwardTarget(exchange.allowed),
+    headers: forwardRequestHeaders(req.headers, exchange.allowed, { upgrade: true, streamBody: false }),
   });
   upstream.on("upgrade", (upstreamResponse: IncomingMessage, upstreamSocket: Duplex, upstreamHead: Buffer) => {
     socket.write(rawResponseHead(upstreamResponse));
@@ -281,24 +294,24 @@ function pipeUpgrade(req: IncomingMessage, socket: Duplex, early: Buffer, exchan
     );
   });
   upstream.on("error", (error) => failUpgrade(socket, proxy, error));
-  upstream.end(exchange.decision.forwardBody ?? undefined);
+  upstream.end(exchange.allowed.forwardBody ?? undefined);
 }
 
 function bodyHandlingOf(method: string, url: URL): BodyHandling {
   const path = splitApiPath(url.pathname);
-  if ("problem" in path) return "none";
+  if ("denial" in path) return "none";
   const matched = matchRoute(method, path.segments);
   return matched === null || !matched.matched ? "none" : matched.route.bodyHandling;
 }
 
-function forwardTarget(decision: AllowedDecision): string {
-  const query = decision.forwardQuery.toString();
-  return query === "" ? decision.forwardPath : `${decision.forwardPath}?${query}`;
+function forwardTarget(allowed: Allow): string {
+  const query = allowed.forwardQuery.toString();
+  return query === "" ? allowed.forwardPath : `${allowed.forwardPath}?${query}`;
 }
 
 function forwardRequestHeaders(
   headers: IncomingHttpHeaders,
-  decision: AllowedDecision,
+  allowed: Allow,
   options: { readonly upgrade: boolean; readonly streamBody: boolean },
 ): OutgoingHttpHeaders {
   const forwarded: OutgoingHttpHeaders = {};
@@ -307,7 +320,7 @@ function forwardRequestHeaders(
     if (name === "content-length" && !options.streamBody) continue;
     forwarded[name] = value;
   }
-  if (decision.forwardBody !== null) forwarded["content-length"] = Buffer.byteLength(decision.forwardBody, "utf8");
+  if (allowed.forwardBody !== null) forwarded["content-length"] = Buffer.byteLength(allowed.forwardBody, "utf8");
   if (options.upgrade) {
     forwarded["connection"] = "Upgrade";
     forwarded["upgrade"] = typeof headers.upgrade === "string" ? headers.upgrade : "tcp";
@@ -315,11 +328,11 @@ function forwardRequestHeaders(
   return forwarded;
 }
 
-function refusal(decision: DockerDecision): Reply {
-  if (decision.outcome === "allow") {
+function refusal(judged: DockerPolicyDecision): Reply {
+  if (judged.outcome === "allow") {
     return { kind: "reply", status: 500, message: "nono-paseo: request was allowed before its names were resolved" };
   }
-  return { kind: "reply", status: REFUSAL_STATUS[decision.outcome], message: `nono-paseo: ${decision.reason}` };
+  return { kind: "reply", status: REFUSAL_STATUS[judged.status], message: `nono-paseo: ${judged.reason}` };
 }
 
 function unreachable(proxy: ProxyState): Reply {
