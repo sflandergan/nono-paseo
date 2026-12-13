@@ -55,14 +55,43 @@ _Avoid_: Credential mediation
 An agent's mediated use of the host's Docker daemon from inside its sandbox.
 _Avoid_: Docker socket access, Docker-in-sandbox
 
-**Docker proxy**:
+**Docker daemon proxy**:
 The per-agent mediator, outside the sandbox, through which all of an agent's Docker access passes.
-_Avoid_: Socket proxy, Docker gateway
+_Avoid_: Docker proxy, socket proxy, Docker gateway
 
-**Owned object**:
-A container, exec, network, or volume created through an agent's Docker proxy; it belongs to that
-agent across openings until the agent is archived.
-_Avoid_: Labelled container, agent container
+**Agent Docker object**:
+A container, network, or volume created through an agent's Docker daemon proxy, belonging to that
+agent across openings until it is archived; an exec instance belongs to whoever owns its container.
+The host-side set of an agent's Docker objects, never labels, decides what the agent may reach.
+_Avoid_: Owned object, agent Docker resource, Docker ownership, labelled container
+
+**Docker request policy**:
+The default-deny rules by which an agent's Docker daemon proxy judges each Docker request.
+_Avoid_: Rules, filter
+
+**Docker policy decision**:
+The Docker request policy's outcome for one request: allow, possibly with the request rewritten,
+or deny with a reason.
+_Avoid_: Decision, policy decision, verdict, handling
+
+**Docker object reference**:
+What a Docker client uses to name a container or network: its name, a short ID, or its full ID.
+A name can point to a different object after the one it named is removed.
+_Avoid_: Reference, resolution
+
+**Docker object ID**:
+The daemon's full identifier for a container or network; ownership is judged and requests are
+forwarded by it alone. A volume is identified by its name.
+_Avoid_: Short ID, container name
+
+**Default Docker bridge network**:
+The daemon's predefined bridge network; every agent may attach its containers to it without
+owning it.
+_Avoid_: Shared network, predefined network
+
+**Reviewed Docker API version**:
+The newest Docker API version the Docker request policy has been checked against.
+_Avoid_: Pinned API version, maximum API version
 
 **Host bind mount**:
 A container mount whose source is a host filesystem path.
