@@ -21,10 +21,10 @@ loaded authorities do not document; do not infer or fabricate the decision.
 
 ## Repo Specifics
 
-- Every plan that adds or restructures production code has a "Domain model" section: a table from
-  each glossary term it implements to the modules and types that implement it, and the list of
-  value objects it introduces or reuses. Apply the "Domain language and structure" rules of
-  `docs/CODING_GUIDELINES.md` to every planned module and type name.
+- Every plan has a "Domain model" section: a table from each glossary term it implements to the
+  modules and types that implement it, and the value objects it introduces or reuses. A plan that
+  changes no production code says so in one line. Apply the "Domain language and structure" rules
+  of `docs/CODING_GUIDELINES.md` to every planned module and type name.
 - Glossary or ADR changes a spec or plan depends on are committed before the plan is approved,
   never deferred to a later workflow step.
 
