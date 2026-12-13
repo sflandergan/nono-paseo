@@ -138,8 +138,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, proxy: P
   sendReply(res, handling);
 }
 
-/** Reads a checked-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
-async function readCheckedBody(req: IncomingMessage): Promise<string | null> {
+/** Reads a checked request body as bytes; `null` when it exceeds the limit (the rest is drained). */
+async function readCheckedBodyBytes(req: IncomingMessage): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -147,7 +147,13 @@ async function readCheckedBody(req: IncomingMessage): Promise<string | null> {
     total += buffer.length;
     if (total <= MAX_CHECKED_BODY_BYTES) chunks.push(buffer);
   }
-  return total > MAX_CHECKED_BODY_BYTES ? null : Buffer.concat(chunks).toString("utf8");
+  return total > MAX_CHECKED_BODY_BYTES ? null : Buffer.concat(chunks);
+}
+
+/** Reads a checked-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
+async function readCheckedBody(req: IncomingMessage): Promise<string | null> {
+  const body = await readCheckedBodyBytes(req);
+  return body === null ? null : body.toString("utf8");
 }
 
 function forward(req: IncomingMessage, res: ServerResponse, exchange: Exchange, bodyHandling: BodyHandling, proxy: ProxyState): void {
@@ -172,6 +178,9 @@ async function relayResponse(upstreamResponse: IncomingMessage, res: ServerRespo
   const headers = responseHeaders(upstreamResponse.headers, exchange);
   if (!isBufferedRoute(exchange.decision.route)) {
     res.writeHead(status, headers);
+    // A held response (for example `POST /containers/{id}/wait`) sends its headers long before its
+    // body; without flushing, Node holds them until the first body chunk and the client deadlocks.
+    res.flushHeaders();
     upstreamResponse.pipe(res);
     return;
   }
@@ -183,20 +192,69 @@ async function relayResponse(upstreamResponse: IncomingMessage, res: ServerRespo
   res.end(body);
 }
 
+/** An upgrade request's checked body plus any upgraded-stream bytes received with it. */
+interface UpgradeBody {
+  /** The checked body; `null` when it exceeds the checked-body limit. */
+  readonly text: string | null;
+  /** Bytes past the body that belong to the upgraded stream. */
+  readonly early: Buffer;
+}
+
+/**
+ * Reads an upgrade request's checked body. Node can deliver the body in the `head` buffer after
+ * the headers instead of the request stream, so both are consulted. `Content-Length`, when
+ * present, bounds the body; bytes beyond it in `head` already belong to the upgraded stream.
+ */
+async function readUpgradeBody(req: IncomingMessage, head: Buffer): Promise<UpgradeBody> {
+  const contentLength = contentLengthOf(req.headers["content-length"]);
+  if (contentLength === null) {
+    if (head.length > MAX_CHECKED_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
+    if (head.length > 0) return { text: head.toString("utf8"), early: Buffer.alloc(0) };
+    const body = await readCheckedBodyBytes(req);
+    return { text: body === null ? null : body.toString("utf8"), early: Buffer.alloc(0) };
+  }
+  if (contentLength > MAX_CHECKED_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
+  if (head.length >= contentLength) {
+    return { text: head.subarray(0, contentLength).toString("utf8"), early: head.subarray(contentLength) };
+  }
+  const remainder = await readCheckedBodyBytes(req);
+  if (remainder === null) return { text: null, early: Buffer.alloc(0) };
+  // When the stream already holds the whole body, `head` arrived after it and is stream data.
+  if (remainder.length >= contentLength) {
+    return {
+      text: remainder.subarray(0, contentLength).toString("utf8"),
+      early: Buffer.concat([head, remainder.subarray(contentLength)]),
+    };
+  }
+  const body = Buffer.concat([head, remainder]);
+  if (body.length > MAX_CHECKED_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
+  return { text: body.subarray(0, contentLength).toString("utf8"), early: body.subarray(contentLength) };
+}
+
+/** A valid non-negative `Content-Length`, or `null` when the header is absent or unusable. */
+function contentLengthOf(value: string | string[] | undefined): number | null {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return null;
+  const length = Number(value);
+  return Number.isSafeInteger(length) ? length : null;
+}
+
 /** Step 6: an upgrade request is decided like any other; only an allowed one reaches the daemon. */
 async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, proxy: ProxyState): Promise<void> {
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", "http://docker");
   let bodyText: string | null = null;
+  let early = head;
   if (bodyHandlingOf(method, url) === "checked-json") {
-    bodyText = await readCheckedBody(req);
-    if (bodyText === null) {
+    const body = await readUpgradeBody(req, head);
+    if (body.text === null) {
       return writeRawReply(socket, 400, JSON.stringify({ message: "nono-paseo: request body exceeds the 1 MiB checked-body limit" }));
     }
+    bodyText = body.text;
+    early = body.early;
   }
   const handling = await decideIncoming({ method, url, bodyText: bodyText === "" ? null : bodyText }, proxy);
   if (handling.kind === "reply") return writeRawReply(socket, handling.status, JSON.stringify({ message: handling.message }));
-  pipeUpgrade(req, socket, head, handling.exchange, proxy);
+  pipeUpgrade(req, socket, early, handling.exchange, proxy);
 }
 
 function pipeUpgrade(req: IncomingMessage, socket: Duplex, early: Buffer, exchange: Exchange, proxy: ProxyState): void {

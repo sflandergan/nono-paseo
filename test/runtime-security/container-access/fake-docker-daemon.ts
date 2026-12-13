@@ -21,6 +21,10 @@ export interface FakeDockerDaemon {
   /** Every request the daemon received, versioned or not. */
   readonly received: ForwardedRequest[];
   readonly upgrades: ForwardedRequest[];
+  /** Container-wait responses whose headers are sent while their bodies are held. */
+  readonly heldWaits: Array<() => void>;
+  /** Sends the body of every held container-wait response. */
+  releaseWaits(): void;
   /** The API version the daemon reports from `/_ping` and `/version`. */
   apiVersion: string;
   /** The status a container create answers with. */
@@ -42,6 +46,7 @@ export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
   const containers = new Map<string, FakeContainer>();
   const upgraded = new Set<Duplex>();
+  const heldWaits: Array<() => void> = [];
   const server = createServer((req, res) => {
     void readText(req).then((body) => answer(daemon, containers, req, res, body));
   });
@@ -50,6 +55,10 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     forwarded: [],
     received: [],
     upgrades: [],
+    heldWaits,
+    releaseWaits: () => {
+      for (const release of heldWaits.splice(0)) release();
+    },
     apiVersion: "1.56",
     createStatus: 201,
     volumeRemoveStatus: 204,
@@ -59,6 +68,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     hasContainer: (id) => containers.has(id),
     close: async () => {
+      daemon.releaseWaits();
       for (const socket of upgraded) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -106,6 +116,8 @@ function answer(
       return removeContainer(containers, container, res);
     case "POST containers/:ref/exec":
       return reply(res, 201, { Id: randomBytes(32).toString("hex") });
+    case "POST containers/:ref/wait":
+      return holdContainerWait(daemon, res);
     case "GET networks/:ref":
       return reference === "bridge" || reference === BRIDGE_NETWORK.Id ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} }) : reply(res, 404, { message: "network not found" });
     case "DELETE networks/:ref":
@@ -115,6 +127,12 @@ function answer(
     default:
       return reply(res, 404, { message: "page not found" });
   }
+}
+
+function holdContainerWait(daemon: FakeDockerDaemon, res: ServerResponse): void {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.flushHeaders();
+  daemon.heldWaits.push(() => res.end(JSON.stringify({ StatusCode: 0 })));
 }
 
 function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse): void {

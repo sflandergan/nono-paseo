@@ -107,6 +107,17 @@ function textUntil(socket: Socket, done: (text: string) => boolean): Promise<str
   });
 }
 
+/** Rejects when `promise` does not settle within `ms`. */
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`timed out waiting for ${label}`)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
+}
+
 test("a refused container create never reaches the Docker daemon", async (t) => {
   const fixture = await startFixture(t);
   const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Privileged":true}}');
@@ -228,6 +239,80 @@ test("a command in the agent's container streams both ways once it is allowed", 
   assert.match(await textUntil(socket, (text) => text.includes("hello from the agent")), /hello from the agent/);
   socket.destroy();
   assert.equal(fixture.daemon.upgrades.length, 1);
+});
+
+test("an upgrade body delivered with the headers is checked before the upgrade", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["true"],"AttachStdout":true}');
+  const execId = (exec.json as { Id: string }).Id;
+  const socket = await openRawConnection(fixture);
+  // Without Content-Length, Node delivers these body bytes in the upgrade request's `head`
+  // buffer rather than its request stream.
+  socket.write(
+    `POST /v1.56/exec/${execId}/start HTTP/1.1\r\nHost: docker\r\n` +
+      `${UPGRADE_HEADERS}Content-Type: application/json\r\n\r\n{"Detach":false,"Tty":false}`,
+  );
+  const text = await textUntil(socket, (received) => received.includes("\r\n\r\n"));
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 101/);
+  assert.equal(fixture.daemon.upgrades.length, 1);
+});
+
+test("upgrade stream bytes sent past the body are forwarded after the upgrade", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}');
+  const execId = (exec.json as { Id: string }).Id;
+  const body = '{"Detach":false,"Tty":false}';
+  const socket = await openRawConnection(fixture);
+  // Node routes these bytes past Content-Length into the upgrade request's `head` buffer.
+  socket.write(
+    `POST /v1.56/exec/${execId}/start HTTP/1.1\r\nHost: docker\r\n` +
+      `${UPGRADE_HEADERS}Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}early-stream-bytes`,
+  );
+  const text = await textUntil(socket, (received) => received.includes("early-stream-bytes"));
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 101/);
+  assert.match(text, /early-stream-bytes/);
+});
+
+test("an upgrade body over the checked limit is refused before the upgrade", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["true"],"AttachStdout":true}');
+  const execId = (exec.json as { Id: string }).Id;
+  const socket = await openRawConnection(fixture);
+  socket.write(
+    `POST /v1.56/exec/${execId}/start HTTP/1.1\r\nHost: docker\r\n` +
+      `${UPGRADE_HEADERS}Content-Type: application/json\r\nContent-Length: 1100000\r\n\r\n`,
+  );
+  const text = await textUntil(socket, (received) => received.includes("400"));
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 400/);
+  assert.deepEqual(fixture.daemon.upgrades, []);
+});
+
+test("a wait reply's headers reach the client before the daemon sends its body", async (t) => {
+  const fixture = await startFixture(t);
+  const id = await createAgentContainer(fixture, "web");
+  const req = request({
+    socketPath: fixture.proxy.socketPath,
+    method: "POST",
+    path: `/v1.56/containers/${id}/wait?condition=next-exit`,
+    agent: false,
+  });
+  const response = once(req, "response");
+  req.end();
+  const [res] = await withTimeout(response, 5_000, "the wait response headers");
+  assert.equal(res.statusCode, 200);
+  const chunks: Buffer[] = [];
+  res.on("data", (chunk: Buffer) => chunks.push(chunk));
+  const ended = once(res, "end");
+  assert.equal(chunks.length, 0, "the held body arrived before its headers");
+  fixture.daemon.releaseWaits();
+  await ended;
+  assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString("utf8")), { StatusCode: 0 });
 });
 
 test("a stream into another container is refused before anything is piped", async (t) => {
