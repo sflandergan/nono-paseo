@@ -5,8 +5,8 @@ declare const execIdBrand: unique symbol;
 /**
  * A container's full Docker object ID.
  *
- * Only `parseContainerId` creates it, from a daemon answer or the agent's saved Docker resource
- * record. A short ID or a name is a container reference, never a container ID.
+ * Only `parseContainerId` creates it, from a daemon answer or the file that keeps an agent's
+ * Docker objects. A short ID or a name is a container reference, never a container ID.
  */
 export type ContainerId = string & { readonly [containerIdBrand]: "ContainerId" };
 
@@ -14,8 +14,8 @@ export type ContainerId = string & { readonly [containerIdBrand]: "ContainerId" 
  * A network's full Docker object ID, either the 64-character local form or the 25-character
  * swarm-scoped form.
  *
- * Only `parseNetworkId` creates it, from a daemon answer or the agent's saved Docker resource
- * record.
+ * Only `parseNetworkId` creates it, from a daemon answer or the file that keeps an agent's
+ * Docker objects.
  */
 export type NetworkId = string & { readonly [networkIdBrand]: "NetworkId" };
 

@@ -7,9 +7,9 @@ declare const agentPathKeyBrand: unique symbol;
  * A stable, file-name-safe key naming one agent's Docker access artifacts.
  *
  * Agent IDs can be long or contain characters unsafe in file names; the key is the first 16 hex
- * characters of their SHA-256, so it names the agent's proxy socket, saved Docker resource file,
- * and generated volume names while keeping proxy socket paths under the macOS limit. Created only
- * by `agentPathKeyFor`.
+ * characters of their SHA-256, so it names the agent's proxy socket, the file that keeps an
+ * agent's Docker objects, and generated volume names while keeping proxy socket paths under the
+ * macOS limit. Created only by `agentPathKeyFor`.
  */
 export type AgentPathKey = string & { readonly [agentPathKeyBrand]: "AgentPathKey" };
 

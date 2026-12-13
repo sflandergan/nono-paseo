@@ -4,7 +4,7 @@ declare const volumeNameBrand: unique symbol;
  * A Docker volume name.
  *
  * Volumes are identified by name rather than by a daemon ID. Only `parseVolumeName` creates it,
- * from a daemon answer or the agent's saved Docker resource record.
+ * from a daemon answer or the file that keeps an agent's Docker objects.
  */
 export type VolumeName = string & { readonly [volumeNameBrand]: "VolumeName" };
 
