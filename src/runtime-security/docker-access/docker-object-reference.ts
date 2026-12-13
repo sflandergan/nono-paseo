@@ -31,6 +31,42 @@ export function networkReference(value: string): NetworkReference | null {
   return isObjectReference(value) ? (value as NetworkReference) : null;
 }
 
+/**
+ * Splits raw container reference values into the parsed references and the raw values that are not
+ * references. The policy denies every unknown value as a container the daemon does not know.
+ */
+export function containerReferences(values: readonly string[]): {
+  readonly containers: readonly ContainerReference[];
+  readonly unknownContainers: readonly string[];
+} {
+  const containers: ContainerReference[] = [];
+  const unknownContainers: string[] = [];
+  for (const value of values) {
+    const reference = containerReference(value);
+    if (reference === null) unknownContainers.push(value);
+    else containers.push(reference);
+  }
+  return { containers, unknownContainers };
+}
+
+/**
+ * Splits raw network reference values into the parsed references and the raw values that are not
+ * references. The policy denies every unknown value as a network the daemon does not know.
+ */
+export function networkReferences(values: readonly string[]): {
+  readonly networks: readonly NetworkReference[];
+  readonly unknownNetworks: readonly string[];
+} {
+  const networks: NetworkReference[] = [];
+  const unknownNetworks: string[] = [];
+  for (const value of values) {
+    const reference = networkReference(value);
+    if (reference === null) unknownNetworks.push(value);
+    else networks.push(reference);
+  }
+  return { networks, unknownNetworks };
+}
+
 function isObjectReference(value: string): boolean {
   return value !== "" && !PATH_SEPARATOR_OR_NUL.test(value);
 }

@@ -20,10 +20,20 @@ export interface ReferenceSet {
   readonly containers: readonly ContainerReference[];
   readonly networks: readonly NetworkReference[];
   readonly execs: readonly ExecId[];
+  /** Raw values from the request that are not container references; each is denied as not found. */
+  readonly unknownContainers: readonly string[];
+  /** Raw values from the request that are not network references; each is denied as not found. */
+  readonly unknownNetworks: readonly string[];
 }
 
 /** A request that names no container, network, or exec instance. */
-export const NO_REFERENCES: ReferenceSet = { containers: [], networks: [], execs: [] };
+export const NO_REFERENCES: ReferenceSet = {
+  containers: [],
+  networks: [],
+  execs: [],
+  unknownContainers: [],
+  unknownNetworks: [],
+};
 
 /**
  * The daemon's answers for the references a request uses, looked up by the proxy before judging.

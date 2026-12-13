@@ -118,3 +118,11 @@ test("a build on an unknown network is reported as not found", () => {
     "not-found",
   );
 });
+
+test("a build naming a malformed network is reported as not found", () => {
+  const denied = assertStatus(
+    decide({ method: "POST", path: "/build", query: new URLSearchParams("networkmode=a/b") }),
+    "not-found",
+  );
+  assert.equal(denied.reason, "no such network: a/b");
+});

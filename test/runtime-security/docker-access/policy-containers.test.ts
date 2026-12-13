@@ -236,6 +236,38 @@ test("creating a container on an unknown network is reported as not found", () =
   assertStatus(decideContainerCreate(withHostConfig({ NetworkMode: "missing-net" })), "not-found");
 });
 
+test("a container create naming a malformed container reference is reported as not found", () => {
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ VolumesFrom: ["/etc:ro"] }, "/etc"],
+    [{ VolumesFrom: [""] }, ""],
+    [{ NetworkMode: "container:a/b" }, "a/b"],
+    [{ PidMode: "container:" }, ""],
+  ];
+  for (const [hostConfig, reference] of cases) {
+    const denied = assertStatus(decideContainerCreate(withHostConfig(hostConfig)), "not-found");
+    assert.equal(denied.reason, `no such container: ${reference}`);
+  }
+  const endpoint = containerCreateRequestBody({
+    NetworkingConfig: { EndpointsConfig: { bridge: { Links: ["a/b"] } } },
+  });
+  const endpointDenial = assertStatus(decideContainerCreate(endpoint), "not-found");
+  assert.equal(endpointDenial.reason, "no such container: a/b");
+});
+
+test("a container create naming a malformed network reference is reported as not found", () => {
+  const cases: Array<[Record<string, unknown>, string]> = [
+    [{ HostConfig: { NetworkMode: "a/b" } }, "a/b"],
+    [{ NetworkingConfig: { EndpointsConfig: { "a/b": {} } } }, "a/b"],
+  ];
+  for (const [fields, reference] of cases) {
+    const denied = assertStatus(
+      decideContainerCreate(containerCreateRequestBody(fields)),
+      "not-found",
+    );
+    assert.equal(denied.reason, `no such network: ${reference}`);
+  }
+});
+
 test("judging a container create with anonymous volumes reserves no names", async () => {
   const saved: AgentDockerObjectsState[] = [];
   const objects = createAgentDockerObjects(

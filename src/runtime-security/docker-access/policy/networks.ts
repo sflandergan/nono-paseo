@@ -14,8 +14,9 @@ import {
 } from "../allowed-fields.ts";
 import type { AgentDockerObjectsView, DockerRequestReading, RouteRule } from "../docker-request-policy.ts";
 import { parseContainerId, parseNetworkId, type NetworkId } from "../docker-object-id.ts";
-import { containerReference, networkReference, type ContainerReference, type NetworkReference } from "../docker-object-reference.ts";
+import { containerReference, containerReferences, networkReference } from "../docker-object-reference.ts";
 import {
+  NO_REFERENCES,
   resolvedContainerId,
   type ReferenceSet,
   type ResolvedDockerObjects,
@@ -154,14 +155,12 @@ export const decideNetworkDisconnect = networkMembershipChange(NETWORK_DISCONNEC
 /** Lists the container a network connect or disconnect body names, plus endpoint link sources. */
 export function networkConnectReferences(body: Record<string, unknown> | null): ReferenceSet {
   const container = body?.["Container"];
-  const fromContainer = typeof container === "string" ? containerReferences([container]) : [];
   return {
-    containers: [
-      ...fromContainer,
-      ...containerReferences(stringList(objectField(body, "EndpointConfig")?.["Links"]).map(sourceOf)),
-    ],
-    networks: [],
-    execs: [],
+    ...NO_REFERENCES,
+    ...containerReferences([
+      ...(typeof container === "string" ? [container] : []),
+      ...stringList(objectField(body, "EndpointConfig")?.["Links"]).map(sourceOf),
+    ]),
   };
 }
 
@@ -305,13 +304,6 @@ function withSourceId(entry: unknown, resolved: ResolvedDockerObjects, keepNameA
   const id = resolvedContainerId(reference, resolved);
   const kept = suffix.length > 0 ? suffix : keepNameAsAlias ? [source] : [];
   return [id, ...kept].join(":");
-}
-
-function containerReferences(values: readonly string[]): ContainerReference[] {
-  return values.flatMap((value) => {
-    const reference = containerReference(value);
-    return reference === null ? [] : [reference];
-  });
 }
 
 function replaceList(object: Record<string, unknown>, field: string, map: (entry: unknown) => unknown): void {

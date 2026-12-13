@@ -16,11 +16,12 @@ import type { AgentDockerObjectsView, DockerRequestReading, RouteRule } from "..
 import { parseContainerId, parseNetworkId, type ContainerId } from "../docker-object-id.ts";
 import {
   containerReference,
+  containerReferences,
   networkReference,
-  type ContainerReference,
-  type NetworkReference,
+  networkReferences,
 } from "../docker-object-reference.ts";
 import {
+  NO_REFERENCES,
   resolvedContainerId,
   resolvedNetworkId,
   type ReferenceSet,
@@ -287,23 +288,23 @@ export function containerOwnershipDenial(
  */
 export function containerCreateReferences(body: Record<string, unknown> | null): ReferenceSet {
   const hostConfig = objectField(body, "HostConfig");
-  const containers = [
-    ...containerReferences(stringList(hostConfig?.["VolumesFrom"]).map(sourceOf)),
-    ...containerReferences(stringList(hostConfig?.["Links"]).map(sourceOf)),
-    ...MODES_NAMING_CONTAINERS.flatMap((field) => containerReferences(containerOfMode(hostConfig?.[field]))),
-  ];
-  const networks = networkOfMode(hostConfig?.["NetworkMode"]);
   const endpoints = objectField(objectField(body, "NetworkingConfig"), "EndpointsConfig") ?? {};
+  const endpointNetworks: string[] = [];
+  const endpointLinks: string[] = [];
   for (const [network, endpoint] of Object.entries(endpoints)) {
-    if (!isPredefinedNetworkName(network)) {
-      const reference = networkReference(network);
-      if (reference !== null) networks.push(reference);
-    }
-    if (isJsonObject(endpoint)) {
-      containers.push(...containerReferences(stringList(endpoint["Links"]).map(sourceOf)));
-    }
+    if (!isPredefinedNetworkName(network)) endpointNetworks.push(network);
+    if (isJsonObject(endpoint)) endpointLinks.push(...stringList(endpoint["Links"]).map(sourceOf));
   }
-  return { containers, networks, execs: [] };
+  return {
+    ...NO_REFERENCES,
+    ...containerReferences([
+      ...stringList(hostConfig?.["VolumesFrom"]).map(sourceOf),
+      ...stringList(hostConfig?.["Links"]).map(sourceOf),
+      ...MODES_NAMING_CONTAINERS.flatMap((field) => containerOfMode(hostConfig?.[field])),
+      ...endpointLinks,
+    ]),
+    ...networkReferences([...networkOfMode(hostConfig?.["NetworkMode"]), ...endpointNetworks]),
+  };
 }
 
 /** Replaces every container and network name in a container create body with the daemon's full ID. */
@@ -420,23 +421,17 @@ function forwardedNetworkReference(value: string, resolved: ResolvedDockerObject
   return reference === null ? value : resolvedNetworkId(reference, resolved);
 }
 
-function containerReferences(values: readonly string[]): ContainerReference[] {
-  return values.flatMap((value) => {
-    const reference = containerReference(value);
-    return reference === null ? [] : [reference];
-  });
-}
-
 function containerOfMode(value: unknown): string[] {
   return typeof value === "string" && value.startsWith(CONTAINER_MODE_PREFIX)
     ? [value.slice(CONTAINER_MODE_PREFIX.length)]
     : [];
 }
 
-function networkOfMode(value: unknown): NetworkReference[] {
-  if (typeof value !== "string" || value.startsWith(CONTAINER_MODE_PREFIX) || isPredefinedNetworkName(value)) return [];
-  const reference = networkReference(value);
-  return reference === null ? [] : [reference];
+function networkOfMode(value: unknown): string[] {
+  if (typeof value !== "string" || value.startsWith(CONTAINER_MODE_PREFIX) || isPredefinedNetworkName(value)) {
+    return [];
+  }
+  return [value];
 }
 
 function replaceList(object: Record<string, unknown>, field: string, map: (entry: unknown) => unknown): void {

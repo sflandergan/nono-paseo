@@ -84,6 +84,21 @@ test("disconnecting the agent's container from the bridge network is allowed", (
   assertAllowed(request("POST", "/networks/bridge/disconnect", { body: '{"Container":"agent-db","Force":false}' }));
 });
 
+test("a network connect naming a malformed container reference is reported as not found", () => {
+  const cases: Array<[string, string]> = [
+    ['{"Container":"a/b"}', "a/b"],
+    ['{"Container":""}', ""],
+    ['{"Container":"agent-db","EndpointConfig":{"Links":["a/b"]}}', "a/b"],
+  ];
+  for (const [body, reference] of cases) {
+    const connectDenial = assertStatus(
+      request("POST", "/networks/agent-net/connect", { body }),
+      "not-found",
+    );
+    assert.equal(connectDenial.reason, `no such container: ${reference}`);
+  }
+});
+
 test("a network listing keeps the agent's networks and the predefined networks", () => {
   const rows = [
     { Id: AGENT_NETWORK_ID, Name: "agent-net" },

@@ -4,7 +4,7 @@ import {
   unreviewedParameter,
   type AllowedFieldTable,
 } from "../allowed-fields.ts";
-import { networkReference } from "../docker-object-reference.ts";
+import { networkReferences } from "../docker-object-reference.ts";
 import { NO_REFERENCES, type ReferenceSet } from "../docker-object-resolution.ts";
 import { allow, deny, onlyQueryParameters } from "../docker-policy-decision.ts";
 import type { RouteRule } from "../docker-request-policy.ts";
@@ -56,8 +56,7 @@ export function buildReferences(query: URLSearchParams): ReferenceSet {
   if (isBuildNetworkModeWithoutLookup(mode) || isHostNetwork(mode) || mode.startsWith(CONTAINER_MODE_PREFIX)) {
     return NO_REFERENCES;
   }
-  const reference = networkReference(mode);
-  return reference === null ? NO_REFERENCES : { containers: [], networks: [reference], execs: [] };
+  return { ...NO_REFERENCES, ...networkReferences([mode]) };
 }
 
 /**

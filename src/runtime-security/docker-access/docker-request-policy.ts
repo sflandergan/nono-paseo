@@ -198,6 +198,8 @@ function collectReferences(route: RouteMatch, body: Record<string, unknown> | nu
     containers: [...(fromPath?.type === "container" ? [fromPath.value] : []), ...fromRequest.containers],
     networks: [...(fromPath?.type === "network" ? [fromPath.value] : []), ...fromRequest.networks],
     execs: [...(fromPath?.type === "exec" ? [fromPath.value] : []), ...fromRequest.execs],
+    unknownContainers: fromRequest.unknownContainers,
+    unknownNetworks: fromRequest.unknownNetworks,
   };
 }
 
@@ -216,9 +218,18 @@ function bodyReferences(kind: RouteKind, body: Record<string, unknown> | null, q
   }
 }
 
-function firstUnknownReference(references: ReferenceSet, resolved: ResolvedDockerObjects): string | null {
-  const container = references.containers.find((reference) => resolved.containerId(reference) === null);
+function firstUnknownReference(
+  references: ReferenceSet,
+  resolved: ResolvedDockerObjects,
+): string | null {
+  const container = references.containers.find(
+    (reference) => resolved.containerId(reference) === null,
+  );
   if (container !== undefined) return `no such container: ${container}`;
+  const unknownContainer = references.unknownContainers[0];
+  if (unknownContainer !== undefined) return `no such container: ${unknownContainer}`;
   const network = references.networks.find((reference) => resolved.network(reference) === null);
-  return network === undefined ? null : `no such network: ${network}`;
+  if (network !== undefined) return `no such network: ${network}`;
+  const unknownNetwork = references.unknownNetworks[0];
+  return unknownNetwork === undefined ? null : `no such network: ${unknownNetwork}`;
 }
