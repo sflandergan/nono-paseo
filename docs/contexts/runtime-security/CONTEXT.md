@@ -74,6 +74,19 @@ The Docker request policy's outcome for one request: allow, possibly with the re
 or deny with a reason.
 _Avoid_: Decision, policy decision, verdict, handling
 
+**Docker route policy**:
+The rules for one Docker API route: which requests it governs, which request fields it accepts,
+how it decides, and what happens to the daemon's reply.
+_Avoid_: Rule, handler
+
+**Docker field policy**:
+The part of a Docker route policy that governs one request field: which Docker objects its value
+names, whether the agent may use them, and the value the daemon receives.
+_Avoid_: Field rule, check
+
+**Request field**:
+A named value in a Docker request: a URL query parameter or a JSON body field.
+
 **Docker object reference**:
 What a Docker client uses to name a container or network: its name, a short ID, or its full ID.
 A name can point to a different object after the one it named is removed.

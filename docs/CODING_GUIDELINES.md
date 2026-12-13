@@ -29,6 +29,24 @@ audits do not apply to bundled shell or browser code.
   Retaining it requires a concrete sequential or declarative readability reason. Never compress
   formatting to evade review.
 
+## File organisation
+
+- **One concern per file.** A file owns one concept and its name says what it contains. Do not
+  park unrelated helpers in a file because it is nearby.
+- **A header comment states the file's purpose** in one or two sentences, in the first comment
+  after the imports.
+- **Order within a file, top to bottom:** imports; exported types and interfaces (the contract);
+  constants and data tables; exported functions, entry points first; private helpers.
+- **Callers go above callees.** A private helper sits after the first function that uses it, so a
+  reader can stop after the exported section and understand the file.
+- **Do not interleave** exported and private declarations, or two concerns, in one section.
+- **Shared helpers live in a leaf module** that no feature module imports from a sibling. Do not
+  copy a helper into a second file.
+- **Dependencies point one way:** value objects, then leaf modules, then feature modules, then the
+  entrypoint. No module imports the module that composes it, even for types.
+- **Never mutate an argument.** Return a new value. A function whose name reads like a query must
+  not change its input.
+
 ## Errors and documentation
 
 - Propagate errors or report enough operation and target context to diagnose them.
@@ -47,8 +65,10 @@ audits do not apply to bundled shell or browser code.
 
 Enumerate every changed item before handoff:
 
-- each changed exported TypeScript declaration, with its path and line; and
-- each changed TypeScript function-like body over 40 physical lines, with its path and line.
+- each changed exported TypeScript declaration, with its path and line;
+- each changed TypeScript function-like body over 40 physical lines, with its path and line; and
+- each changed TypeScript file: its stated purpose, whether its sections follow the file
+  organisation order, and a split-or-justify note when it exceeds about 250 lines.
 
 For each item, report the correction made or a concrete exception that justifies retaining it. This
 audit adds no lint dependency and no blanket documentation generator.
