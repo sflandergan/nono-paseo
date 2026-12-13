@@ -1,6 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
-import { describeError } from "../docker-access/error-description.ts";
+import { describeError } from "../error-description.ts";
 
 declare const directoryPathBrand: unique symbol;
 

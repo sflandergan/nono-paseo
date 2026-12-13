@@ -11,7 +11,7 @@ import { createDockerDaemonClient, type DockerDaemonClient } from "./docker-daem
 import { startDockerDaemonProxy, type DockerDaemonProxy } from "./docker-daemon-proxy.ts";
 import { resolveDockerEndpoint } from "./docker-endpoint.ts";
 import type { ContainerId, NetworkId } from "./docker-object-id.ts";
-import { describeError } from "./error-description.ts";
+import { describeError } from "../error-description.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 import type { VolumeName } from "./volume-name.ts";
 

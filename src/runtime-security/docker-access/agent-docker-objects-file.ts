@@ -10,7 +10,7 @@ import {
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
-import { describeError } from "./error-description.ts";
+import { describeError } from "../error-description.ts";
 import { parseVolumeName } from "./volume-name.ts";
 
 const DIRECTORY_MODE = 0o700;

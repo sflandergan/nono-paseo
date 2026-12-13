@@ -5,7 +5,7 @@ import {
   type OutgoingHttpHeaders,
 } from "node:http";
 import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-version.ts";
-import { describeError } from "./error-description.ts";
+import { describeError } from "../error-description.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 const DAEMON_REQUEST_TIMEOUT_MS = 15_000;

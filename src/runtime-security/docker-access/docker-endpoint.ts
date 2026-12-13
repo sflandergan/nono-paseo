@@ -1,6 +1,6 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { describeError } from "./error-description.ts";
+import { describeError } from "../error-description.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 
 /** The Docker daemon's standard socket, used when `DOCKER_HOST` is unset or empty. */

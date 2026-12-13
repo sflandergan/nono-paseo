@@ -32,7 +32,7 @@ import {
   type ForwardedDockerRequest,
 } from "./docker-response-handling.ts";
 import { matchRoute, splitApiPath, type BodyHandling } from "./docker-routes.ts";
-import { describeError } from "./error-description.ts";
+import { describeError } from "../error-description.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 const PROXY_DIRECTORY_MODE = 0o700;
@@ -418,13 +418,13 @@ function sendRefusal(res: ServerResponse, proxyRefusal: ProxyRefusal): void {
 }
 
 function failRequest(res: ServerResponse, context: DockerProxyContext, error: unknown): void {
-  context.logger.warn(`nono-paseo: Docker proxy request failed: ${describeError(error)}`);
+  context.logger.warn(`nono-paseo: Docker daemon proxy request failed: ${describeError(error)}`);
   if (res.headersSent) res.destroy();
   else sendRefusal(res, unreachable(context));
 }
 
 function failUpgrade(socket: Duplex, context: DockerProxyContext, error: unknown): void {
-  context.logger.warn(`nono-paseo: Docker proxy stream failed: ${describeError(error)}`);
+  context.logger.warn(`nono-paseo: Docker daemon proxy stream failed: ${describeError(error)}`);
   socket.destroy();
 }
 

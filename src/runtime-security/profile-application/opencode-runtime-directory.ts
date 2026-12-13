@@ -1,5 +1,5 @@
 import { isAbsolute, join } from "node:path";
-import { describeError } from "../docker-access/error-description.ts";
+import { describeError } from "../error-description.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 
 const PASEO_HOME_VARIABLE = "PASEO_HOME";
