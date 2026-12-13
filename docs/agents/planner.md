@@ -21,7 +21,14 @@ loaded authorities do not document; do not infer or fabricate the decision.
 
 ## Repo Specifics
 
-<!-- Add project-specific rules here. -->
+- Every plan that adds or restructures production code has a "Domain model" section: a table from
+  each glossary term it implements to the modules and types that implement it, and the list of
+  value objects it introduces or reuses. Apply the "Domain language and structure" rules of
+  `docs/CODING_GUIDELINES.md` to every planned module and type name.
+- Glossary or ADR changes a spec or plan depends on are committed before the plan is approved.
+  Never defer them to a later workflow step.
+- Specify module boundaries, interfaces, and value objects in task files; do not pre-write whole
+  implementations that freeze the design inside the plan.
 
 ## Area Docs
 

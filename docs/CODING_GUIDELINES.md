@@ -23,6 +23,23 @@ audits do not apply to bundled shell or browser code.
 - Use established domain terminology when an actual glossary exists. Name technical mechanics by
   their effect. If a change needs a domain concept no glossary defines, request design or domain
   clarification rather than inventing glossary authority.
+- Module, type, and exported function names use glossary terms. A technical mechanic named "by its
+  effect" states one concrete effect (`strict-json`, `unix-socket-path`). Vague collective nouns
+  (`rules`, `decisions`, `references`, `general`, `helpers`, `utils`, `common`, `misc`, `state`,
+  `handling`) are not effect names.
+- Organize modules around domain concepts (one aggregate or one kind of domain object per module),
+  not around processing stages or mechanisms. All rules about one concept live with that concept.
+- Model identifiers and validated domain values as value objects: branded types created only by a
+  validating constructor at the boundary that owns the input, following
+  `src/runtime-security/profile-application/directory-path.ts`. Exported signatures never pass an
+  identifier, version, path, or other validated value as a plain `string`; plain strings are for
+  protocol text and messages.
+- Define each domain rule and constant once, in the module of the concept it belongs to.
+- Keep the domain core free of I/O. Persistence, transport, and host-process concerns live in
+  separate modules, and their vocabulary (record, store, row, request handler) stays out of domain
+  names.
+- The plugin entrypoint composes features; one feature does not wrap or call another feature's
+  hook handling.
 - Keep orchestration and implementation at distinct abstraction levels.
 - Prefer straightforward composable functions and returned data over unnecessary mutation.
 - A changed TypeScript function-like body over 40 physical lines requires decomposition review.
@@ -48,7 +65,8 @@ audits do not apply to bundled shell or browser code.
 Enumerate every changed item before handoff:
 
 - each changed exported TypeScript declaration, with its path and line; and
-- each changed TypeScript function-like body over 40 physical lines, with its path and line.
+- each changed TypeScript function-like body over 40 physical lines, with its path and line; and
+- each new module and exported type, with the glossary term or concrete effect it is named after.
 
 For each item, report the correction made or a concrete exception that justifies retaining it. This
 audit adds no lint dependency and no blanket documentation generator.
