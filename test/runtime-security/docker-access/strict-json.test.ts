@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parse } from "lossless-json";
 import { parseStrictJson } from "../../../src/runtime-security/docker-access/strict-json.ts";
 
 test("a repeated field at any depth is rejected", () => {
@@ -33,19 +32,29 @@ test("a malformed document is rejected without echoing its content", () => {
   });
 });
 
-test("lossless-json does not report a repeated key whose values are equal", () => {
-  let reported = false;
-  parse('{"a":1,"a":1}', null, {
-    parseNumber: Number,
-    onDuplicateKey: () => {
-      reported = true;
-    },
-  });
-  assert.equal(reported, false);
+test("a field repeated with the same value is refused", () => {
+  assert.throws(() => parseStrictJson('{"a":1,"a":1}'), /repeated field in JSON body/);
 });
 
-test("a field repeated with an equal value is accepted", () => {
-  assert.equal(JSON.stringify(parseStrictJson('{"a":1,"a":1}')), '{"a":1}');
+test("an escaped spelling of a repeated field is refused", () => {
+  assert.throws(() => parseStrictJson('{"a":1,"\\u0061":1}'), /repeated field in JSON body/);
+});
+
+test("an equal-value repeated field at depth is refused", () => {
+  assert.throws(
+    () => parseStrictJson('{"outer":{"a":1,"a":1}}'),
+    /repeated field in JSON body/,
+  );
+});
+
+test("the same field in distinct nested objects is allowed", () => {
+  const text = '{"a":{"a":1},"b":{"a":2}}';
+  assert.equal(JSON.stringify(parseStrictJson(text)), text);
+});
+
+test("key-like text inside a string is not a repeated field", () => {
+  const text = '{"s":"{\\"a\\":1,\\"a\\":1}"}';
+  assert.equal(JSON.stringify(parseStrictJson(text)), text);
 });
 
 test("very deep nesting is refused without exhausting the stack", () => {
