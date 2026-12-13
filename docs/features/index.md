@@ -3,3 +3,6 @@
 - [Profile application](profile-application.md) — applies the official nono OpenCode profile to
   Paseo's built-in OpenCode agents, scoped to the agent's workspace or requested directory, and
   bootstraps the official pack with `nono pull` when it is missing.
+- [Docker access](docker-access.md) — mediates a covered agent's Docker use through a per-agent
+  filtering proxy on a plugin-owned socket, restricting it to the agent's own Docker resources with
+  no host bind mounts, privileged containers, or BuildKit.

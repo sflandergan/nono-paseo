@@ -24,6 +24,7 @@ it is never a skip or a substitute run.
 ## Where tests live
 
 - Unit tests: `test/runtime-security/profile-application/`
+- Unit tests: `test/runtime-security/container-access/`
 - Integration suite, scenarios, and fixtures: `test/integration/`
 
 ## Rules
@@ -33,3 +34,19 @@ it is never a skip or a substitute run.
   composition or runtime boundary.
 - Isolate test state and assert observable results, not existence or logger calls.
 - Name the triggering situation and expected behavior, not change history or internal labels.
+
+## Manual macOS Docker check
+
+The integration suite runs the Paseo daemon in a Linux container and needs a host Docker socket
+that its group can write (Docker Desktop and a default Linux engine both qualify). On macOS with
+Docker Desktop, verify Docker access by hand once per release:
+
+1. In a covered agent, `docker ps` works through the proxy.
+2. In the same agent, connecting to the raw daemon socket fails:
+   `DOCKER_HOST=unix:///var/run/docker.sock docker ps` reports a permission error (Seatbelt
+   denies the connect), proving the proxy is the only path.
+3. In the same agent, a legacy `docker build` of a two-line Dockerfile succeeds.
+4. In the same agent, a Testcontainers-style session succeeds: pull an image, create a container
+   with a published port, exec into it, read its logs, copy a file in with `docker cp`, and remove
+   it. A suite that bind-mounts a host directory into its containers (such as this repository's
+   `pnpm test:integration`) is refused by design.
