@@ -40,7 +40,7 @@ export const decideImageSave = parametersOnly(["names", "platform"]);
 export function buildReferences(query: URLSearchParams): ReferenceSet {
   const mode = query.get("networkmode") ?? "";
   const needsLookup = !BUILD_MODES_WITHOUT_LOOKUP.includes(mode) && mode !== "host" && !mode.startsWith("container:");
-  return { containers: [], networks: needsLookup ? [mode] : [] };
+  return { containers: [], networks: needsLookup ? [mode] : [], execs: [] };
 }
 
 /**

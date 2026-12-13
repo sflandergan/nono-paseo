@@ -1,11 +1,12 @@
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
+import type { ContainerId, ExecId } from "./docker-object-id.ts";
 import type { RouteKind, RouteMatch, RouteReference } from "./routes.ts";
 import type { VolumeName } from "./volume-name.ts";
 
 /** The read members of an agent's Docker objects that the Docker request policy consults. */
 export type AgentDockerObjectsView = Pick<
   AgentDockerObjects,
-  "agentId" | "hasContainer" | "hasNetwork" | "hasVolume" | "containerOfExec" | "reserveAnonymousVolumeName"
+  "agentId" | "hasContainer" | "hasNetwork" | "hasVolume" | "reserveAnonymousVolumeName"
 >;
 
 /** A network as the daemon identifies it. */
@@ -15,21 +16,24 @@ export interface NetworkIdentity {
 }
 
 /**
- * The daemon's answers for the names a request uses, looked up by the proxy before deciding.
- * `null` means the daemon knows no such container or network.
+ * The daemon's answers for the references a request uses, looked up by the proxy before deciding.
+ * `null` means the daemon knows no such container, network, or exec instance.
  */
 export interface ResolvedReferences {
   containerId(reference: string): string | null;
   network(reference: string): NetworkIdentity | null;
+  /** The container an exec instance runs in, as the daemon reports it. */
+  containerOfExec(execId: ExecId): ContainerId | null;
 }
 
-/** The container and network names a request uses, in its path, query, or body. */
+/** The container and network names and exec instances a request uses, in its path, query, or body. */
 export interface ReferenceSet {
   readonly containers: readonly string[];
   readonly networks: readonly string[];
+  readonly execs: readonly ExecId[];
 }
 
-export const NO_REFERENCES: ReferenceSet = { containers: [], networks: [] };
+export const NO_REFERENCES: ReferenceSet = { containers: [], networks: [], execs: [] };
 
 /** A request whose path, version, and body passed parsing, ready for the daemon's answers. */
 export interface PreparedDockerRequest {

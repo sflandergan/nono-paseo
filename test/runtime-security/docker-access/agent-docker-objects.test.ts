@@ -9,10 +9,8 @@ import {
 import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
 import {
   parseContainerId,
-  parseExecId,
   parseNetworkId,
   type ContainerId,
-  type ExecId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
 import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
@@ -22,7 +20,6 @@ const AGENT_PATH_KEY = agentPathKeyFor(AGENT_ID);
 const CONTAINER_ID = containerIdFixture("a");
 const NETWORK_ID = networkIdFixture("b");
 const VOLUME_NAME = volumeNameFixture("agent-data");
-const EXEC_ID = execIdFixture("e");
 
 function containerIdFixture(character: string): ContainerId {
   const id = parseContainerId(character.repeat(64));
@@ -32,12 +29,6 @@ function containerIdFixture(character: string): ContainerId {
 
 function networkIdFixture(character: string): NetworkId {
   const id = parseNetworkId(character.repeat(64));
-  assert.ok(id !== null);
-  return id;
-}
-
-function execIdFixture(character: string): ExecId {
-  const id = parseExecId(character.repeat(64));
   assert.ok(id !== null);
   return id;
 }
@@ -100,14 +91,6 @@ test("a saved state resumes the objects and the next generated volume name", () 
   assert.equal(objects.reserveAnonymousVolumeName(), `nono-paseo-${AGENT_PATH_KEY}-anon-3`);
 });
 
-test("exec IDs are remembered only while the plugin process runs", () => {
-  const { objects, saves } = createAggregate();
-  objects.addExec(EXEC_ID, CONTAINER_ID);
-  assert.equal(objects.containerOfExec(EXEC_ID), CONTAINER_ID);
-  assert.equal(objects.containerOfExec(execIdFixture("f")), null);
-  assert.deepEqual(saves, []);
-});
-
 test("generated volume names carry the agent key and are saved with the next change", async () => {
   const { objects, saves } = createAggregate();
   const prefix = `nono-paseo-${AGENT_PATH_KEY}-anon-`;
@@ -118,15 +101,6 @@ test("generated volume names carry the agent key and are saved with the next cha
   await objects.add({ kind: "volume", name: second });
   assert.equal(saves.at(-1)?.anonymousVolumeCount, 2);
   assert.deepEqual(saves.at(-1)?.volumes, [second]);
-});
-
-test("removing a container also forgets the execs that ran in it", async () => {
-  const { objects } = createAggregate();
-  await objects.add({ kind: "container", id: CONTAINER_ID });
-  objects.addExec(EXEC_ID, CONTAINER_ID);
-  await objects.remove({ kind: "container", id: CONTAINER_ID });
-  assert.equal(objects.hasContainer(CONTAINER_ID), false);
-  assert.equal(objects.containerOfExec(EXEC_ID), null);
 });
 
 test("removing networks and volumes forgets them", async () => {

@@ -11,10 +11,8 @@ import {
 import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
 import {
   parseContainerId,
-  parseExecId,
   parseNetworkId,
   type ContainerId,
-  type ExecId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
 import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
@@ -26,16 +24,9 @@ const AGENT_PATH_KEY = agentPathKeyFor(AGENT_ID);
 const CONTAINER_ID = containerIdFixture("a");
 const NETWORK_ID = networkIdFixture("b");
 const VOLUME_NAME = volumeNameFixture("agent-data");
-const EXEC_ID = execIdFixture("e");
 
 function containerIdFixture(character: string): ContainerId {
   const id = parseContainerId(character.repeat(64));
-  assert.ok(id !== null);
-  return id;
-}
-
-function execIdFixture(character: string): ExecId {
-  const id = parseExecId(character.repeat(64));
   assert.ok(id !== null);
   return id;
 }
@@ -106,20 +97,6 @@ test("an agent with no file has no Docker objects", async () => {
     assert.equal(objects.hasNetwork(NETWORK_ID), false);
     assert.equal(objects.hasVolume(VOLUME_NAME), false);
     assert.deepEqual(objects.containers(), []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("exec IDs are remembered only while the plugin process runs", async () => {
-  const fixture = await createFileFixture();
-  try {
-    const objects = await filesOf(fixture).load(AGENT_ID);
-    objects.addExec(EXEC_ID, CONTAINER_ID);
-    assert.equal(objects.containerOfExec(EXEC_ID), CONTAINER_ID);
-
-    const reloaded = await filesOf(fixture).load(AGENT_ID);
-    assert.equal(reloaded.containerOfExec(EXEC_ID), null);
   } finally {
     await fixture.cleanup();
   }

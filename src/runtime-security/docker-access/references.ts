@@ -25,7 +25,7 @@ export function containerCreateReferences(body: Record<string, unknown> | null):
     if (!PREDEFINED_NETWORK_NAMES.includes(network)) networks.push(network);
     if (isJsonObject(endpoint)) containers.push(...stringList(endpoint["Links"]).map(sourceOf));
   }
-  return { containers, networks };
+  return { containers, networks, execs: [] };
 }
 
 /** Replaces every container and network name in a container create body with the daemon's full ID. */
@@ -57,6 +57,7 @@ export function networkConnectReferences(body: Record<string, unknown> | null): 
       ...stringList(objectField(body, "EndpointConfig")?.["Links"]).map(sourceOf),
     ],
     networks: [],
+    execs: [],
   };
 }
 

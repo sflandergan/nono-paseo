@@ -99,8 +99,8 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
 
 /**
  * First policy stage: decodes the path, applies the API version rules, matches a reviewed route,
- * strictly parses a checked body, and lists the container and network names the request uses.
- * Returns a decision instead when the request is refused or malformed at this stage.
+ * strictly parses a checked body, and lists the container and network names and exec instances the
+ * request uses. Returns a decision instead when the request is refused or malformed at this stage.
  */
 export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequest | DockerDecision {
   const path = splitApiPath(request.path);
@@ -108,10 +108,12 @@ export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequ
   if (path.version !== null && compareDockerApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0) {
     return deny(`Docker API version ${path.version} is newer than the reviewed version ${REVIEWED_DOCKER_API_VERSION}`);
   }
-  const route = matchRoute(request.method, path.segments);
-  if (route === null) {
+  const matched = matchRoute(request.method, path.segments);
+  if (matched === null) {
     return deny(`${request.method} /${path.segments.join("/")} is not allowed for sandboxed agents`);
   }
+  if (!matched.matched) return badRequest(matched.problem);
+  const route = matched.route;
   const body = parseCheckedBody(route, request.body);
   if ("outcome" in body) return body;
   return {
@@ -170,6 +172,7 @@ function collectReferences(route: RouteMatch, body: Record<string, unknown> | nu
   return {
     containers: [...(fromPath?.type === "container" ? [fromPath.value] : []), ...fromRequest.containers],
     networks: [...(fromPath?.type === "network" ? [fromPath.value] : []), ...fromRequest.networks],
+    execs: [...(fromPath?.type === "exec" ? [fromPath.value] : []), ...fromRequest.execs],
   };
 }
 

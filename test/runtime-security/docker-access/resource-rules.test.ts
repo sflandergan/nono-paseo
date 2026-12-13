@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerDecision } from "../../../src/runtime-security/docker-access/decisions.ts";
+import type { DockerDecision, ResolvedReferences } from "../../../src/runtime-security/docker-access/decisions.ts";
 import {
   AGENT_CONTAINER_ID,
   AGENT_EXEC_ID,
   AGENT_NETWORK_ID,
   BRIDGE_NETWORK_ID,
   OTHER_CONTAINER_ID,
+  OTHER_EXEC_ID,
+  agentResources,
   assertAllowed,
   assertOutcome,
   assertRefused,
@@ -91,16 +93,44 @@ test("changing another container's resource limits is refused", () => {
   assertRefused(request("POST", "/containers/other-db/update", { body: '{"Memory":1}' }), /does not belong/);
 });
 
-test("starting, inspecting, and resizing a command the agent created is allowed", () => {
+test("starting, inspecting, and resizing an exec instance in the agent's container is allowed", () => {
   assertAllowed(request("POST", `/exec/${AGENT_EXEC_ID}/start`, { body: '{"Detach":false,"Tty":false}' }));
   assertAllowed(request("GET", `/exec/${AGENT_EXEC_ID}/json`));
   assertAllowed(request("POST", `/exec/${AGENT_EXEC_ID}/resize`, { query: "h=24&w=80" }));
 });
 
-test("starting or inspecting a command the agent did not create is refused", () => {
+test("an exec instance in another container is refused", () => {
+  const reason = new RegExp(`exec instance ${OTHER_EXEC_ID} runs in a container that does not belong to this agent`);
+  assertRefused(request("POST", `/exec/${OTHER_EXEC_ID}/start`, { body: '{"Detach":false}' }), reason);
+  assertRefused(request("GET", `/exec/${OTHER_EXEC_ID}/json`), reason);
+});
+
+test("an exec instance the daemon does not know is reported as not found", () => {
   const unknownExec = "9".repeat(64);
-  assertRefused(request("POST", `/exec/${unknownExec}/start`, { body: '{"Detach":false}' }), /exec .* does not belong/);
-  assertRefused(request("GET", `/exec/${unknownExec}/json`), /exec .* does not belong/);
+  const decision = request("POST", `/exec/${unknownExec}/start`, { body: '{"Detach":false}' });
+  assertOutcome(decision, "not-found");
+  assert.equal(decision.outcome === "not-found" ? decision.reason : "", `no such exec instance: ${unknownExec}`);
+  assertOutcome(request("GET", `/exec/${unknownExec}/json`), "not-found");
+});
+
+test("a malformed exec ID is refused without asking the daemon", () => {
+  let asked = false;
+  const lookups: ResolvedReferences = {
+    containerId: () => {
+      asked = true;
+      return null;
+    },
+    network: () => {
+      asked = true;
+      return null;
+    },
+    containerOfExec: () => {
+      asked = true;
+      return null;
+    },
+  };
+  assertOutcome(decide({ method: "GET", path: "/exec/not-a-hex-id/json" }, agentResources(), lookups), "bad-request");
+  assert.equal(asked, false);
 });
 
 test("inspecting the agent's network and the predefined bridge network is allowed by full ID", () => {

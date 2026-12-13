@@ -1,4 +1,5 @@
 import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-version.ts";
+import { parseExecId, type ExecId } from "./docker-object-id.ts";
 
 /** How the proxy reads a request body before deciding. */
 export type BodyHandling = "checked-json" | "stream" | "none";
@@ -16,12 +17,10 @@ export type RouteKind =
   | "volume-list" | "volume-create" | "volume-inspect" | "volume-remove"
   | "events";
 
-/** The one container, network, volume, or exec a route path names, and its segment position. */
-export interface RouteReference {
-  readonly type: "container" | "network" | "volume" | "exec";
-  readonly index: number;
-  readonly value: string;
-}
+/** The one container, network, volume, or exec a matched route path names, and its segment position. */
+export type RouteReference =
+  | { readonly type: "container" | "network" | "volume"; readonly index: number; readonly value: string }
+  | { readonly type: "exec"; readonly index: number; readonly value: ExecId };
 
 /** A request path matched to a known route. `segments` are decoded and exclude the version. */
 export interface RouteMatch {
@@ -30,6 +29,11 @@ export interface RouteMatch {
   readonly reference: RouteReference | null;
   readonly bodyHandling: BodyHandling;
 }
+
+/** A match for a method and path, or the malformed exec reference that prevents one. */
+export type RouteMatchResult =
+  | { readonly matched: true; readonly route: RouteMatch }
+  | { readonly matched: false; readonly problem: string };
 
 /** A request path split into its optional API version and decoded segments, or why it is refused. */
 export type ApiPath =
@@ -50,8 +54,9 @@ const CONTAINER_ACTIONS = [
 
 /**
  * The reviewed routes. Pattern tokens: `:container`, `:network`, `:volume`, and `:exec` match one
- * segment and become the route's reference; `:image` matches one or more segments (image names may
- * contain `/`). The first spec whose method and pattern match wins.
+ * segment and become the route's reference; an `:exec` segment is parsed as an exec ID. `:image`
+ * matches one or more segments (image names may contain `/`). The first spec whose method and
+ * pattern match wins.
  */
 const ROUTES: readonly RouteSpec[] = [
   route("ping", ["GET", "HEAD"], "_ping"),
@@ -111,21 +116,26 @@ export function splitApiPath(rawPath: string): ApiPath {
   return { version: parseDockerApiVersion(versionMatch?.[1]), segments };
 }
 
-/** Matches a method and decoded segments to a reviewed route, or `null` when none matches. */
-export function matchRoute(method: string, segments: readonly string[]): RouteMatch | null {
+/**
+ * Matches a method and decoded segments to a reviewed route, or reports the malformed exec ID that
+ * prevents a match; `null` when no reviewed route matches at all.
+ */
+export function matchRoute(method: string, segments: readonly string[]): RouteMatchResult | null {
   for (const spec of ROUTES) {
     if (!spec.methods.includes(method)) continue;
     const matched = matchPattern(spec.pattern, segments);
-    if (matched !== NO_MATCH) {
-      return { kind: spec.kind, segments, reference: matched, bodyHandling: spec.bodyHandling };
-    }
+    if (matched === NO_MATCH) continue;
+    if (matched !== null && "problem" in matched) return { matched: false, problem: matched.problem };
+    return { matched: true, route: { kind: spec.kind, segments, reference: matched, bodyHandling: spec.bodyHandling } };
   }
   return null;
 }
 
 const NO_MATCH = Symbol("no match");
 
-function matchPattern(pattern: readonly string[], segments: readonly string[]): RouteReference | null | typeof NO_MATCH {
+type PatternMatch = RouteReference | { readonly problem: string } | null | typeof NO_MATCH;
+
+function matchPattern(pattern: readonly string[], segments: readonly string[]): PatternMatch {
   const imageIndex = pattern.indexOf(":image");
   if (imageIndex !== -1) return matchImagePattern(pattern, segments, imageIndex);
   if (pattern.length !== segments.length) return NO_MATCH;
@@ -133,12 +143,25 @@ function matchPattern(pattern: readonly string[], segments: readonly string[]): 
   for (const [index, token] of pattern.entries()) {
     const segment = segments[index] ?? "";
     if (token.startsWith(":")) {
-      reference = { type: token.slice(1) as RouteReference["type"], index, value: segment };
+      const parsed = parseReference(token.slice(1) as RouteReference["type"], index, segment);
+      if ("problem" in parsed) return parsed;
+      reference = parsed.reference;
     } else if (token !== segment) {
       return NO_MATCH;
     }
   }
   return reference;
+}
+
+/** A path's reference parsed into its value object; an exec ID that fails parsing is a problem. */
+function parseReference(
+  type: RouteReference["type"],
+  index: number,
+  value: string,
+): { readonly reference: RouteReference } | { readonly problem: string } {
+  if (type !== "exec") return { reference: { type, index, value } };
+  const execId = parseExecId(value);
+  return execId === null ? { problem: `exec ID "${value}" is malformed` } : { reference: { type, index, value: execId } };
 }
 
 function matchImagePattern(pattern: readonly string[], segments: readonly string[], imageIndex: number): null | typeof NO_MATCH {

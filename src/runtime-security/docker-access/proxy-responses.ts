@@ -3,7 +3,7 @@ import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import { isJsonObject } from "./checked-json.ts";
 import type { AllowedDecision, PreparedDockerRequest, ResolvedReferences } from "./decisions.ts";
 import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION, type DockerApiVersion } from "./docker-api-version.ts";
-import { parseContainerId, parseExecId, parseNetworkId, type ContainerId } from "./docker-object-id.ts";
+import { parseContainerId, parseNetworkId, type ContainerId } from "./docker-object-id.ts";
 import { filterContainerList, filterNetworkInspect, filterNetworkList, filterVolumeList } from "./listing-filters.ts";
 import type { RouteKind } from "./routes.ts";
 import { parseVolumeName } from "./volume-name.ts";
@@ -33,7 +33,6 @@ export const HOP_BY_HOP_HEADERS: readonly string[] = [
 const BUFFERED_ROUTES: ReadonlySet<RouteKind> = new Set<RouteKind>([
   "version",
   "container-create",
-  "exec-create",
   "network-create",
   "volume-create",
   "container-remove",
@@ -75,12 +74,6 @@ export async function saveExchange(exchange: Exchange, status: number, body: unk
   switch (exchange.decision.route) {
     case "container-create":
       return saveCreatedContainer(exchange, parseContainerId(stringField(body, "Id")));
-    case "exec-create": {
-      const execId = parseExecId(stringField(body, "Id"));
-      const containerId = parseContainerId(pathId);
-      if (execId !== null && containerId !== null) resources.addExec(execId, containerId);
-      return;
-    }
     case "network-create":
       return ifPresent(parseNetworkId(stringField(body, "Id")), (id) => resources.add({ kind: "network", id }));
     case "volume-create":

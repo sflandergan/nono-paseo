@@ -245,6 +245,35 @@ test("a command in the agent's container streams both ways once it is allowed", 
   assert.equal(fixture.daemon.upgrades.length, 1);
 });
 
+test("an exec instance created before the plugin restarted can still be started", async (t) => {
+  const directory = await temporaryDirectory(t, "docker-proxy-restart-");
+  const daemon = await startFakeDockerDaemon(directory);
+  const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
+  const socketPath = join(directory, "proxy", "agent.sock");
+  const startProxy = async (): Promise<ProxyFixture> => {
+    const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
+    const proxy = await startDockerProxy({ socketPath, upstreamSocketPath: daemon.socketPath, resources });
+    return { daemon, proxy, resources };
+  };
+  const first = await startProxy();
+  await createAgentContainer(first, "web");
+  const exec = await send(first, "POST", "/v1.56/containers/web/exec", '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}');
+  const execId = (exec.json as { Id: string }).Id;
+  await first.proxy.close();
+  const restarted = await startProxy();
+  t.after(async () => {
+    await restarted.proxy.close();
+    await daemon.close();
+  });
+  const socket = await openRawConnection(restarted);
+  socket.write(rawRequest("POST", `/v1.56/exec/${execId}/start`, '{"Detach":false,"Tty":false}', UPGRADE_HEADERS));
+  assert.match(await textUntil(socket, (text) => text.includes("\r\n\r\n")), /^HTTP\/1\.1 101/);
+  socket.write("hello after restart");
+  assert.match(await textUntil(socket, (text) => text.includes("hello after restart")), /hello after restart/);
+  socket.destroy();
+  assert.equal(daemon.upgrades.length, 1);
+});
+
 test("an upgrade body delivered with the headers is checked before the upgrade", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");

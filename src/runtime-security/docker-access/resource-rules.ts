@@ -4,13 +4,14 @@ import {
   allow,
   badRequest,
   deny,
+  notFound,
   unreviewedParameter,
   type DockerDecision,
   type PreparedDockerRequest,
   type RouteRule,
   type RuleContext,
 } from "./decisions.ts";
-import { parseContainerId, parseExecId, parseNetworkId } from "./docker-object-id.ts";
+import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
 import { anyValue, checkFields, objectWith, stringValue, type FieldRules } from "./field-rules.ts";
 import { useFullIdsInNetworkConnect } from "./references.ts";
 import { parseVolumeName } from "./volume-name.ts";
@@ -36,12 +37,11 @@ export const decideContainerUpdate: RouteRule = (request, context) => {
 
 export const decideExecStart: RouteRule = (request, context) => {
   const problem = execProblem(request, context);
-  return problem === null ? checkedBody(request, context, EXEC_START_FIELDS, "exec start") : deny(problem);
+  return problem ?? checkedBody(request, context, EXEC_START_FIELDS, "exec start");
 };
 
 export const decideExecOperation: RouteRule = (request, context) => {
-  const problem = execProblem(request, context);
-  return problem === null ? allow(request, context) : deny(problem);
+  return execProblem(request, context) ?? allow(request, context);
 };
 
 export const decideNetworkInspect: RouteRule = (request, context) => {
@@ -88,12 +88,18 @@ function checkedBody(
   return problem === null ? allow(request, context, { body: request.body }) : deny(problem);
 }
 
-function execProblem(request: PreparedDockerRequest, context: RuleContext): string | null {
-  const reference = request.route.reference?.value ?? "";
-  const execId = parseExecId(reference);
-  return execId !== null && context.resources.containerOfExec(execId) !== null
+/**
+ * A refusal unless the daemon reports that the exec instance runs in one of the agent's containers,
+ * or `null` when it does.
+ */
+function execProblem(request: PreparedDockerRequest, context: RuleContext): DockerDecision | null {
+  const reference = request.route.reference;
+  if (reference === null || reference.type !== "exec") return badRequest("an exec request needs an exec instance ID");
+  const containerId = context.resolved.containerOfExec(reference.value);
+  if (containerId === null) return notFound(`no such exec instance: ${reference.value}`);
+  return context.resources.hasContainer(containerId)
     ? null
-    : `exec "${reference}" does not belong to this agent`;
+    : deny(`exec instance ${reference.value} runs in a container that does not belong to this agent`);
 }
 
 /** Refusal reason unless the path network is the agent's or one of `sharedNames`, or `null`. */

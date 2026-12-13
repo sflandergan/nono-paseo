@@ -1,6 +1,6 @@
 import type { AgentId } from "../agent-id.ts";
 import { agentPathKeyFor, type AgentPathKey } from "./agent-path-key.ts";
-import type { ContainerId, ExecId, NetworkId } from "./docker-object-id.ts";
+import type { ContainerId, NetworkId } from "./docker-object-id.ts";
 import { parseVolumeName, type VolumeName } from "./volume-name.ts";
 
 /** A container, network, or volume belonging to one agent. */
@@ -25,21 +25,16 @@ export interface AgentDockerObjectsState {
  *
  * Containers and networks are identified by full ID only: a name can be reused after the object it
  * named is removed or renamed, so a remembered name would hand another object to the agent. A
- * volume is identified by name. Exec instances are addressed by their own ID; this aggregate
- * remembers which container each exec runs in for this plugin process only.
+ * volume is identified by name.
  */
 export interface AgentDockerObjects {
   readonly agentId: AgentId;
   hasContainer(id: ContainerId): boolean;
   hasNetwork(id: NetworkId): boolean;
   hasVolume(name: VolumeName): boolean;
-  /** Returns the container a remembered exec runs in, or `null` for an exec the agent did not create. */
-  containerOfExec(execId: ExecId): ContainerId | null;
-  /** Remembers which container an exec runs in for this plugin process; this is never saved. */
-  addExec(execId: ExecId, containerId: ContainerId): void;
   /** Adds an object and resolves when the new state is saved. */
   add(object: AgentDockerObject): Promise<void>;
-  /** Removes an object and resolves when the new state is saved; a container's execs are forgotten too. */
+  /** Removes an object and resolves when the new state is saved. */
   remove(object: AgentDockerObject): Promise<void>;
   containers(): readonly ContainerId[];
   networks(): readonly NetworkId[];
@@ -54,7 +49,6 @@ interface MutableObjects {
   readonly containers: Set<ContainerId>;
   readonly networks: Set<NetworkId>;
   readonly volumes: Set<VolumeName>;
-  readonly execContainers: Map<ExecId, ContainerId>;
   anonymousVolumeCount: number;
 }
 
@@ -76,10 +70,6 @@ export function createAgentDockerObjects(
     hasContainer: (id) => objects.containers.has(id),
     hasNetwork: (id) => objects.networks.has(id),
     hasVolume: (name) => objects.volumes.has(name),
-    containerOfExec: (execId) => objects.execContainers.get(execId) ?? null,
-    addExec: (execId, containerId) => {
-      objects.execContainers.set(execId, containerId);
-    },
     add: (object) => change((current) => addObject(current, object)),
     remove: (object) => change((current) => removeObject(current, object)),
     containers: () => [...objects.containers],
@@ -96,7 +86,6 @@ function mutableObjects(state: AgentDockerObjectsState): MutableObjects {
     containers: new Set(state.containers),
     networks: new Set(state.networks),
     volumes: new Set(state.volumes),
-    execContainers: new Map(),
     anonymousVolumeCount: state.anonymousVolumeCount,
   };
 }
@@ -129,7 +118,6 @@ function removeObject(objects: MutableObjects, object: AgentDockerObject): void 
   switch (object.kind) {
     case "container":
       objects.containers.delete(object.id);
-      forgetExecsOf(objects, object.id);
       return;
     case "network":
       objects.networks.delete(object.id);
@@ -137,12 +125,6 @@ function removeObject(objects: MutableObjects, object: AgentDockerObject): void 
     case "volume":
       objects.volumes.delete(object.name);
       return;
-  }
-}
-
-function forgetExecsOf(objects: MutableObjects, containerId: ContainerId): void {
-  for (const [execId, owner] of objects.execContainers) {
-    if (owner === containerId) objects.execContainers.delete(execId);
   }
 }
 

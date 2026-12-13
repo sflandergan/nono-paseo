@@ -15,6 +15,7 @@ import type { Duplex } from "node:stream";
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { DockerApiVersion } from "./docker-api-version.ts";
 import type { AllowedDecision, DockerDecision } from "./decisions.ts";
+import { resolveDockerObjectReferences } from "./docker-object-resolution.ts";
 import { decideDockerRequest, isDecision, MAX_CHECKED_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
 import {
   HOP_BY_HOP_HEADERS,
@@ -24,7 +25,6 @@ import {
   saveExchange,
   type Exchange,
 } from "./proxy-responses.ts";
-import { resolveReferences } from "./reference-resolution.ts";
 import { matchRoute, splitApiPath, type BodyHandling } from "./routes.ts";
 import { collectBody, describeError, parseJsonOrNull, readDaemonApiVersion } from "./upstream.ts";
 
@@ -114,7 +114,7 @@ async function decideIncoming(incoming: IncomingDockerRequest, proxy: ProxyState
     daemonApiVersion,
   });
   if (isDecision(prepared)) return refusal(prepared);
-  const resolution = await resolveReferences(proxy.upstreamSocketPath, prepared.references);
+  const resolution = await resolveDockerObjectReferences(proxy.upstreamSocketPath, prepared.references);
   if (!resolution.reachable) return unreachable(proxy);
   const decision = decideDockerRequest(prepared, proxy.resources, resolution.resolved);
   if (decision.outcome !== "allow") return refusal(decision);
@@ -286,7 +286,9 @@ function pipeUpgrade(req: IncomingMessage, socket: Duplex, early: Buffer, exchan
 
 function bodyHandlingOf(method: string, url: URL): BodyHandling {
   const path = splitApiPath(url.pathname);
-  return "problem" in path ? "none" : (matchRoute(method, path.segments)?.bodyHandling ?? "none");
+  if ("problem" in path) return "none";
+  const matched = matchRoute(method, path.segments);
+  return matched === null || !matched.matched ? "none" : matched.route.bodyHandling;
 }
 
 function forwardTarget(decision: AllowedDecision): string {

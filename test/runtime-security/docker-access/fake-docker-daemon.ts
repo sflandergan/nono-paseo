@@ -41,14 +41,20 @@ interface FakeContainer {
   readonly name: string;
 }
 
+interface FakeExec {
+  readonly id: string;
+  readonly containerId: string;
+}
+
 export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 
 export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
   const containers = new Map<string, FakeContainer>();
+  const execs = new Map<string, FakeExec>();
   const upgraded = new Set<Duplex>();
   const heldWaits: Array<() => void> = [];
   const server = createServer((req, res) => {
-    void readText(req).then((body) => answer(daemon, containers, req, res, body));
+    void readText(req).then((body) => answer(daemon, containers, execs, req, res, body));
   });
   const daemon: FakeDockerDaemon = {
     socketPath: join(directory, "docker.sock"),
@@ -89,6 +95,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
 function answer(
   daemon: FakeDockerDaemon,
   containers: Map<string, FakeContainer>,
+  execs: Map<string, FakeExec>,
   req: IncomingMessage,
   res: ServerResponse,
   body: string,
@@ -115,7 +122,13 @@ function answer(
     case "DELETE containers/:ref":
       return removeContainer(containers, container, res);
     case "POST containers/:ref/exec":
-      return reply(res, 201, { Id: randomBytes(32).toString("hex") });
+      return createExec(execs, container, res);
+    case "GET exec/:ref/json": {
+      const exec = execs.get(decodeURIComponent(reference));
+      return exec === undefined
+        ? reply(res, 404, { message: "No such exec instance" })
+        : reply(res, 200, { ID: exec.id, ContainerID: exec.containerId });
+    }
     case "POST containers/:ref/wait":
       return holdContainerWait(daemon, res);
     case "GET networks/:ref":
@@ -140,6 +153,13 @@ function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse
   const id = randomBytes(32).toString("hex");
   daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
   reply(res, 201, { Id: id, Warnings: [] });
+}
+
+function createExec(execs: Map<string, FakeExec>, container: FakeContainer | undefined, res: ServerResponse): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  const id = randomBytes(32).toString("hex");
+  execs.set(id, { id, containerId: container.id });
+  reply(res, 201, { Id: id });
 }
 
 function removeContainer(containers: Map<string, FakeContainer>, container: FakeContainer | undefined, res: ServerResponse): void {

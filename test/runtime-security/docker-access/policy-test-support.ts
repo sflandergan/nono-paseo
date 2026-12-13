@@ -31,6 +31,7 @@ export const OTHER_NETWORK_ID = networkIdFixture("e");
 export const BRIDGE_NETWORK_ID = networkIdFixture("1");
 export const HOST_NETWORK_ID = networkIdFixture("3");
 export const AGENT_EXEC_ID = execIdFixture("f");
+export const OTHER_EXEC_ID = execIdFixture("e");
 
 function containerIdFixture(character: string): ContainerId {
   const id = parseContainerId(character.repeat(64));
@@ -85,15 +86,21 @@ const NETWORKS: Readonly<Record<string, NetworkIdentity>> = {
   [HOST_NETWORK_ID]: { id: HOST_NETWORK_ID, name: "host" },
 };
 
-/** What the fake daemon answers when the proxy looks up a container or network name. */
+const EXEC_CONTAINERS: Readonly<Record<string, ContainerId>> = {
+  [AGENT_EXEC_ID]: AGENT_CONTAINER_ID,
+  [OTHER_EXEC_ID]: OTHER_CONTAINER_ID,
+};
+
+/** What the fake daemon answers when the proxy looks up a container, network, or exec instance. */
 export function daemonLookups(): ResolvedReferences {
   return {
     containerId: (reference) => (Object.hasOwn(CONTAINER_IDS, reference) ? (CONTAINER_IDS[reference] ?? null) : null),
     network: (reference) => (Object.hasOwn(NETWORKS, reference) ? (NETWORKS[reference] ?? null) : null),
+    containerOfExec: (execId) => (Object.hasOwn(EXEC_CONTAINERS, execId) ? (EXEC_CONTAINERS[execId] ?? null) : null),
   };
 }
 
-/** The agent's Docker objects: one container, the "agent-net" network, the "agent-data" volume, one exec. */
+/** The agent's Docker objects: one container, the "agent-net" network, and the "agent-data" volume. */
 export function agentResources(): AgentDockerObjectsView {
   let anonymousCount = 0;
   return {
@@ -101,7 +108,6 @@ export function agentResources(): AgentDockerObjectsView {
     hasContainer: (id) => id === AGENT_CONTAINER_ID,
     hasNetwork: (id) => id === AGENT_NETWORK_ID,
     hasVolume: (name) => name === "agent-data",
-    containerOfExec: (execId) => (execId === AGENT_EXEC_ID ? AGENT_CONTAINER_ID : null),
     reserveAnonymousVolumeName: () => volumeNameFixture(`nono-paseo-agenthash-anon-${(anonymousCount += 1)}`),
   };
 }
