@@ -42,7 +42,7 @@ export interface PreparedDockerRequest {
   /** The API version the request is forwarded at. */
   readonly forwardVersion: string;
   readonly query: URLSearchParams;
-  /** The strictly parsed body of a checked-JSON route, or `null` when it has none. */
+  /** The strictly parsed body of a strict-JSON route, or `null` when it has none. */
   readonly body: Record<string, unknown> | null;
   readonly references: ReferenceSet;
 }

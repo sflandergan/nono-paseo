@@ -1,4 +1,4 @@
-import { isJsonObject } from "./checked-json.ts";
+import { isJsonObject } from "./strict-json.ts";
 import type { NetworkIdentity, ReferenceSet, ResolvedReferences } from "./decisions.ts";
 import { parseContainerId, type ContainerId, type ExecId } from "./docker-object-id.ts";
 import { upstreamJsonRequest } from "./upstream.ts";

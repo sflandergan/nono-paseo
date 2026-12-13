@@ -2,7 +2,7 @@ import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-versi
 import { parseExecId, type ExecId } from "./docker-object-id.ts";
 
 /** How the proxy reads a request body before deciding. */
-export type BodyHandling = "checked-json" | "stream" | "none";
+export type BodyHandling = "strict-json" | "stream" | "none";
 
 /** Every Docker route the policy knows; anything else is refused. */
 export type RouteKind =
@@ -62,7 +62,7 @@ const ROUTES: readonly RouteSpec[] = [
   route("ping", ["GET", "HEAD"], "_ping"),
   route("version", ["GET"], "version"),
   route("info", ["GET"], "info"),
-  route("auth", ["POST"], "auth", "checked-json"),
+  route("auth", ["POST"], "auth", "strict-json"),
   route("image-pull", ["POST"], "images/create"),
   route("image-list", ["GET"], "images/json"),
   route("image-load", ["POST"], "images/load", "stream"),
@@ -73,26 +73,26 @@ const ROUTES: readonly RouteSpec[] = [
   route("image-remove", ["DELETE"], "images/:image"),
   route("distribution", ["GET"], "distribution/:image/json"),
   route("build", ["POST"], "build", "stream"),
-  route("container-create", ["POST"], "containers/create", "checked-json"),
+  route("container-create", ["POST"], "containers/create", "strict-json"),
   route("container-list", ["GET"], "containers/json"),
   ...CONTAINER_READS.map((action) => route("container-operation", ["GET"], `containers/:container/${action}`)),
   route("container-operation", ["HEAD"], "containers/:container/archive"),
   route("container-archive-upload", ["PUT"], "containers/:container/archive", "stream"),
   ...CONTAINER_ACTIONS.map((action) => route("container-operation", ["POST"], `containers/:container/${action}`)),
-  route("container-update", ["POST"], "containers/:container/update", "checked-json"),
+  route("container-update", ["POST"], "containers/:container/update", "strict-json"),
   route("container-remove", ["DELETE"], "containers/:container"),
-  route("exec-create", ["POST"], "containers/:container/exec", "checked-json"),
-  route("exec-start", ["POST"], "exec/:exec/start", "checked-json"),
+  route("exec-create", ["POST"], "containers/:container/exec", "strict-json"),
+  route("exec-start", ["POST"], "exec/:exec/start", "strict-json"),
   route("exec-operation", ["POST"], "exec/:exec/resize"),
   route("exec-operation", ["GET"], "exec/:exec/json"),
   route("network-list", ["GET"], "networks"),
-  route("network-create", ["POST"], "networks/create", "checked-json"),
+  route("network-create", ["POST"], "networks/create", "strict-json"),
   route("network-inspect", ["GET"], "networks/:network"),
   route("network-remove", ["DELETE"], "networks/:network"),
-  route("network-connect", ["POST"], "networks/:network/connect", "checked-json"),
-  route("network-disconnect", ["POST"], "networks/:network/disconnect", "checked-json"),
+  route("network-connect", ["POST"], "networks/:network/connect", "strict-json"),
+  route("network-disconnect", ["POST"], "networks/:network/disconnect", "strict-json"),
   route("volume-list", ["GET"], "volumes"),
-  route("volume-create", ["POST"], "volumes/create", "checked-json"),
+  route("volume-create", ["POST"], "volumes/create", "strict-json"),
   route("volume-inspect", ["GET"], "volumes/:volume"),
   route("volume-remove", ["DELETE"], "volumes/:volume"),
   route("events", ["GET"], "events"),

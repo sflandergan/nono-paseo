@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
-import { isJsonObject } from "./checked-json.ts";
+import { isJsonObject } from "./strict-json.ts";
 import type { AllowedDecision, PreparedDockerRequest, ResolvedReferences } from "./decisions.ts";
 import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION, type DockerApiVersion } from "./docker-api-version.ts";
 import { parseContainerId, parseNetworkId, type ContainerId } from "./docker-object-id.ts";

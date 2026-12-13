@@ -16,7 +16,7 @@ import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { DockerApiVersion } from "./docker-api-version.ts";
 import type { AllowedDecision, DockerDecision } from "./decisions.ts";
 import { resolveDockerObjectReferences } from "./docker-object-resolution.ts";
-import { decideDockerRequest, isDecision, MAX_CHECKED_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
+import { decideDockerRequest, isDecision, MAX_STRICT_JSON_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
 import {
   HOP_BY_HOP_HEADERS,
   isBufferedRoute,
@@ -127,9 +127,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, proxy: P
   const url = new URL(req.url ?? "/", "http://docker");
   const bodyHandling = bodyHandlingOf(method, url);
   let bodyText: string | null = null;
-  if (bodyHandling === "checked-json") {
-    bodyText = await readCheckedBody(req);
-    if (bodyText === null) return sendReply(res, { kind: "reply", status: 400, message: "nono-paseo: request body exceeds the 1 MiB checked-body limit" });
+  if (bodyHandling === "strict-json") {
+    bodyText = await readStrictJsonBody(req);
+    if (bodyText === null) return sendReply(res, { kind: "reply", status: 400, message: "nono-paseo: request body exceeds the 1 MiB strict-JSON body limit" });
   } else if (bodyHandling === "none") {
     req.resume();
   }
@@ -139,21 +139,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse, proxy: P
   sendReply(res, handling);
 }
 
-/** Reads a checked request body as bytes; `null` when it exceeds the limit (the rest is drained). */
-async function readCheckedBodyBytes(req: IncomingMessage): Promise<Buffer | null> {
+/** Reads a strict-JSON request body as bytes; `null` when it exceeds the limit (the rest is drained). */
+async function readStrictJsonBodyBytes(req: IncomingMessage): Promise<Buffer | null> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buffer = chunk as Buffer;
     total += buffer.length;
-    if (total <= MAX_CHECKED_BODY_BYTES) chunks.push(buffer);
+    if (total <= MAX_STRICT_JSON_BODY_BYTES) chunks.push(buffer);
   }
-  return total > MAX_CHECKED_BODY_BYTES ? null : Buffer.concat(chunks);
+  return total > MAX_STRICT_JSON_BODY_BYTES ? null : Buffer.concat(chunks);
 }
 
-/** Reads a checked-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
-async function readCheckedBody(req: IncomingMessage): Promise<string | null> {
-  const body = await readCheckedBodyBytes(req);
+/** Reads a strict-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
+async function readStrictJsonBody(req: IncomingMessage): Promise<string | null> {
+  const body = await readStrictJsonBodyBytes(req);
   return body === null ? null : body.toString("utf8");
 }
 
@@ -193,32 +193,32 @@ async function relayResponse(upstreamResponse: IncomingMessage, res: ServerRespo
   res.end(body);
 }
 
-/** An upgrade request's checked body plus any upgraded-stream bytes received with it. */
+/** An upgrade request's strict-JSON body plus any upgraded-stream bytes received with it. */
 interface UpgradeBody {
-  /** The checked body; `null` when it exceeds the checked-body limit. */
+  /** The strict-JSON body; `null` when it exceeds the strict-JSON body limit. */
   readonly text: string | null;
   /** Bytes past the body that belong to the upgraded stream. */
   readonly early: Buffer;
 }
 
 /**
- * Reads an upgrade request's checked body. Node can deliver the body in the `head` buffer after
+ * Reads an upgrade request's strict-JSON body. Node can deliver the body in the `head` buffer after
  * the headers instead of the request stream, so both are consulted. `Content-Length`, when
  * present, bounds the body; bytes beyond it in `head` already belong to the upgraded stream.
  */
 async function readUpgradeBody(req: IncomingMessage, head: Buffer): Promise<UpgradeBody> {
   const contentLength = contentLengthOf(req.headers["content-length"]);
   if (contentLength === null) {
-    if (head.length > MAX_CHECKED_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
+    if (head.length > MAX_STRICT_JSON_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
     if (head.length > 0) return { text: head.toString("utf8"), early: Buffer.alloc(0) };
-    const body = await readCheckedBodyBytes(req);
+    const body = await readStrictJsonBodyBytes(req);
     return { text: body === null ? null : body.toString("utf8"), early: Buffer.alloc(0) };
   }
-  if (contentLength > MAX_CHECKED_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
+  if (contentLength > MAX_STRICT_JSON_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
   if (head.length >= contentLength) {
     return { text: head.subarray(0, contentLength).toString("utf8"), early: head.subarray(contentLength) };
   }
-  const remainder = await readCheckedBodyBytes(req);
+  const remainder = await readStrictJsonBodyBytes(req);
   if (remainder === null) return { text: null, early: Buffer.alloc(0) };
   // When the stream already holds the whole body, `head` arrived after it and is stream data.
   if (remainder.length >= contentLength) {
@@ -228,7 +228,7 @@ async function readUpgradeBody(req: IncomingMessage, head: Buffer): Promise<Upgr
     };
   }
   const body = Buffer.concat([head, remainder]);
-  if (body.length > MAX_CHECKED_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
+  if (body.length > MAX_STRICT_JSON_BODY_BYTES) return { text: null, early: Buffer.alloc(0) };
   return { text: body.subarray(0, contentLength).toString("utf8"), early: body.subarray(contentLength) };
 }
 
@@ -245,10 +245,10 @@ async function handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer,
   const url = new URL(req.url ?? "/", "http://docker");
   let bodyText: string | null = null;
   let early = head;
-  if (bodyHandlingOf(method, url) === "checked-json") {
+  if (bodyHandlingOf(method, url) === "strict-json") {
     const body = await readUpgradeBody(req, head);
     if (body.text === null) {
-      return writeRawReply(socket, 400, JSON.stringify({ message: "nono-paseo: request body exceeds the 1 MiB checked-body limit" }));
+      return writeRawReply(socket, 400, JSON.stringify({ message: "nono-paseo: request body exceeds the 1 MiB strict-JSON body limit" }));
     }
     bodyText = body.text;
     early = body.early;

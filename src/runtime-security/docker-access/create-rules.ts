@@ -1,4 +1,4 @@
-import { isJsonObject } from "./checked-json.ts";
+import { isJsonObject } from "./strict-json.ts";
 import {
   allow,
   badRequest,

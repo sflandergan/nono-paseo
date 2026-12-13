@@ -1,4 +1,4 @@
-import { isJsonObject } from "./checked-json.ts";
+import { isJsonObject } from "./strict-json.ts";
 import type { AgentDockerObjectsView } from "./decisions.ts";
 import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
 import { parseVolumeName } from "./volume-name.ts";

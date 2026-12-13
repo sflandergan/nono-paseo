@@ -1,4 +1,4 @@
-import { isJsonObject, parseCheckedJson } from "./checked-json.ts";
+import { isJsonObject, parseStrictJson } from "./strict-json.ts";
 import {
   badRequest,
   deny,
@@ -44,8 +44,8 @@ import {
 } from "./resource-rules.ts";
 import { matchRoute, splitApiPath, type RouteKind, type RouteMatch } from "./routes.ts";
 
-/** Maximum byte size of a checked JSON request body. */
-export const MAX_CHECKED_BODY_BYTES = 1_048_576;
+/** Maximum byte size of a strict-JSON request body. */
+export const MAX_STRICT_JSON_BODY_BYTES = 1_048_576;
 
 /** One Docker HTTP request as the proxy read it. */
 export interface DockerRequest {
@@ -53,7 +53,7 @@ export interface DockerRequest {
   /** Path without query string; may start with `/vX.Y`. */
   readonly path: string;
   readonly query: URLSearchParams;
-  /** Raw body text of a checked-JSON route; `null` otherwise. */
+  /** Raw body text of a strict-JSON route; `null` otherwise. */
   readonly body: string | null;
   /** The daemon's maximum API version, from its `/_ping` `Api-Version` header. */
   readonly daemonApiVersion: DockerApiVersion;
@@ -99,7 +99,7 @@ const ROUTE_RULES: Partial<Record<RouteKind, RouteRule>> = {
 
 /**
  * First policy stage: decodes the path, applies the API version rules, matches a reviewed route,
- * strictly parses a checked body, and lists the container and network names and exec instances the
+ * parses a strict-JSON body, and lists the container and network names and exec instances the
  * request uses. Returns a decision instead when the request is refused or malformed at this stage.
  */
 export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequest | DockerDecision {
@@ -114,7 +114,7 @@ export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequ
   }
   if (!matched.matched) return badRequest(matched.problem);
   const route = matched.route;
-  const body = parseCheckedBody(route, request.body);
+  const body = parseStrictJsonBody(route, request.body);
   if ("outcome" in body) return body;
   return {
     method: request.method,
@@ -149,17 +149,17 @@ export function isDecision(value: PreparedDockerRequest | DockerDecision): value
   return "outcome" in value;
 }
 
-function parseCheckedBody(
+function parseStrictJsonBody(
   route: RouteMatch,
   raw: string | null,
 ): { readonly value: Record<string, unknown> | null } | DockerDecision {
-  if (route.bodyHandling !== "checked-json" || raw === null || raw === "") return { value: null };
-  if (Buffer.byteLength(raw, "utf8") > MAX_CHECKED_BODY_BYTES) {
-    return badRequest("request body exceeds the 1 MiB checked-body limit");
+  if (route.bodyHandling !== "strict-json" || raw === null || raw === "") return { value: null };
+  if (Buffer.byteLength(raw, "utf8") > MAX_STRICT_JSON_BODY_BYTES) {
+    return badRequest("request body exceeds the 1 MiB strict-JSON body limit");
   }
   let value: unknown;
   try {
-    value = parseCheckedJson(raw);
+    value = parseStrictJson(raw);
   } catch {
     return badRequest("malformed JSON request body");
   }

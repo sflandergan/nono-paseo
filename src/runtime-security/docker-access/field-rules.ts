@@ -1,4 +1,4 @@
-import { isJsonObject } from "./checked-json.ts";
+import { isJsonObject } from "./strict-json.ts";
 import type { AgentDockerObjectsView } from "./decisions.ts";
 
 /** Checks one field value; returns a refusal reason, or `null` when the value is acceptable. */

@@ -16,5 +16,8 @@
     "esbuild": "0.28.2",
     "testcontainers": "12.2.2",
     "typescript": "7.0.2"
+  },
+  "dependencies": {
+    "lossless-json": "4.3.4"
   }
 }

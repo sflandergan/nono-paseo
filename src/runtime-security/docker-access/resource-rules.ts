@@ -1,4 +1,4 @@
-import { isJsonObject, parseCheckedJson } from "./checked-json.ts";
+import { isJsonObject, parseStrictJson } from "./strict-json.ts";
 import { ENDPOINT_FIELDS, OWNER_LABEL, RESOURCE_LIMIT_FIELDS, pathContainerProblem } from "./create-rules.ts";
 import {
   allow,
@@ -32,12 +32,12 @@ export const decideContainerOperation: RouteRule = (request, context) => {
 
 export const decideContainerUpdate: RouteRule = (request, context) => {
   const problem = pathContainerProblem(request, context);
-  return problem === null ? checkedBody(request, context, CONTAINER_UPDATE_FIELDS, "container update") : deny(problem);
+  return problem === null ? strictJsonBody(request, context, CONTAINER_UPDATE_FIELDS, "container update") : deny(problem);
 };
 
 export const decideExecStart: RouteRule = (request, context) => {
   const problem = execProblem(request, context);
-  return problem ?? checkedBody(request, context, EXEC_START_FIELDS, "exec start");
+  return problem ?? strictJsonBody(request, context, EXEC_START_FIELDS, "exec start");
 };
 
 export const decideExecOperation: RouteRule = (request, context) => {
@@ -77,7 +77,7 @@ export const decideEvents: RouteRule = (request, context) => {
   return allow(request, context, { query });
 };
 
-function checkedBody(
+function strictJsonBody(
   request: PreparedDockerRequest,
   context: RuleContext,
   fields: FieldRules,
@@ -135,7 +135,7 @@ function filtersWithOwnerLabel(text: string | null, agentId: string): Record<str
   let filters: unknown = {};
   if (text !== null && text !== "") {
     try {
-      filters = parseCheckedJson(text);
+      filters = parseStrictJson(text);
     } catch {
       return "events filters must be a JSON object";
     }

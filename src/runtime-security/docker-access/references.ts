@@ -1,4 +1,4 @@
-import { isJsonObject } from "./checked-json.ts";
+import { isJsonObject } from "./strict-json.ts";
 import type { ReferenceSet, ResolvedReferences } from "./decisions.ts";
 
 /** Network names that need no lookup; `host` is listed so the rules can refuse it by name. */

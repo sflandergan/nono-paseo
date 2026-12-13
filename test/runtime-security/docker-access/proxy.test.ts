@@ -310,7 +310,7 @@ test("upgrade stream bytes sent past the body are forwarded after the upgrade", 
   assert.match(text, /early-stream-bytes/);
 });
 
-test("an upgrade body over the checked limit is refused before the upgrade", async (t) => {
+test("an upgrade body over the strict-JSON limit is refused before the upgrade", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");
   const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["true"],"AttachStdout":true}');

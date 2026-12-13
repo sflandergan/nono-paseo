@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_CHECKED_BODY_BYTES } from "../../../src/runtime-security/docker-access/policy.ts";
+import { MAX_STRICT_JSON_BODY_BYTES } from "../../../src/runtime-security/docker-access/policy.ts";
 import {
   AGENT_NETWORK_ID,
   assertAllowed,
@@ -57,16 +57,16 @@ test("a registry login with an unreviewed field is refused", () => {
   );
 });
 
-test("a checked request body with a repeated field is malformed", () => {
+test("a strict-JSON request body with a repeated field is malformed", () => {
   assertOutcome(decide({ ...JSON_POST, body: '{"username":"a","username":"b"}' }), "bad-request");
 });
 
-test("a checked request body over 1 MiB is malformed", () => {
-  const body = `{"username":"${"x".repeat(MAX_CHECKED_BODY_BYTES)}"}`;
+test("a strict-JSON request body over 1 MiB is malformed", () => {
+  const body = `{"username":"${"x".repeat(MAX_STRICT_JSON_BODY_BYTES)}"}`;
   assertOutcome(decide({ ...JSON_POST, body }), "bad-request");
 });
 
-test("a checked request body that is not JSON is malformed", () => {
+test("a strict-JSON request body that is not JSON is malformed", () => {
   assertOutcome(decide({ ...JSON_POST, body: '{"username":' }), "bad-request");
 });
 
