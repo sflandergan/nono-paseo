@@ -6,6 +6,7 @@ import { createEnvironment, type Environment } from "./support/environment.ts";
 import { scenarioAllowedWorktree } from "./scenarios/allowed-worktree.ts";
 import { scenarioLinkedWorktreeGit } from "./scenarios/linked-worktree-git.ts";
 import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
+import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
@@ -46,6 +47,8 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
     scenarioPaseoOpenCodePluginReadOnly(t, environment, agent, marker));
   await runStep(t, "reopening an agent preserves filesystem restrictions", () =>
     scenarioReopen(t, environment, agent, marker));
+  await runStep(t, "a sandboxed agent uses Docker without host access", () =>
+    scenarioDockerAccess(t, environment));
   await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
     scenarioMissingNonoPack(t, environment, agent));
   await runStep(t, "disabling the plugin removes profile application and re-enabling restores it", () =>

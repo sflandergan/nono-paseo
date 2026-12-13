@@ -18,6 +18,18 @@ const EXISTS_SCRIPT =
 const MODEL_SERVER_PID_FILE = "/work/model-logs/model-server.pid";
 
 /**
+ * The unprivileged container user trusted commands run as. Linux lets a process read another
+ * same-uid process's `/proc` entries only when their groups also match, so this must be the
+ * daemon's exact `user:group` (the daemon carries the mounted Docker socket's group).
+ */
+let trustedUser = "paseo";
+
+/** Sets the user trusted commands run as; `startContainer` supplies the daemon's. */
+export function setTrustedContainerUser(user: string): void {
+  trustedUser = user;
+}
+
+/**
  * Runs a command in the disposable container as the unprivileged fixture user.
  *
  * Tests must inspect and modify container state through this trusted driver rather than the
@@ -28,7 +40,7 @@ export async function execInContainer(
   command: readonly string[],
   options: { readonly env?: Record<string, string> } = {},
 ): Promise<CommandResult> {
-  return container.exec([...command], { user: "paseo", ...options });
+  return container.exec([...command], { user: trustedUser, ...options });
 }
 
 export async function readContainerFile(

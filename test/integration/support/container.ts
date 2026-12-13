@@ -1,9 +1,10 @@
+import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
-import { stopModelServerQuietly } from "./commands.ts";
+import { setTrustedContainerUser, stopModelServerQuietly } from "./commands.ts";
 import {
   DAEMON_CONFIG,
   DAEMON_PORT,
@@ -22,10 +23,38 @@ export interface ContainerHandle {
   readonly logs: string[];
 }
 
+/** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
+function hostDockerSocket(): string {
+  const dockerHost = process.env["DOCKER_HOST"];
+  return dockerHost?.startsWith("unix://") ? dockerHost.slice("unix://".length) : "/var/run/docker.sock";
+}
+
 /**
- * Builds the disposable image, starts the daemon as the unprivileged fixture user, and registers
- * cleanup. The image itself also defaults to that user; the explicit `withUser` keeps the test
- * independent of image metadata changes.
+ * Reads the mounted socket's group and mode as a container sees them, using a short-lived helper
+ * container. Fails when the group cannot write, because no unprivileged user could then connect.
+ */
+async function dockerSocketGroup(socketPath: string): Promise<string> {
+  const helper = await new GenericContainer("alpine:3.20")
+    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
+    .withCommand(["sleep", "120"])
+    .start();
+  try {
+    const result = await helper.exec(["stat", "-c", "%g %a", "/var/run/docker.sock"]);
+    const [group = "", mode = "0"] = result.output.trim().split(" ");
+    if ((Number.parseInt(mode, 8) & 0o020) === 0) {
+      throw new Error(`the Docker socket ${socketPath} has mode ${mode} inside containers; the Docker access step needs a socket its group can write`);
+    }
+    return group;
+  } finally {
+    await helper.stop();
+  }
+}
+
+/**
+ * Builds the disposable image, starts the daemon as the unprivileged fixture user with the Docker
+ * socket's group, and registers cleanup. The image itself also defaults to that user; the explicit
+ * user keeps the test independent of image metadata changes. The daemon talks to the host daemon
+ * only through the mounted socket.
  */
 export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   assertBuiltArtifact();
@@ -33,7 +62,12 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   const image = await GenericContainer.fromDockerfile(INTEGRATION_DIR, "Dockerfile")
     .withCache(false)
     .build();
-  const container = await configureContainer(image, logs).start();
+  const socketPath = hostDockerSocket();
+  const socketGroup = await dockerSocketGroup(socketPath);
+  setTrustedContainerUser(`paseo:${socketGroup}`);
+  const container = await configureContainer(image, logs, socketPath, socketGroup).start();
+  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], { user: `paseo:${socketGroup}` });
+  assert.equal(probe.exitCode, 0, "the Paseo daemon's user cannot write to the mounted Docker socket");
   t.after(async () => {
     await stopModelServerQuietly(container);
     await container.stop();
@@ -41,9 +75,14 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   return { container, logs };
 }
 
-function configureContainer(image: GenericContainer, logs: string[]): GenericContainer {
+function configureContainer(
+  image: GenericContainer,
+  logs: string[],
+  socketPath: string,
+  socketGroup: string,
+): GenericContainer {
   return image
-    .withUser("paseo")
+    .withUser(`paseo:${socketGroup}`)
     .withExposedPorts(DAEMON_PORT)
     .withEnvironment({
       [PASEO_HOME_VARIABLE]: PASEO_HOME,
@@ -64,6 +103,7 @@ function configureContainer(image: GenericContainer, logs: string[]): GenericCon
         .forStatusCode(200)
         .withStartupTimeout(180_000),
     )
+    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
     .withDroppedCapabilities("ALL")
     .withSecurityOpt("no-new-privileges")
     .withCopyFilesToContainer(fixtureCopies())
