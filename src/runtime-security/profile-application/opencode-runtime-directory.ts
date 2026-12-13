@@ -10,7 +10,8 @@ const OPENCODE_RUNTIME_PATH_SEGMENTS = ["runtime", "opencode"] as const;
  *
  * Reads `PASEO_HOME` only from this process's environment (never from agent-supplied values),
  * requires a nonempty absolute path, and canonicalizes the existing directory. Docker access
- * builds its proxy socket and agent Docker resource directories under this home.
+ * builds its daemon proxy socket and the directory that keeps the agent Docker objects under
+ * this home.
  */
 export async function resolvePaseoHomeDirectory(): Promise<DirectoryPath> {
   const paseoHome = readPaseoHome();

@@ -202,7 +202,7 @@ test("a covered launch without a usable Docker daemon is unchanged and the reaso
   await installed.cleanup();
 });
 
-test("an agent of another provider opens unchanged and gets no Docker proxy", async (t) => {
+test("an agent of another provider opens unchanged and gets no Docker daemon proxy", async (t) => {
   const fixture = await createFixture(t);
   const installed = installContribution(t);
   const request = openRequest(fixture, { provider: "claude-code" });

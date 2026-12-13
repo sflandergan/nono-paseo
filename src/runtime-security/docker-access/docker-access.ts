@@ -206,7 +206,8 @@ async function startAgentProxy(
     });
   } catch (error) {
     deps.logger.warn(
-      `nono-paseo: Docker proxy for agent "${agentId}" could not start (${describeError(error)}); opening without Docker access`,
+      `nono-paseo: Docker daemon proxy for agent "${agentId}" could not start ` +
+        `(${describeError(error)}); opening without Docker access`,
     );
     return null;
   }

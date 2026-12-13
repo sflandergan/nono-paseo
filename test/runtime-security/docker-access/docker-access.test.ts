@@ -149,12 +149,15 @@ function removals(fixture: Fixture): string[] {
   return fixture.daemon.received.filter((entry) => entry.method === "DELETE").map((entry) => entry.path);
 }
 
-test("the Docker proxy socket lies under the Paseo home and outside the agent's workspace", async (t) => {
-  const fixture = await createFixture(t);
-  const socketPath = await openAgent(createAccess(t, fixture));
-  assert.ok(socketPath?.startsWith(join(fixture.canonicalHome, "nono-paseo", "docker") + "/"));
-  assert.ok(!socketPath?.startsWith(await realpath(fixture.workspace)));
-});
+test(
+  "the Docker daemon proxy socket lies under the Paseo home and outside the agent's workspace",
+  async (t) => {
+    const fixture = await createFixture(t);
+    const socketPath = await openAgent(createAccess(t, fixture));
+    assert.ok(socketPath?.startsWith(join(fixture.canonicalHome, "nono-paseo", "docker") + "/"));
+    assert.ok(!socketPath?.startsWith(await realpath(fixture.workspace)));
+  },
+);
 
 test("reopening an agent reuses its socket and the listening proxy", async (t) => {
   const fixture = await createFixture(t);

@@ -24,7 +24,7 @@ export interface BuildNonoLaunchCommandInput {
    */
   readonly gitReadDirectories?: readonly DirectoryPath[];
   /**
-   * The per-agent Docker proxy socket path. When present, the launch gains a connect-only
+   * The per-agent Docker daemon proxy socket path. When present, the launch gains a connect-only
    * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
    * exactly as without Docker access.
    */
@@ -59,8 +59,8 @@ let packPull: Promise<void> | undefined;
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
  * each as one literal argument, plus a read-only grant for each git directory and, when one is
- * supplied, a connect-only grant for the agent's Docker proxy socket, and remains bounded by the
- * Paseo hook budget.
+ * supplied, a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded
+ * by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,

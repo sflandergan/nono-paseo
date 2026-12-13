@@ -112,11 +112,14 @@ test("a network listing keeps the agent's networks and the predefined networks",
   );
 });
 
-test("inspecting a shared network shows only the agent's containers on it", () => {
-  const body = { Id: BRIDGE_NETWORK_ID, Name: "bridge", Containers: { [AGENT_CONTAINER_ID]: { Name: "agent-db" }, [OTHER_CONTAINER_ID]: { Name: "other-db" } } };
-  assert.deepEqual(filterNetworkInspect(body, agentResources()), {
-    Id: BRIDGE_NETWORK_ID,
-    Name: "bridge",
-    Containers: { [AGENT_CONTAINER_ID]: { Name: "agent-db" } },
-  });
-});
+test(
+  "inspecting the default Docker bridge network shows only the agent's containers on it",
+  () => {
+    const body = { Id: BRIDGE_NETWORK_ID, Name: "bridge", Containers: { [AGENT_CONTAINER_ID]: { Name: "agent-db" }, [OTHER_CONTAINER_ID]: { Name: "other-db" } } };
+    assert.deepEqual(filterNetworkInspect(body, agentResources()), {
+      Id: BRIDGE_NETWORK_ID,
+      Name: "bridge",
+      Containers: { [AGENT_CONTAINER_ID]: { Name: "agent-db" } },
+    });
+  },
+);

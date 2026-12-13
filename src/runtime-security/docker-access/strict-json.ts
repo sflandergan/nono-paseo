@@ -1,7 +1,7 @@
 import { parse } from "lossless-json";
 
 /**
- * Strict JSON parsing for request bodies the Docker proxy checks.
+ * Strict JSON parsing for request bodies the Docker daemon proxy checks.
  *
  * `JSON.parse` keeps the last value of a repeated key, so the policy and the daemon could read
  * different values from the same body. `lossless-json` reports only repeats whose values differ,

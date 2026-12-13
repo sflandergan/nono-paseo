@@ -11,7 +11,7 @@ import { assertSuccess, runScriptedTurn, type ToolCallResult } from "../support/
 
 const execFileAsync = promisify(execFile);
 
-/** Names of the Docker resources one scenario run creates through the agent's proxy. */
+/** Names of the Docker objects one scenario run creates through the agent's Docker daemon proxy. */
 interface AgentDockerNames {
   readonly container: string;
   readonly network: string;
@@ -40,10 +40,10 @@ function assertDockerRefused(call: ToolCallResult | undefined, label: string): v
 }
 
 /**
- * A covered agent runs containers and uses its own network and volume through its Docker proxy;
- * host bind mounts, privileged mode, and exec into a container the harness started are refused;
- * the agent's container survives a reopen; archiving the agent removes its container, network, and
- * volume. Runs on its own agent and archives it.
+ * A covered agent runs containers and uses its own network and volume through its Docker daemon
+ * proxy; host bind mounts, privileged mode, and exec into a container the harness started are
+ * refused; the agent's container survives a reopen; archiving the agent removes its container,
+ * network, and volume. Runs on its own agent and archives it.
  */
 export async function scenarioDockerAccess(t: TestContext, environment: Environment): Promise<void> {
   const agent = await createAgent(environment, "docker-access", "docker access integration");

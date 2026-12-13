@@ -139,17 +139,23 @@ const NETWORK_DISCONNECT_FIELDS: AllowedFieldTable = { Container: stringValue, F
 export const decideNetworkCreate: RouteRule = (reading, objects, resolved) =>
   labelledCreate(reading, objects, resolved);
 
-/** Inspect of the agent's network or of a network any agent may share: the default bridge or none. */
+/** Inspect of the agent's network, the default Docker bridge network, or none. */
 export const decideNetworkInspect: RouteRule = (reading, objects, resolved) =>
   ownershipDecision(reading, objects, resolved, true);
 
-/** Remove of the agent's network only; a shared network cannot be removed. */
+/** Remove of the agent's network only; the default Docker bridge network cannot be removed. */
 export const decideNetworkRemove: RouteRule = (reading, objects, resolved) =>
   ownershipDecision(reading, objects, resolved, false);
 
-/** Connects the agent's container to a network it owns or may share. */
+/**
+ * Connects the agent's container to the agent's network, the default Docker bridge network,
+ * or none.
+ */
 export const decideNetworkConnect = networkMembershipChange(NETWORK_CONNECT_FIELDS, "network connect");
-/** Disconnects the agent's container from a network it owns or may share. */
+/**
+ * Disconnects the agent's container from the agent's network, the default Docker bridge network,
+ * or none.
+ */
 export const decideNetworkDisconnect = networkMembershipChange(NETWORK_DISCONNECT_FIELDS, "network disconnect");
 
 /** Lists the container a network connect or disconnect body names, plus endpoint link sources. */
