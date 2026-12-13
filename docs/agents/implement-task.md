@@ -4,7 +4,6 @@
 
 - Spec and plan excerpts provided by the implement controller
 - `docs/CODING_GUIDELINES.md` for coding rules
-- The relevant `docs/contexts/<context>/CONTEXT.md` glossary, for names of new modules and types
 - Docs explicitly named by the task
 
 Ask for clarification before a concrete task depends on an architectural or domain decision the

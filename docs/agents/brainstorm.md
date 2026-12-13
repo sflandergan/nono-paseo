@@ -8,17 +8,11 @@
   terms
 - `docs/adr/index.md` for documented decisions
 - `docs/features/index.md` for implemented capabilities and the capability maps it links
+- `docs/CODING_GUIDELINES.md` for the domain-structure rules the spec's architecture must follow
 - Area docs listed below when the feature touches that area
 
 Ask for clarification before a concrete task depends on an architectural or domain decision the
 loaded authorities do not document; do not infer or fabricate the decision.
-
-## Repo Specifics
-
-- Name the spec's architecture units and module after glossary terms, organized by domain concept
-  rather than by processing stage.
-- When the spec introduces or renames a domain term, update the context glossary in the same
-  session. A spec never states that the glossary "will be updated later".
 
 ## Area Docs
 
