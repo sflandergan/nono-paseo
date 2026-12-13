@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerDecision } from "../../../src/runtime-security/container-access/decisions.ts";
+import type { DockerDecision } from "../../../src/runtime-security/docker-access/decisions.ts";
 import {
   AGENT_CONTAINER_ID,
   AGENT_NETWORK_ID,

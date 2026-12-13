@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { MAX_CHECKED_BODY_BYTES } from "../../../src/runtime-security/container-access/policy.ts";
+import { MAX_CHECKED_BODY_BYTES } from "../../../src/runtime-security/docker-access/policy.ts";
 import {
   AGENT_NETWORK_ID,
   assertAllowed,

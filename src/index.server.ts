@@ -1,5 +1,5 @@
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
-import { createContainerAccess } from "./runtime-security/container-access/container-access.ts";
+import { createDockerAccess } from "./runtime-security/docker-access/docker-access.ts";
 
 /**
  * Paseo server contribution that routes covered OpenCode openings through nono and gives each
@@ -8,7 +8,7 @@ import { createContainerAccess } from "./runtime-security/container-access/conta
  * waits for the plugin-start sweep; agent Docker resources are kept.
  */
 const contribution: PluginServerContribution = (server) => {
-  const containerAccess = createContainerAccess();
+  const containerAccess = createDockerAccess();
   const removeHooks = [
     server.addHook("agent.open.before", (payload, context) => containerAccess.openBefore(payload, context)),
     server.addHook("agent.archive.after", (payload, context) => containerAccess.archiveAfter(payload, context)),

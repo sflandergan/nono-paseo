@@ -8,7 +8,7 @@ import {
   DEFAULT_DOCKER_SOCKET_PATH,
   dockerEndpointFromEnvironment,
   resolveDockerEndpoint,
-} from "../../../src/runtime-security/container-access/docker-endpoint.ts";
+} from "../../../src/runtime-security/docker-access/docker-endpoint.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 

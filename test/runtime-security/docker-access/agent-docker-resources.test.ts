@@ -6,7 +6,7 @@ import test from "node:test";
 import {
   createAgentDockerResourceStore,
   shortAgentHash,
-} from "../../../src/runtime-security/container-access/agent-docker-resources.ts";
+} from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const CONTAINER_ID = "a".repeat(64);

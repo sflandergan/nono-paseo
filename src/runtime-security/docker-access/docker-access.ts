@@ -16,7 +16,7 @@ const OPENCODE_PROVIDER = "opencode";
 /** macOS limits a unix socket path to 104 bytes including the terminator; keep a margin. */
 const MAX_SOCKET_PATH_LENGTH = 100;
 
-export interface ContainerAccessDeps {
+export interface DockerAccessDependencies {
   /** Resolves the canonical Paseo home; defaults to the trusted plugin environment's `PASEO_HOME`. */
   readonly resolvePaseoHome?: () => Promise<string>;
   /** Environment read for the Docker endpoint; defaults to `process.env`. */
@@ -26,7 +26,7 @@ export interface ContainerAccessDeps {
 }
 
 /** Docker access across the agent lifecycle for one plugin process. */
-export interface ContainerAccess {
+export interface DockerAccess {
   openBefore(
     payload: PluginHookPayload<"agent.open.before">,
     context: PluginHookContext,
@@ -81,7 +81,7 @@ export function agentDockerResourceDirectory(paseoHome: string): string {
  * proxy; archiving stops it and removes the agent's Docker resources; the first hook starts the
  * sweep for archived and missing agents in the background. Docker access never refuses a launch.
  */
-export function createContainerAccess(deps: ContainerAccessDeps = {}): ContainerAccess {
+export function createDockerAccess(deps: DockerAccessDependencies = {}): DockerAccess {
   const state: AccessState = {
     env: deps.env ?? process.env,
     resolvePaseoHome: deps.resolvePaseoHome ?? resolvePaseoHomeDirectory,

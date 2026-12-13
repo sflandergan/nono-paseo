@@ -5,7 +5,7 @@ import {
   filterNetworkInspect,
   filterNetworkList,
   filterVolumeList,
-} from "../../../src/runtime-security/container-access/listing-filters.ts";
+} from "../../../src/runtime-security/docker-access/listing-filters.ts";
 import {
   AGENT_CONTAINER_ID,
   AGENT_NETWORK_ID,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseCheckedJson } from "../../../src/runtime-security/container-access/checked-json.ts";
+import { parseCheckedJson } from "../../../src/runtime-security/docker-access/checked-json.ts";
 
 test("a repeated field at any depth is rejected", () => {
   assert.throws(() => parseCheckedJson('{"a":1,"a":2}'));

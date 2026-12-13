@@ -9,8 +9,8 @@ import test, { type TestContext } from "node:test";
 import {
   createAgentDockerResourceStore,
   type AgentDockerResources,
-} from "../../../src/runtime-security/container-access/agent-docker-resources.ts";
-import { startDockerProxy, type DockerProxyHandle } from "../../../src/runtime-security/container-access/proxy.ts";
+} from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
+import { startDockerProxy, type DockerProxyHandle } from "../../../src/runtime-security/docker-access/proxy.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
 const OTHER_CONTAINER_ID = "d".repeat(64);

@@ -5,13 +5,13 @@ import type {
   DockerDecision,
   NetworkIdentity,
   ResolvedReferences,
-} from "../../../src/runtime-security/container-access/decisions.ts";
+} from "../../../src/runtime-security/docker-access/decisions.ts";
 import {
   decideDockerRequest,
   isDecision,
   prepareDockerRequest,
   type DockerRequest,
-} from "../../../src/runtime-security/container-access/policy.ts";
+} from "../../../src/runtime-security/docker-access/policy.ts";
 
 export const AGENT_CONTAINER_ID = "c".repeat(64);
 export const OTHER_CONTAINER_ID = "d".repeat(64);

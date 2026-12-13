@@ -5,13 +5,13 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import contribution from "../../../src/index.server.ts";
-import { createAgentDockerResourceStore } from "../../../src/runtime-security/container-access/agent-docker-resources.ts";
+import { createAgentDockerResourceStore } from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
 import {
   agentDockerResourceDirectory,
-  createContainerAccess,
+  createDockerAccess,
   dockerSocketPathForAgent,
-  type ContainerAccess,
-} from "../../../src/runtime-security/container-access/container-access.ts";
+  type DockerAccess,
+} from "../../../src/runtime-security/docker-access/docker-access.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { withPluginEnvironment } from "../profile-application/plugin-environment.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
@@ -51,8 +51,8 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   return { binDirectory, paseoHome, canonicalHome: await realpath(paseoHome), workspace, daemon, warnings: [] };
 }
 
-function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv): ContainerAccess {
-  const access = createContainerAccess({
+function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv): DockerAccess {
+  const access = createDockerAccess({
     resolvePaseoHome: async () => fixture.canonicalHome,
     env: env ?? { DOCKER_HOST: `unix://${fixture.daemon.socketPath}` },
     warn: (message) => fixture.warnings.push(message),
@@ -104,7 +104,7 @@ function inPluginEnvironment<T>(fixture: Fixture, operation: () => Promise<T>): 
   return withPluginEnvironment({ PATH: fixture.binDirectory, PASEO_HOME: fixture.paseoHome }, operation);
 }
 
-function openAgent(fixture: Fixture, access: ContainerAccess, request = openRequest(fixture), context = hookContext()) {
+function openAgent(fixture: Fixture, access: DockerAccess, request = openRequest(fixture), context = hookContext()) {
   return inPluginEnvironment(fixture, async () => {
     const result = await access.openBefore({ request }, context);
     assert.ok(result !== undefined, "an opening hook returns the request");
@@ -112,7 +112,7 @@ function openAgent(fixture: Fixture, access: ContainerAccess, request = openRequ
   });
 }
 
-function archiveAgent(access: ContainerAccess, agentId: string, context = hookContext()): Promise<void> {
+function archiveAgent(access: DockerAccess, agentId: string, context = hookContext()): Promise<void> {
   return access.archiveAfter({ agent: { id: agentId }, archivedAt: "2026-12-12T00:00:00Z" } as never, context);
 }
 
