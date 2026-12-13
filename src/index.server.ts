@@ -1,22 +1,34 @@
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
+import { agentIdFrom } from "./runtime-security/agent-id.ts";
+import { isCoveredOpening } from "./runtime-security/covered-provider.ts";
 import { createDockerAccess } from "./runtime-security/docker-access/docker-access.ts";
+import type { DockerAccessLogger } from "./runtime-security/docker-access/docker-access-logger.ts";
+import { applyProfile } from "./runtime-security/profile-application/apply-profile.ts";
+
+const consoleLogger: DockerAccessLogger = {
+  warn: (message) => console.warn(message),
+};
 
 /**
  * Paseo server contribution that routes covered OpenCode openings through nono and gives each
- * covered agent its Docker proxy. There is deliberately no close hook: a proxy listens until its
- * agent is archived. The returned cleanup unregisters both hooks, closes every proxy listener, and
- * waits for the plugin-start sweep; agent Docker resources are kept.
+ * covered agent its Docker daemon proxy. There is deliberately no close hook: a proxy listens
+ * until its agent is archived. The returned cleanup unregisters both hooks, closes every proxy
+ * listener, and waits for the plugin-start clean-up; agent Docker objects are kept.
  */
 const contribution: PluginServerContribution = (server) => {
-  const containerAccess = createDockerAccess();
+  const dockerAccess = createDockerAccess({ logger: consoleLogger });
   const removeHooks = [
-    server.addHook("agent.open.before", (payload, context) => containerAccess.openBefore(payload, context)),
-    server.addHook("agent.archive.after", (payload, context) => containerAccess.archiveAfter(payload, context)),
+    server.addHook("agent.open.before", async ({ request }, context) => {
+      if (!isCoveredOpening(request)) return request;
+      const dockerDaemonProxySocket = await dockerAccess.openAgent(agentIdFrom(request.agentId), context);
+      return applyProfile(request, context, { dockerDaemonProxySocket });
+    }),
+    server.addHook("agent.archive.after", ({ agent }, context) =>
+      dockerAccess.archiveAgent(agentIdFrom(agent.id), context)),
   ];
   return async () => {
     for (const removeHook of removeHooks) removeHook();
-    await containerAccess.stopAll();
-    await containerAccess.settle();
+    await dockerAccess.shutdown();
   };
 };
 

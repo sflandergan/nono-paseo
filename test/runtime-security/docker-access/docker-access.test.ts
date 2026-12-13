@@ -4,34 +4,28 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import contribution from "../../../src/index.server.ts";
+import type { PluginHookContext } from "@getpaseo/plugin/server";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import { agentDockerObjectsFiles, type AgentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import {
+  createDockerAccess,
+  dockerSocketPathForAgent,
+  type DockerAccess,
+} from "../../../src/runtime-security/docker-access/docker-access.ts";
 import {
   parseContainerId,
   parseNetworkId,
   type ContainerId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
-import {
-  createDockerAccess,
-  dockerSocketPathForAgent,
-  type DockerAccess,
-} from "../../../src/runtime-security/docker-access/docker-access.ts";
 import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
-import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
-import { withPluginEnvironment } from "../profile-application/plugin-environment.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
-
-const PROFILE_DESCRIPTION = JSON.stringify({ name: "opencode", filesystem: {}, network: {}, workdir: {} });
 
 type AgentState = "live" | "archived" | "missing" | "unreachable";
 
 interface Fixture {
-  readonly binDirectory: string;
   readonly paseoHome: string;
   readonly canonicalHome: DirectoryPath;
   readonly workspace: string;
@@ -40,26 +34,22 @@ interface Fixture {
 }
 
 /**
- * Builds a Paseo home, a workspace, a fake nono, and a fake Docker daemon. The directory lives
- * under /tmp rather than the platform temporary directory because macOS temporary paths are long
- * enough to push the agent's socket path past the unix socket path limit.
+ * Builds a Paseo home, a workspace, and a fake Docker daemon. The directory lives under /tmp
+ * rather than the platform temporary directory because macOS temporary paths are long enough to
+ * push the agent's socket path past the unix socket path limit.
  */
 async function createFixture(t: TestContext): Promise<Fixture> {
   const parent = join("/tmp", "nono-paseo");
   await mkdir(parent, { recursive: true, mode: 0o700 });
-  const root = await mkdtemp(join(parent, "ca-"));
+  const root = await mkdtemp(join(parent, "da-"));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const binDirectory = join(root, "bin");
-  await mkdir(binDirectory);
-  await writeFile(join(binDirectory, "nono"), `#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s' '${PROFILE_DESCRIPTION}'\n`, { mode: 0o755 });
   const paseoHome = join(root, "home");
-  await mkdir(join(paseoHome, "runtime", "opencode"), { recursive: true });
+  await mkdir(paseoHome);
   const workspace = join(root, "workspace");
   await mkdir(workspace);
   const daemon = await startFakeDockerDaemon(root);
   t.after(() => daemon.close());
   return {
-    binDirectory,
     paseoHome,
     canonicalHome: await resolveDirectoryPath(paseoHome, "Paseo home directory"),
     workspace,
@@ -70,14 +60,11 @@ async function createFixture(t: TestContext): Promise<Fixture> {
 
 function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv): DockerAccess {
   const access = createDockerAccess({
+    logger: { warn: (message) => fixture.warnings.push(message) },
     resolvePaseoHome: async () => fixture.canonicalHome,
     env: env ?? { DOCKER_HOST: `unix://${fixture.daemon.socketPath}` },
-    warn: (message) => fixture.warnings.push(message),
   });
-  t.after(async () => {
-    await access.stopAll();
-    await access.settle();
-  });
+  t.after(() => access.shutdown());
   return access;
 }
 
@@ -97,45 +84,12 @@ function hookContext(agents: Readonly<Record<string, AgentState>> = {}): PluginH
   };
 }
 
-function openRequest(fixture: Fixture, overrides: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest {
-  return {
-    agentId: "agent-1",
-    workspaceId: null,
-    provider: "opencode",
-    cwd: fixture.workspace,
-    reason: "create",
-    purpose: "interactive",
-    title: null,
-    background: false,
-    labels: {},
-    metadata: {},
-    capabilities: { tools: false, disabledTools: [], appendSystemPrompt: false, mcpServers: false },
-    tools: [],
-    env: {},
-    mcpServers: {},
-    ...overrides,
-  };
-}
-
-function inPluginEnvironment<T>(fixture: Fixture, operation: () => Promise<T>): Promise<T> {
-  return withPluginEnvironment({ PATH: fixture.binDirectory, PASEO_HOME: fixture.paseoHome }, operation);
-}
-
-function openAgent(fixture: Fixture, access: DockerAccess, request = openRequest(fixture), context = hookContext()) {
-  return inPluginEnvironment(fixture, async () => {
-    const result = await access.openBefore({ request }, context);
-    assert.ok(result !== undefined, "an opening hook returns the request");
-    return result;
-  });
+function openAgent(access: DockerAccess, agentId = "agent-1", context = hookContext()): Promise<string | null> {
+  return access.openAgent(agentIdFrom(agentId), context);
 }
 
 function archiveAgent(access: DockerAccess, agentId: string, context = hookContext()): Promise<void> {
-  return access.archiveAfter({ agent: { id: agentId }, archivedAt: "2026-12-12T00:00:00Z" } as never, context);
-}
-
-function socketArgument(wrap: readonly string[] | undefined): string | undefined {
-  const index = wrap?.indexOf("--allow-unix-socket") ?? -1;
-  return index === -1 ? undefined : wrap?.[index + 1];
+  return access.archiveAgent(agentIdFrom(agentId), context);
 }
 
 function pingStatus(socketPath: string): Promise<number> {
@@ -195,41 +149,18 @@ function removals(fixture: Fixture): string[] {
   return fixture.daemon.received.filter((entry) => entry.method === "DELETE").map((entry) => entry.path);
 }
 
-test("a covered launch gains the Docker socket grant and environment together", async (t) => {
-  const fixture = await createFixture(t);
-  const result = await openAgent(fixture, createAccess(t, fixture));
-  const socketPath = socketArgument(result.wrap);
-  assert.equal(socketPath, dockerSocketPathForAgent(fixture.canonicalHome, "agent-1"));
-  assert.deepEqual(result.env, {
-    DOCKER_HOST: `unix://${socketPath}`,
-    TESTCONTAINERS_RYUK_DISABLED: "true",
-    DOCKER_BUILDKIT: "0",
-  });
-  assert.equal(await pingStatus(socketPath ?? ""), 200);
-});
-
 test("the Docker proxy socket lies under the Paseo home and outside the agent's workspace", async (t) => {
   const fixture = await createFixture(t);
-  const socketPath = socketArgument((await openAgent(fixture, createAccess(t, fixture))).wrap) ?? "";
-  assert.ok(socketPath.startsWith(join(fixture.canonicalHome, "nono-paseo", "docker") + "/"));
-  assert.ok(!socketPath.startsWith(await realpath(fixture.workspace)));
-});
-
-test("a covered launch without a usable Docker daemon is unchanged and the reason is reported once", async (t) => {
-  const fixture = await createFixture(t);
-  const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
-  const request = openRequest(fixture);
-  const withoutDocker = await inPluginEnvironment(fixture, () => applyProfile(request, hookContext()));
-  assert.deepEqual(await openAgent(fixture, access, request), withoutDocker);
-  await openAgent(fixture, access, openRequest(fixture, { agentId: "agent-2" }));
-  assert.equal(fixture.warnings.filter((message) => message.includes("DOCKER_HOST uses tcp://")).length, 1);
+  const socketPath = await openAgent(createAccess(t, fixture));
+  assert.ok(socketPath?.startsWith(join(fixture.canonicalHome, "nono-paseo", "docker") + "/"));
+  assert.ok(!socketPath?.startsWith(await realpath(fixture.workspace)));
 });
 
 test("reopening an agent reuses its socket and the listening proxy", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
-  const first = socketArgument((await openAgent(fixture, access)).wrap);
-  const second = socketArgument((await openAgent(fixture, access, openRequest(fixture, { reason: "resume" }))).wrap);
+  const first = await openAgent(access);
+  const second = await openAgent(access);
   assert.equal(second, first);
   assert.equal(await pingStatus(second ?? ""), 200);
 });
@@ -239,29 +170,24 @@ test("a stale socket file at the agent's socket path is replaced", async (t) => 
   const socketPath = dockerSocketPathForAgent(fixture.canonicalHome, "agent-1");
   await mkdir(join(fixture.canonicalHome, "nono-paseo", "docker"), { recursive: true });
   await writeFile(socketPath, "stale");
-  await openAgent(fixture, createAccess(t, fixture));
+  await openAgent(createAccess(t, fixture));
   assert.equal(await pingStatus(socketPath), 200);
 });
 
-test("the plugin reacts only to openings and archiving, so closing an agent keeps its proxy and Docker objects", async () => {
-  const hooks: string[] = [];
-  const server = {
-    addHook: (name: string) => {
-      hooks.push(name);
-      return () => undefined;
-    },
-  };
-  const cleanup = contribution(server as never);
-  assert.deepEqual(hooks, ["agent.open.before", "agent.archive.after"]);
-  if (typeof cleanup === "function") await cleanup();
+test("an unavailable Docker daemon opens the agent without a proxy and reports the reason once", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
+  assert.equal(await openAgent(access, "agent-1"), null);
+  assert.equal(await openAgent(access, "agent-2"), null);
+  assert.equal(fixture.warnings.filter((message) => message.includes("DOCKER_HOST uses tcp://")).length, 1);
 });
 
 test("plugin cleanup closes every proxy and keeps every agent's Docker objects", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   await seedDockerObjects(fixture, "agent-1");
-  const socketPath = socketArgument((await openAgent(fixture, access)).wrap) ?? "";
-  await access.stopAll();
+  const socketPath = (await openAgent(access)) ?? "";
+  await access.shutdown();
   await assert.rejects(pingStatus(socketPath));
   assert.deepEqual(await savedDockerObjects(fixture, "agent-1"), [
     [containerIdOf("agent-1")],
@@ -275,7 +201,7 @@ test("archiving an agent stops its proxy and removes its containers, then networ
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   await seedDockerObjects(fixture, "agent-1");
-  const socketPath = socketArgument((await openAgent(fixture, access)).wrap) ?? "";
+  const socketPath = (await openAgent(access)) ?? "";
   await archiveAgent(access, "agent-1");
   await assert.rejects(pingStatus(socketPath));
   assert.deepEqual(removals(fixture), [
@@ -295,13 +221,13 @@ test("a Docker object the daemon refuses to remove on archive stays saved for th
   assert.ok(fixture.warnings.some((message) => message.includes(`/volumes/${volumeNameOf("agent-1")}`)));
 });
 
-test("the plugin-start sweep removes the Docker objects of archived and missing agents and keeps live ones", async (t) => {
+test("the plugin-start clean-up removes the Docker objects of archived and missing agents and keeps live ones", async (t) => {
   const fixture = await createFixture(t);
   for (const agentId of ["agent-archived", "agent-missing", "agent-live"]) await seedDockerObjects(fixture, agentId);
   const access = createAccess(t, fixture);
   const context = hookContext({ "agent-archived": "archived", "agent-missing": "missing", "agent-live": "live" });
-  await openAgent(fixture, access, openRequest(fixture, { agentId: "agent-other", provider: "claude-code" }), context);
-  await access.settle();
+  await openAgent(access, "agent-other", context);
+  await access.shutdown();
   assert.deepEqual(removals(fixture).filter((path) => path.startsWith("/containers/")).sort(), [
     `/containers/${containerIdOf("agent-archived")}?force=1&v=1`,
     `/containers/${containerIdOf("agent-missing")}?force=1&v=1`,
@@ -313,19 +239,12 @@ test("the plugin-start sweep removes the Docker objects of archived and missing 
   ]);
 });
 
-test("an agent Paseo cannot report on keeps its Docker objects during the sweep", async (t) => {
+test("an agent Paseo cannot report on keeps its Docker objects during the clean-up", async (t) => {
   const fixture = await createFixture(t);
   await seedDockerObjects(fixture, "agent-1");
   const access = createAccess(t, fixture);
-  await openAgent(fixture, access, openRequest(fixture, { agentId: "agent-other", provider: "claude-code" }), hookContext({ "agent-1": "unreachable" }));
-  await access.settle();
+  await openAgent(access, "agent-other", hookContext({ "agent-1": "unreachable" }));
+  await access.shutdown();
   assert.deepEqual(removals(fixture), []);
   assert.ok(fixture.warnings.some((message) => message.includes('"agent-1"')));
-});
-
-test("an agent of another provider opens unchanged and gets no Docker proxy", async (t) => {
-  const fixture = await createFixture(t);
-  const request = openRequest(fixture, { provider: "claude-code" });
-  assert.deepEqual(await openAgent(fixture, createAccess(t, fixture), request), request);
-  await assert.rejects(pingStatus(dockerSocketPathForAgent(fixture.canonicalHome, "agent-1")));
 });
