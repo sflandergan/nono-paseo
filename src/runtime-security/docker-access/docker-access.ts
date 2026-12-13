@@ -1,24 +1,24 @@
 import { join } from "node:path";
 import type { PluginHookContext, PluginHookPayload, PluginHookResult, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { agentIdFrom } from "../agent-id.ts";
+import { agentIdFrom, type AgentId } from "../agent-id.ts";
 import { applyProfile } from "../profile-application/apply-profile.ts";
+import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import { resolvePaseoHomeDirectory } from "../profile-application/opencode-runtime-directory.ts";
-import {
-  createAgentDockerResourceStore,
-  type AgentDockerResources,
-  type AgentDockerResourceStore,
-} from "./agent-docker-resources.ts";
+import { agentDockerObjectsFiles, type AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import { resolveDockerEndpoint } from "./docker-endpoint.ts";
+import type { ContainerId, NetworkId } from "./docker-object-id.ts";
 import { startDockerProxy, type DockerProxyHandle } from "./proxy.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 import { describeError, upstreamJsonRequest } from "./upstream.ts";
+import type { VolumeName } from "./volume-name.ts";
 
 const OPENCODE_PROVIDER = "opencode";
 
 export interface DockerAccessDependencies {
   /** Resolves the canonical Paseo home; defaults to the trusted plugin environment's `PASEO_HOME`. */
-  readonly resolvePaseoHome?: () => Promise<string>;
+  readonly resolvePaseoHome?: () => Promise<DirectoryPath>;
   /** Environment read for the Docker endpoint; defaults to `process.env`. */
   readonly env?: NodeJS.ProcessEnv;
   /** Receives warnings, already prefixed with `nono-paseo:`; defaults to `console.warn`. */
@@ -32,7 +32,7 @@ export interface DockerAccess {
     context: PluginHookContext,
   ): Promise<PluginHookResult<"agent.open.before">>;
   archiveAfter(payload: PluginHookPayload<"agent.archive.after">, context: PluginHookContext): Promise<void>;
-  /** Closes every proxy listener and keeps all agent Docker resources (plugin cleanup). */
+  /** Closes every proxy listener and keeps every agent's Docker objects (plugin cleanup). */
   stopAll(): Promise<void>;
   /** Resolves when the plugin-start sweep, if it was started, has finished. */
   settle(): Promise<void>;
@@ -40,33 +40,14 @@ export interface DockerAccess {
 
 interface AccessState {
   readonly env: NodeJS.ProcessEnv;
-  readonly resolvePaseoHome: () => Promise<string>;
+  readonly resolvePaseoHome: () => Promise<DirectoryPath>;
   readonly warn: (message: string) => void;
   /** Started or starting proxies by agent ID; `null` when the agent opened without Docker access. */
   readonly proxies: Map<string, Promise<DockerProxyHandle | null>>;
   reportedUnavailable: boolean;
   sweep: Promise<void> | null;
-  store: AgentDockerResourceStore | null;
+  files: AgentDockerObjectsFiles | null;
 }
-
-/** One removal pass: containers first (they use networks and volumes), then networks, then volumes. */
-const REMOVAL_ORDER = [
-  {
-    list: (resources: AgentDockerResources) => resources.containers(),
-    path: (id: string) => `/containers/${encodeURIComponent(id)}?force=1&v=1`,
-    forget: (resources: AgentDockerResources, id: string) => resources.removeContainer(id),
-  },
-  {
-    list: (resources: AgentDockerResources) => resources.networks(),
-    path: (id: string) => `/networks/${encodeURIComponent(id)}`,
-    forget: (resources: AgentDockerResources, id: string) => resources.removeNetwork(id),
-  },
-  {
-    list: (resources: AgentDockerResources) => resources.volumes(),
-    path: (name: string) => `/volumes/${encodeURIComponent(name)}`,
-    forget: (resources: AgentDockerResources, name: string) => resources.removeVolume(name),
-  },
-] as const;
 
 /**
  * Returns the agent's proxy socket path under the Paseo home.
@@ -79,13 +60,9 @@ export function dockerSocketPathForAgent(paseoHome: string, agentId: string): Un
   return unixSocketPath(socketPath, "Docker daemon proxy socket");
 }
 
-export function agentDockerResourceDirectory(paseoHome: string): string {
-  return join(paseoHome, "nono-paseo", "docker", "agents");
-}
-
 /**
  * Creates Docker access for one plugin process. Opening a covered agent starts or reuses its
- * proxy; archiving stops it and removes the agent's Docker resources; the first hook starts the
+ * proxy; archiving stops it and removes the agent's Docker objects; the first hook starts the
  * sweep for archived and missing agents in the background. Docker access never refuses a launch.
  */
 export function createDockerAccess(deps: DockerAccessDependencies = {}): DockerAccess {
@@ -96,7 +73,7 @@ export function createDockerAccess(deps: DockerAccessDependencies = {}): DockerA
     proxies: new Map(),
     reportedUnavailable: false,
     sweep: null,
-    store: null,
+    files: null,
   };
   return {
     openBefore: (payload, context) => openBefore(state, payload.request, context),
@@ -122,7 +99,7 @@ async function openBefore(
 async function archiveAfter(state: AccessState, agentId: string, context: PluginHookContext): Promise<void> {
   startSweep(state, context);
   await stopProxy(state, agentId);
-  await removeAgentResources(state, agentId);
+  await removeAgentObjects(state, agentIdFrom(agentId));
 }
 
 async function ensureProxy(state: AccessState, agentId: string): Promise<string | null> {
@@ -142,8 +119,8 @@ async function startProxy(state: AccessState, agentId: string): Promise<DockerPr
   try {
     const paseoHome = await state.resolvePaseoHome();
     const socketPath = dockerSocketPathForAgent(paseoHome, agentId);
-    const resources = await storeFor(state, paseoHome).load(agentId);
-    return await startDockerProxy({ socketPath, upstreamSocketPath, resources, onWarning: state.warn });
+    const objects = await filesFor(state, paseoHome).load(agentIdFrom(agentId));
+    return await startDockerProxy({ socketPath, upstreamSocketPath, resources: objects, onWarning: state.warn });
   } catch (error) {
     state.warn(`nono-paseo: Docker proxy for agent "${agentId}" could not start (${describeError(error)}); opening without Docker access`);
     return null;
@@ -172,55 +149,88 @@ async function stopAll(state: AccessState): Promise<void> {
   await Promise.all([...state.proxies.keys()].map((agentId) => stopProxy(state, agentId)));
 }
 
-/** Removes the agent's recorded resources in `REMOVAL_ORDER`; deletes the record once nothing is left. */
-async function removeAgentResources(state: AccessState, agentId: string): Promise<void> {
+/**
+ * Removes the agent's Docker objects, containers first (they use networks and volumes), then
+ * networks, then volumes; deletes the file once nothing is left.
+ */
+async function removeAgentObjects(state: AccessState, agentId: AgentId): Promise<void> {
   const upstreamSocketPath = await availableUpstream(state);
   if (upstreamSocketPath === null) return;
-  const store = storeFor(state, await state.resolvePaseoHome());
-  const resources = await store.load(agentId);
-  for (const kind of REMOVAL_ORDER) {
-    for (const id of kind.list(resources)) {
-      if (await removeFromDaemon(state, upstreamSocketPath, kind.path(id))) await kind.forget(resources, id);
-    }
+  const files = filesFor(state, await state.resolvePaseoHome());
+  const objects = await files.load(agentId);
+  await removeEach(state, upstreamSocketPath, objects.containers(), containerPath, (id) =>
+    objects.remove({ kind: "container", id }),
+  );
+  await removeEach(state, upstreamSocketPath, objects.networks(), networkPath, (id) =>
+    objects.remove({ kind: "network", id }),
+  );
+  await removeEach(state, upstreamSocketPath, objects.volumes(), volumePath, (name) =>
+    objects.remove({ kind: "volume", name }),
+  );
+  if (objects.containers().length + objects.networks().length + objects.volumes().length === 0) {
+    await files.delete(agentId);
   }
-  if (resources.containers().length + resources.networks().length + resources.volumes().length === 0) {
-    await store.delete(agentId);
+}
+
+async function removeEach<Id>(
+  state: AccessState,
+  socketPath: string,
+  ids: readonly Id[],
+  pathOf: (id: Id) => string,
+  remove: (id: Id) => Promise<void>,
+): Promise<void> {
+  for (const id of ids) {
+    if (await removeFromDaemon(state, socketPath, pathOf(id))) await remove(id);
   }
+}
+
+function containerPath(id: ContainerId): string {
+  return `/containers/${encodeURIComponent(id)}?force=1&v=1`;
+}
+
+function networkPath(id: NetworkId): string {
+  return `/networks/${encodeURIComponent(id)}`;
+}
+
+function volumePath(name: VolumeName): string {
+  return `/volumes/${encodeURIComponent(name)}`;
 }
 
 async function removeFromDaemon(state: AccessState, socketPath: string, path: string): Promise<boolean> {
   const result = await upstreamJsonRequest(socketPath, "DELETE", path);
   if (result.reachable && (result.status < 300 || result.status === 404)) return true;
   const cause = result.reachable ? `status ${result.status}` : result.reason;
-  state.warn(`nono-paseo: removing Docker resource ${path} failed (${cause}); it stays recorded for the next plugin start`);
+  state.warn(`nono-paseo: removing the agent's Docker object ${path} failed (${cause}); it stays saved for the next plugin start`);
   return false;
 }
 
 /** Starts the plugin-start sweep once per process, in the background. */
 function startSweep(state: AccessState, context: PluginHookContext): void {
   state.sweep ??= sweep(state, context).catch((error: unknown) => {
-    state.warn(`nono-paseo: Docker resource sweep failed: ${describeError(error)}`);
+    state.warn(`nono-paseo: the sweep of agents' Docker objects failed: ${describeError(error)}`);
   });
 }
 
 async function sweep(state: AccessState, context: PluginHookContext): Promise<void> {
-  const agentIds = await storeFor(state, await state.resolvePaseoHome()).listAgentIds();
-  for (const agentId of agentIds) {
-    if (await isArchivedOrMissing(state, agentId, context)) await removeAgentResources(state, agentId);
+  const files = filesFor(state, await state.resolvePaseoHome());
+  for (const agentId of await files.agentsWithFiles()) {
+    if (await isArchivedOrMissing(state, agentId, context)) await removeAgentObjects(state, agentId);
   }
 }
 
-async function isArchivedOrMissing(state: AccessState, agentId: string, context: PluginHookContext): Promise<boolean> {
+async function isArchivedOrMissing(state: AccessState, agentId: AgentId, context: PluginHookContext): Promise<boolean> {
   try {
     const result = await context.paseo.agents.ref(agentId).refresh();
     return result === null || Boolean(result.agent.archivedAt);
   } catch (error) {
-    state.warn(`nono-paseo: could not check agent "${agentId}" for Docker resource cleanup (${describeError(error)}); keeping its resources`);
+    state.warn(
+      `nono-paseo: could not check agent "${agentId}" for Docker object cleanup (${describeError(error)}); keeping its Docker objects`,
+    );
     return false;
   }
 }
 
-function storeFor(state: AccessState, paseoHome: string): AgentDockerResourceStore {
-  state.store ??= createAgentDockerResourceStore(agentDockerResourceDirectory(paseoHome), state.warn);
-  return state.store;
+function filesFor(state: AccessState, paseoHome: DirectoryPath): AgentDockerObjectsFiles {
+  state.files ??= agentDockerObjectsFiles(paseoHome, { warn: state.warn });
+  return state.files;
 }

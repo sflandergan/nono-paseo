@@ -1,17 +1,19 @@
 import type { IncomingHttpHeaders, OutgoingHttpHeaders } from "node:http";
-import type { AgentDockerResources } from "./agent-docker-resources.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import { isJsonObject } from "./checked-json.ts";
 import type { AllowedDecision, PreparedDockerRequest, ResolvedReferences } from "./decisions.ts";
 import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION, type DockerApiVersion } from "./docker-api-version.ts";
+import { parseContainerId, parseExecId, parseNetworkId, type ContainerId } from "./docker-object-id.ts";
 import { filterContainerList, filterNetworkInspect, filterNetworkList, filterVolumeList } from "./listing-filters.ts";
 import type { RouteKind } from "./routes.ts";
+import { parseVolumeName } from "./volume-name.ts";
 
 /** Everything known about one allowed request while its response is handled. */
 export interface Exchange {
   readonly prepared: PreparedDockerRequest;
   readonly decision: AllowedDecision;
   readonly resolved: ResolvedReferences;
-  readonly resources: AgentDockerResources;
+  readonly resources: AgentDockerObjects;
   readonly daemonApiVersion: DockerApiVersion;
 }
 
@@ -27,7 +29,7 @@ export const HOP_BY_HOP_HEADERS: readonly string[] = [
   "upgrade",
 ];
 
-/** Routes whose response is read whole: to record, forget, filter, or cap the version. */
+/** Routes whose response is read whole: to save, forget, filter, or cap the version. */
 const BUFFERED_ROUTES: ReadonlySet<RouteKind> = new Set<RouteKind>([
   "version",
   "container-create",
@@ -65,29 +67,32 @@ export function responseHeaders(headers: IncomingHttpHeaders, exchange: Exchange
   return result;
 }
 
-/** After a 2xx response: records created agent Docker resources and forgets removed ones. */
-export async function recordExchange(exchange: Exchange, status: number, body: unknown): Promise<void> {
+/** After a 2xx response: adds created objects and removes removed ones. */
+export async function saveExchange(exchange: Exchange, status: number, body: unknown): Promise<void> {
   if (status < 200 || status >= 300) return;
   const { resources } = exchange;
   const pathId = pathResourceId(exchange);
   switch (exchange.decision.route) {
     case "container-create":
-      return recordCreatedContainer(exchange, stringField(body, "Id"));
+      return saveCreatedContainer(exchange, parseContainerId(stringField(body, "Id")));
     case "exec-create": {
-      const execId = stringField(body, "Id");
-      if (execId !== null && pathId !== null) resources.addExec(execId, pathId);
+      const execId = parseExecId(stringField(body, "Id"));
+      const containerId = parseContainerId(pathId);
+      if (execId !== null && containerId !== null) resources.addExec(execId, containerId);
       return;
     }
     case "network-create":
-      return ifPresent(stringField(body, "Id"), (id) => resources.addNetwork(id));
+      return ifPresent(parseNetworkId(stringField(body, "Id")), (id) => resources.add({ kind: "network", id }));
     case "volume-create":
-      return ifPresent(stringField(body, "Name"), (name) => resources.addVolume(name));
+      return ifPresent(parseVolumeName(stringField(body, "Name")), (name) =>
+        resources.add({ kind: "volume", name }),
+      );
     case "container-remove":
-      return ifPresent(pathId, (id) => resources.removeContainer(id));
+      return ifPresent(parseContainerId(pathId), (id) => resources.remove({ kind: "container", id }));
     case "network-remove":
-      return ifPresent(pathId, (id) => resources.removeNetwork(id));
+      return ifPresent(parseNetworkId(pathId), (id) => resources.remove({ kind: "network", id }));
     case "volume-remove":
-      return ifPresent(pathId, (name) => resources.removeVolume(name));
+      return ifPresent(parseVolumeName(pathId), (name) => resources.remove({ kind: "volume", name }));
     default:
       return;
   }
@@ -112,10 +117,10 @@ export function responseBody(exchange: Exchange, body: unknown): unknown {
   }
 }
 
-async function recordCreatedContainer(exchange: Exchange, id: string | null): Promise<void> {
+async function saveCreatedContainer(exchange: Exchange, id: ContainerId | null): Promise<void> {
   if (id === null) return;
-  await exchange.resources.addContainer(id);
-  for (const name of exchange.decision.anonymousVolumes) await exchange.resources.addVolume(name);
+  await exchange.resources.add({ kind: "container", id });
+  for (const name of exchange.decision.anonymousVolumes) await exchange.resources.add({ kind: "volume", name });
 }
 
 /** The full ID (container, network) or name (volume) the request path names, or `null`. */
@@ -127,7 +132,7 @@ function pathResourceId(exchange: Exchange): string | null {
   return reference.value;
 }
 
-async function ifPresent(value: string | null, action: (value: string) => Promise<void>): Promise<void> {
+async function ifPresent<T>(value: T | null, action: (value: T) => Promise<void>): Promise<void> {
   if (value !== null) await action(value);
 }
 

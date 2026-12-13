@@ -10,8 +10,10 @@ import {
   type RouteRule,
   type RuleContext,
 } from "./decisions.ts";
+import { parseContainerId, parseExecId, parseNetworkId } from "./docker-object-id.ts";
 import { anyValue, checkFields, objectWith, stringValue, type FieldRules } from "./field-rules.ts";
 import { useFullIdsInNetworkConnect } from "./references.ts";
+import { parseVolumeName } from "./volume-name.ts";
 
 /** Predefined networks any agent may inspect and connect its containers to. */
 const SHARED_PREDEFINED_NETWORKS = ["bridge", "none"];
@@ -57,8 +59,11 @@ export const decideNetworkDisconnect = networkMembershipChange(NETWORK_DISCONNEC
 
 /** Inspect and remove of the agent's volume, by exact name. */
 export const decideVolumeOperation: RouteRule = (request, context) => {
-  const name = request.route.reference?.value ?? "";
-  return context.resources.hasVolume(name) ? allow(request, context) : deny(`volume "${name}" does not belong to this agent`);
+  const reference = request.route.reference?.value ?? "";
+  const name = parseVolumeName(reference);
+  return name !== null && context.resources.hasVolume(name)
+    ? allow(request, context)
+    : deny(`volume "${reference}" does not belong to this agent`);
 };
 
 /** The event stream, limited to resources carrying the agent's owner label. */
@@ -84,15 +89,19 @@ function checkedBody(
 }
 
 function execProblem(request: PreparedDockerRequest, context: RuleContext): string | null {
-  const execId = request.route.reference?.value ?? "";
-  return context.resources.containerOfExec(execId) === null ? `exec "${execId}" does not belong to this agent` : null;
+  const reference = request.route.reference?.value ?? "";
+  const execId = parseExecId(reference);
+  return execId !== null && context.resources.containerOfExec(execId) !== null
+    ? null
+    : `exec "${reference}" does not belong to this agent`;
 }
 
 /** Refusal reason unless the path network is the agent's or one of `sharedNames`, or `null`. */
 function networkProblem(request: PreparedDockerRequest, context: RuleContext, sharedNames: readonly string[]): string | null {
   const reference = request.route.reference?.value ?? "";
   const network = context.resolved.network(reference);
-  if (network !== null && (context.resources.hasNetwork(network.id) || sharedNames.includes(network.name))) return null;
+  const id = parseNetworkId(network?.id);
+  if (id !== null && (context.resources.hasNetwork(id) || sharedNames.includes(network?.name ?? ""))) return null;
   return `network "${reference}" does not belong to this agent`;
 }
 
@@ -107,7 +116,10 @@ function networkMembershipChange(fields: FieldRules, label: string): RouteRule {
     const fieldProblem = checkFields(body, fields, label, context.resources);
     if (fieldProblem !== null) return deny(fieldProblem);
     const container = typeof body["Container"] === "string" ? body["Container"] : "";
-    if (!context.resources.hasContainer(container)) return deny(`container "${container}" does not belong to this agent`);
+    const id = parseContainerId(container);
+    if (id === null || !context.resources.hasContainer(id)) {
+      return deny(`container "${container}" does not belong to this agent`);
+    }
     return allow(request, context, { body });
   };
 }

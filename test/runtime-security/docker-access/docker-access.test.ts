@@ -1,18 +1,28 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import contribution from "../../../src/index.server.ts";
-import { createAgentDockerResourceStore } from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
+import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
+import { agentDockerObjectsFiles, type AgentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
+import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
 import {
-  agentDockerResourceDirectory,
+  parseContainerId,
+  parseNetworkId,
+  type ContainerId,
+  type NetworkId,
+} from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+import {
   createDockerAccess,
   dockerSocketPathForAgent,
   type DockerAccess,
 } from "../../../src/runtime-security/docker-access/docker-access.ts";
+import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
+import { type DirectoryPath, resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { withPluginEnvironment } from "../profile-application/plugin-environment.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
@@ -23,7 +33,7 @@ type AgentState = "live" | "archived" | "missing" | "unreachable";
 interface Fixture {
   readonly binDirectory: string;
   readonly paseoHome: string;
-  readonly canonicalHome: string;
+  readonly canonicalHome: DirectoryPath;
   readonly workspace: string;
   readonly daemon: FakeDockerDaemon;
   readonly warnings: string[];
@@ -48,7 +58,14 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   await mkdir(workspace);
   const daemon = await startFakeDockerDaemon(root);
   t.after(() => daemon.close());
-  return { binDirectory, paseoHome, canonicalHome: await realpath(paseoHome), workspace, daemon, warnings: [] };
+  return {
+    binDirectory,
+    paseoHome,
+    canonicalHome: await resolveDirectoryPath(paseoHome, "Paseo home directory"),
+    workspace,
+    daemon,
+    warnings: [],
+  };
 }
 
 function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv): DockerAccess {
@@ -132,16 +149,46 @@ function pingStatus(socketPath: string): Promise<number> {
   });
 }
 
-async function seedResources(fixture: Fixture, agentId: string): Promise<void> {
-  const resources = await createAgentDockerResourceStore(agentDockerResourceDirectory(fixture.canonicalHome)).load(agentId);
-  await resources.addContainer(`container-of-${agentId}`);
-  await resources.addNetwork(`network-of-${agentId}`);
-  await resources.addVolume(`volume-of-${agentId}`);
+function objectIdOf(seed: string): string {
+  return createHash("sha256").update(seed).digest("hex");
 }
 
-async function recordedResources(fixture: Fixture, agentId: string): Promise<string[][]> {
-  const resources = await createAgentDockerResourceStore(agentDockerResourceDirectory(fixture.canonicalHome)).load(agentId);
-  return [resources.containers(), resources.networks(), resources.volumes()];
+function containerIdOf(agentId: string): ContainerId {
+  const id = parseContainerId(objectIdOf(`container-${agentId}`));
+  assert.ok(id !== null);
+  return id;
+}
+
+function networkIdOf(agentId: string): NetworkId {
+  const id = parseNetworkId(objectIdOf(`network-${agentId}`));
+  assert.ok(id !== null);
+  return id;
+}
+
+function volumeNameOf(agentId: string): VolumeName {
+  const name = parseVolumeName(`volume-of-${agentId}`);
+  assert.ok(name !== null);
+  return name;
+}
+
+function agentFiles(fixture: Fixture): AgentDockerObjectsFiles {
+  return agentDockerObjectsFiles(fixture.canonicalHome, { warn: (message) => fixture.warnings.push(message) });
+}
+
+async function loadObjects(fixture: Fixture, agentId: string): Promise<AgentDockerObjects> {
+  return agentFiles(fixture).load(agentIdFrom(agentId));
+}
+
+async function seedDockerObjects(fixture: Fixture, agentId: string): Promise<void> {
+  const objects = await loadObjects(fixture, agentId);
+  await objects.add({ kind: "container", id: containerIdOf(agentId) });
+  await objects.add({ kind: "network", id: networkIdOf(agentId) });
+  await objects.add({ kind: "volume", name: volumeNameOf(agentId) });
+}
+
+async function savedDockerObjects(fixture: Fixture, agentId: string): Promise<readonly (readonly string[])[]> {
+  const objects = await loadObjects(fixture, agentId);
+  return [objects.containers(), objects.networks(), objects.volumes()];
 }
 
 function removals(fixture: Fixture): string[] {
@@ -196,7 +243,7 @@ test("a stale socket file at the agent's socket path is replaced", async (t) => 
   assert.equal(await pingStatus(socketPath), 200);
 });
 
-test("the plugin reacts only to openings and archiving, so closing an agent keeps its proxy and resources", async () => {
+test("the plugin reacts only to openings and archiving, so closing an agent keeps its proxy and Docker objects", async () => {
   const hooks: string[] = [];
   const server = {
     addHook: (name: string) => {
@@ -209,58 +256,66 @@ test("the plugin reacts only to openings and archiving, so closing an agent keep
   if (typeof cleanup === "function") await cleanup();
 });
 
-test("plugin cleanup closes every proxy and keeps the agents' resources", async (t) => {
+test("plugin cleanup closes every proxy and keeps every agent's Docker objects", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
-  await seedResources(fixture, "agent-1");
+  await seedDockerObjects(fixture, "agent-1");
   const socketPath = socketArgument((await openAgent(fixture, access)).wrap) ?? "";
   await access.stopAll();
   await assert.rejects(pingStatus(socketPath));
-  assert.deepEqual(await recordedResources(fixture, "agent-1"), [["container-of-agent-1"], ["network-of-agent-1"], ["volume-of-agent-1"]]);
+  assert.deepEqual(await savedDockerObjects(fixture, "agent-1"), [
+    [containerIdOf("agent-1")],
+    [networkIdOf("agent-1")],
+    [volumeNameOf("agent-1")],
+  ]);
   assert.deepEqual(removals(fixture), []);
 });
 
 test("archiving an agent stops its proxy and removes its containers, then networks, then volumes", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
-  await seedResources(fixture, "agent-1");
+  await seedDockerObjects(fixture, "agent-1");
   const socketPath = socketArgument((await openAgent(fixture, access)).wrap) ?? "";
   await archiveAgent(access, "agent-1");
   await assert.rejects(pingStatus(socketPath));
   assert.deepEqual(removals(fixture), [
-    "/containers/container-of-agent-1?force=1&v=1",
-    "/networks/network-of-agent-1",
-    "/volumes/volume-of-agent-1",
+    `/containers/${containerIdOf("agent-1")}?force=1&v=1`,
+    `/networks/${networkIdOf("agent-1")}`,
+    `/volumes/${volumeNameOf("agent-1")}`,
   ]);
-  assert.deepEqual(await createAgentDockerResourceStore(agentDockerResourceDirectory(fixture.canonicalHome)).listAgentIds(), []);
+  assert.deepEqual(await agentFiles(fixture).agentsWithFiles(), []);
 });
 
-test("a resource the daemon refuses to remove on archive stays recorded for the next plugin start", async (t) => {
+test("a Docker object the daemon refuses to remove on archive stays saved for the next plugin start", async (t) => {
   const fixture = await createFixture(t);
   fixture.daemon.volumeRemoveStatus = 409;
-  await seedResources(fixture, "agent-1");
+  await seedDockerObjects(fixture, "agent-1");
   await archiveAgent(createAccess(t, fixture), "agent-1");
-  assert.deepEqual(await recordedResources(fixture, "agent-1"), [[], [], ["volume-of-agent-1"]]);
-  assert.ok(fixture.warnings.some((message) => message.includes("/volumes/volume-of-agent-1")));
+  assert.deepEqual(await savedDockerObjects(fixture, "agent-1"), [[], [], [volumeNameOf("agent-1")]]);
+  assert.ok(fixture.warnings.some((message) => message.includes(`/volumes/${volumeNameOf("agent-1")}`)));
 });
 
-test("the plugin-start sweep removes resources of archived and missing agents and keeps live ones", async (t) => {
+test("the plugin-start sweep removes the Docker objects of archived and missing agents and keeps live ones", async (t) => {
   const fixture = await createFixture(t);
-  for (const agentId of ["agent-archived", "agent-missing", "agent-live"]) await seedResources(fixture, agentId);
+  for (const agentId of ["agent-archived", "agent-missing", "agent-live"]) await seedDockerObjects(fixture, agentId);
   const access = createAccess(t, fixture);
   const context = hookContext({ "agent-archived": "archived", "agent-missing": "missing", "agent-live": "live" });
   await openAgent(fixture, access, openRequest(fixture, { agentId: "agent-other", provider: "claude-code" }), context);
   await access.settle();
   assert.deepEqual(removals(fixture).filter((path) => path.startsWith("/containers/")).sort(), [
-    "/containers/container-of-agent-archived?force=1&v=1",
-    "/containers/container-of-agent-missing?force=1&v=1",
+    `/containers/${containerIdOf("agent-archived")}?force=1&v=1`,
+    `/containers/${containerIdOf("agent-missing")}?force=1&v=1`,
   ]);
-  assert.deepEqual(await recordedResources(fixture, "agent-live"), [["container-of-agent-live"], ["network-of-agent-live"], ["volume-of-agent-live"]]);
+  assert.deepEqual(await savedDockerObjects(fixture, "agent-live"), [
+    [containerIdOf("agent-live")],
+    [networkIdOf("agent-live")],
+    [volumeNameOf("agent-live")],
+  ]);
 });
 
-test("an agent Paseo cannot report on keeps its resources during the sweep", async (t) => {
+test("an agent Paseo cannot report on keeps its Docker objects during the sweep", async (t) => {
   const fixture = await createFixture(t);
-  await seedResources(fixture, "agent-1");
+  await seedDockerObjects(fixture, "agent-1");
   const access = createAccess(t, fixture);
   await openAgent(fixture, access, openRequest(fixture, { agentId: "agent-other", provider: "claude-code" }), hookContext({ "agent-1": "unreachable" }));
   await access.settle();

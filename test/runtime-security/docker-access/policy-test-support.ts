@@ -1,26 +1,60 @@
 import assert from "node:assert/strict";
+import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import { parseDockerApiVersion, type DockerApiVersion } from "../../../src/runtime-security/docker-access/docker-api-version.ts";
 import type {
-  AgentResourceView,
+  AgentDockerObjectsView,
   AllowedDecision,
   DockerDecision,
   NetworkIdentity,
   ResolvedReferences,
 } from "../../../src/runtime-security/docker-access/decisions.ts";
 import {
+  parseContainerId,
+  parseExecId,
+  parseNetworkId,
+  type ContainerId,
+  type ExecId,
+  type NetworkId,
+} from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+import {
   decideDockerRequest,
   isDecision,
   prepareDockerRequest,
   type DockerRequest,
 } from "../../../src/runtime-security/docker-access/policy.ts";
+import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
 
-export const AGENT_CONTAINER_ID = "c".repeat(64);
-export const OTHER_CONTAINER_ID = "d".repeat(64);
-export const AGENT_NETWORK_ID = "a".repeat(64);
-export const OTHER_NETWORK_ID = "e".repeat(64);
-export const BRIDGE_NETWORK_ID = "1".repeat(64);
-export const HOST_NETWORK_ID = "3".repeat(64);
-export const AGENT_EXEC_ID = "f".repeat(64);
+export const AGENT_CONTAINER_ID = containerIdFixture("c");
+export const OTHER_CONTAINER_ID = containerIdFixture("d");
+export const AGENT_NETWORK_ID = networkIdFixture("a");
+export const OTHER_NETWORK_ID = networkIdFixture("e");
+export const BRIDGE_NETWORK_ID = networkIdFixture("1");
+export const HOST_NETWORK_ID = networkIdFixture("3");
+export const AGENT_EXEC_ID = execIdFixture("f");
+
+function containerIdFixture(character: string): ContainerId {
+  const id = parseContainerId(character.repeat(64));
+  assert.ok(id !== null);
+  return id;
+}
+
+function networkIdFixture(character: string): NetworkId {
+  const id = parseNetworkId(character.repeat(64));
+  assert.ok(id !== null);
+  return id;
+}
+
+function execIdFixture(character: string): ExecId {
+  const id = parseExecId(character.repeat(64));
+  assert.ok(id !== null);
+  return id;
+}
+
+function volumeNameFixture(name: string): VolumeName {
+  const volumeName = parseVolumeName(name);
+  assert.ok(volumeName !== null);
+  return volumeName;
+}
 
 /** Parses a daemon API version for a test; the literal must have the `major.minor` form. */
 export function testApiVersion(value: string): DockerApiVersion {
@@ -59,23 +93,23 @@ export function daemonLookups(): ResolvedReferences {
   };
 }
 
-/** The agent's resources: one container, the "agent-net" network, the "agent-data" volume, one exec. */
-export function agentResources(): AgentResourceView {
+/** The agent's Docker objects: one container, the "agent-net" network, the "agent-data" volume, one exec. */
+export function agentResources(): AgentDockerObjectsView {
   let anonymousCount = 0;
   return {
-    agentId: "agent-1",
+    agentId: agentIdFrom("agent-1"),
     hasContainer: (id) => id === AGENT_CONTAINER_ID,
     hasNetwork: (id) => id === AGENT_NETWORK_ID,
     hasVolume: (name) => name === "agent-data",
     containerOfExec: (execId) => (execId === AGENT_EXEC_ID ? AGENT_CONTAINER_ID : null),
-    nextAnonymousVolumeName: () => `nono-paseo-agenthash-anon-${(anonymousCount += 1)}`,
+    reserveAnonymousVolumeName: () => volumeNameFixture(`nono-paseo-agenthash-anon-${(anonymousCount += 1)}`),
   };
 }
 
 /** Runs a request through both policy stages with the fake daemon's answers. */
 export function decide(
   request: Partial<DockerRequest>,
-  resources: AgentResourceView = agentResources(),
+  resources: AgentDockerObjectsView = agentResources(),
   lookups: ResolvedReferences = daemonLookups(),
 ): DockerDecision {
   const prepared = prepareDockerRequest({

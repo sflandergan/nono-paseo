@@ -4,7 +4,7 @@ import {
   deny,
   NO_REFERENCES,
   notFound,
-  type AgentResourceView,
+  type AgentDockerObjectsView,
   type DockerDecision,
   type PreparedDockerRequest,
   type ReferenceSet,
@@ -130,7 +130,7 @@ export function prepareDockerRequest(request: DockerRequest): PreparedDockerRequ
  */
 export function decideDockerRequest(
   prepared: PreparedDockerRequest,
-  resources: AgentResourceView,
+  resources: AgentDockerObjectsView,
   resolved: ResolvedReferences,
 ): DockerDecision {
   const missing = firstUnknownReference(prepared.references, resolved);

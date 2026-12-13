@@ -1,8 +1,8 @@
 import { isJsonObject } from "./checked-json.ts";
-import type { AgentResourceView } from "./decisions.ts";
+import type { AgentDockerObjectsView } from "./decisions.ts";
 
 /** Checks one field value; returns a refusal reason, or `null` when the value is acceptable. */
-export type FieldRule = (value: unknown, field: string, resources: AgentResourceView) => string | null;
+export type FieldRule = (value: unknown, field: string, resources: AgentDockerObjectsView) => string | null;
 
 /** The reviewed fields of one JSON object, keyed by the Docker API's exact field name. */
 export type FieldRules = Readonly<Record<string, FieldRule>>;
@@ -16,7 +16,7 @@ export function checkFields(
   object: Record<string, unknown>,
   rules: FieldRules,
   label: string,
-  resources: AgentResourceView,
+  resources: AgentDockerObjectsView,
 ): string | null {
   for (const field of Object.keys(object)) {
     const rule = Object.hasOwn(rules, field) ? rules[field] : undefined;

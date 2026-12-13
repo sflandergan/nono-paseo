@@ -1,4 +1,5 @@
 import { allow, badRequest, deny, unreviewedParameter, type ReferenceSet, type RouteRule } from "./decisions.ts";
+import { parseNetworkId } from "./docker-object-id.ts";
 import { checkFields, stringValue, type FieldRules } from "./field-rules.ts";
 
 const REGISTRY_LOGIN_FIELDS: FieldRules = {
@@ -57,11 +58,12 @@ export const decideBuild: RouteRule = (request, context) => {
   if (BUILD_MODES_WITHOUT_LOOKUP.includes(mode)) return allow(request, context);
   if (mode === "host" || mode.startsWith("container:")) return deny(`builds with networkmode=${mode} are not allowed`);
   const network = context.resolved.network(mode);
-  if (network === null || !context.resources.hasNetwork(network.id)) {
+  const networkId = parseNetworkId(network?.id);
+  if (networkId === null || !context.resources.hasNetwork(networkId)) {
     return deny(`network "${mode}" does not belong to this agent`);
   }
   const query = new URLSearchParams(request.query);
-  query.set("networkmode", network.id);
+  query.set("networkmode", networkId);
   return allow(request, context, { query });
 };
 

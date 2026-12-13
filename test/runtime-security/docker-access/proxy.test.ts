@@ -6,11 +6,12 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import {
-  createAgentDockerResourceStore,
-  type AgentDockerResources,
-} from "../../../src/runtime-security/docker-access/agent-docker-resources.ts";
+import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
+import { agentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
+import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import { parseContainerId, type ContainerId } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
 import { startDockerProxy, type DockerProxyHandle } from "../../../src/runtime-security/docker-access/proxy.ts";
+import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
 const OTHER_CONTAINER_ID = "d".repeat(64);
@@ -19,7 +20,7 @@ const UPGRADE_HEADERS = "Connection: Upgrade\r\nUpgrade: tcp\r\n";
 interface ProxyFixture {
   readonly daemon: FakeDockerDaemon;
   readonly proxy: DockerProxyHandle;
-  readonly resources: AgentDockerResources;
+  readonly resources: AgentDockerObjects;
 }
 
 interface ProxyReply {
@@ -41,7 +42,8 @@ async function startFixture(t: TestContext): Promise<ProxyFixture> {
   const directory = await temporaryDirectory(t, "docker-proxy-");
   const daemon = await startFakeDockerDaemon(directory);
   daemon.addContainer("other-db", OTHER_CONTAINER_ID);
-  const resources = await createAgentDockerResourceStore(join(directory, "records")).load("agent-1");
+  const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
   const proxy = await startDockerProxy({
     socketPath: join(directory, "proxy", "agent.sock"),
     upstreamSocketPath: daemon.socketPath,
@@ -74,10 +76,12 @@ function messageOf(reply: ProxyReply): string {
   return (reply.json as { message: string }).message;
 }
 
-async function createAgentContainer(fixture: ProxyFixture, name: string): Promise<string> {
+async function createAgentContainer(fixture: ProxyFixture, name: string): Promise<ContainerId> {
   const reply = await send(fixture, "POST", `/v1.56/containers/create?name=${name}`, '{"Image":"alpine","Cmd":["sleep","60"]}');
   assert.equal(reply.status, 201, reply.text);
-  return (reply.json as { Id: string }).Id;
+  const id = parseContainerId((reply.json as { Id: string }).Id);
+  assert.ok(id !== null);
+  return id;
 }
 
 function rawRequest(method: string, path: string, body = "", extraHeaders = ""): string {
@@ -219,7 +223,7 @@ test("removing the agent's container forgets it", async (t) => {
   assert.equal(fixture.resources.hasContainer(id), false);
 });
 
-test("a container create the daemon rejects records nothing", async (t) => {
+test("a container create the daemon rejects adds nothing", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.createStatus = 500;
   const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Binds":["/data"]}}');
@@ -330,7 +334,8 @@ test("starting the proxy replaces a stale socket file and makes the socket priva
   const directory = await temporaryDirectory(t, "docker-proxy-stale-");
   const socketPath = join(directory, "agent.sock");
   await writeFile(socketPath, "stale");
-  const resources = await createAgentDockerResourceStore(join(directory, "records")).load("agent-1");
+  const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
   const proxy = await startDockerProxy({ socketPath, upstreamSocketPath: join(directory, "missing.sock"), resources });
   t.after(() => proxy.close());
   const status = await stat(socketPath);

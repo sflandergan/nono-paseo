@@ -1,14 +1,12 @@
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { RouteKind, RouteMatch, RouteReference } from "./routes.ts";
+import type { VolumeName } from "./volume-name.ts";
 
-/** The agent Docker resources the policy consults. `AgentDockerResources` satisfies this shape. */
-export interface AgentResourceView {
-  readonly agentId: string;
-  hasContainer(id: string): boolean;
-  hasNetwork(id: string): boolean;
-  hasVolume(name: string): boolean;
-  containerOfExec(execId: string): string | null;
-  nextAnonymousVolumeName(): string;
-}
+/** The read members of an agent's Docker objects that the Docker request policy consults. */
+export type AgentDockerObjectsView = Pick<
+  AgentDockerObjects,
+  "agentId" | "hasContainer" | "hasNetwork" | "hasVolume" | "containerOfExec" | "reserveAnonymousVolumeName"
+>;
 
 /** A network as the daemon identifies it. */
 export interface NetworkIdentity {
@@ -53,15 +51,15 @@ export type DockerDecision =
       readonly forwardPath: string;
       readonly forwardQuery: URLSearchParams;
       readonly forwardBody: string | null;
-      /** Generated volume names the proxy records once the container create succeeds. */
-      readonly anonymousVolumes: readonly string[];
+      /** Generated volume names the proxy adds once the container create succeeds. */
+      readonly anonymousVolumes: readonly VolumeName[];
     }
   | { readonly outcome: "deny" | "bad-request" | "not-found"; readonly reason: string };
 
 export type AllowedDecision = Extract<DockerDecision, { outcome: "allow" }>;
 
 export interface RuleContext {
-  readonly resources: AgentResourceView;
+  readonly resources: AgentDockerObjectsView;
   readonly resolved: ResolvedReferences;
 }
 
@@ -71,7 +69,7 @@ export type RouteRule = (request: PreparedDockerRequest, context: RuleContext) =
 export interface AllowOptions {
   readonly body?: Record<string, unknown>;
   readonly query?: URLSearchParams;
-  readonly anonymousVolumes?: readonly string[];
+  readonly anonymousVolumes?: readonly VolumeName[];
 }
 
 /**

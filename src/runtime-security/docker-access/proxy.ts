@@ -12,16 +12,16 @@ import {
 import type { Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
-import type { AgentDockerResources } from "./agent-docker-resources.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { DockerApiVersion } from "./docker-api-version.ts";
 import type { AllowedDecision, DockerDecision } from "./decisions.ts";
 import { decideDockerRequest, isDecision, MAX_CHECKED_BODY_BYTES, prepareDockerRequest } from "./policy.ts";
 import {
   HOP_BY_HOP_HEADERS,
   isBufferedRoute,
-  recordExchange,
   responseBody,
   responseHeaders,
+  saveExchange,
   type Exchange,
 } from "./proxy-responses.ts";
 import { resolveReferences } from "./reference-resolution.ts";
@@ -38,8 +38,8 @@ export interface DockerProxyOptions {
   readonly socketPath: string;
   /** The host's Docker daemon socket. */
   readonly upstreamSocketPath: string;
-  /** The agent's Docker resources; the proxy records and forgets resources in it. */
-  readonly resources: AgentDockerResources;
+  /** The agent's Docker objects; the proxy adds and removes them as the daemon confirms. */
+  readonly resources: AgentDockerObjects;
   readonly onWarning?: (message: string) => void;
 }
 
@@ -51,7 +51,7 @@ export interface DockerProxyHandle {
 
 interface ProxyState {
   readonly upstreamSocketPath: string;
-  readonly resources: AgentDockerResources;
+  readonly resources: AgentDockerObjects;
   readonly daemonApiVersion: () => Promise<DockerApiVersion | null>;
   readonly warn: (message: string) => void;
 }
@@ -173,7 +173,7 @@ function forward(req: IncomingMessage, res: ServerResponse, exchange: Exchange, 
   else upstream.end();
 }
 
-/** Step 5: buffered routes are recorded and filtered before the reply; others are piped. */
+/** Step 5: buffered routes are saved and filtered before the reply; others are piped. */
 async function relayResponse(upstreamResponse: IncomingMessage, res: ServerResponse, exchange: Exchange): Promise<void> {
   const status = upstreamResponse.statusCode ?? 502;
   const headers = responseHeaders(upstreamResponse.headers, exchange);
@@ -187,7 +187,7 @@ async function relayResponse(upstreamResponse: IncomingMessage, res: ServerRespo
   }
   const text = await collectBody(upstreamResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
   const json = parseJsonOrNull(text);
-  await recordExchange(exchange, status, json);
+  await saveExchange(exchange, status, json);
   const body = json === null ? text : JSON.stringify(responseBody(exchange, json));
   res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body, "utf8") });
   res.end(body);

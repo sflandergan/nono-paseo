@@ -4,11 +4,12 @@ import {
   badRequest,
   deny,
   unreviewedParameter,
-  type AgentResourceView,
+  type AgentDockerObjectsView,
   type PreparedDockerRequest,
   type RouteRule,
   type RuleContext,
 } from "./decisions.ts";
+import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
 import {
   anyValue,
   checkFields,
@@ -21,6 +22,7 @@ import {
   type FieldRules,
 } from "./field-rules.ts";
 import { useFullIdsInContainerCreate } from "./references.ts";
+import { parseVolumeName, type VolumeName } from "./volume-name.ts";
 
 /** The label that marks a container, network, or volume with the agent that created it. */
 export const OWNER_LABEL = "nono-paseo.agent";
@@ -34,7 +36,8 @@ const CONTAINER_MODE_PREFIX = "container:";
 /** A `<container>[:<suffix>]` entry, already rewritten to a full ID, naming one of the agent's containers. */
 export const agentContainerEntry: FieldRule = (value, field, resources) => {
   const source = typeof value === "string" ? (value.split(":")[0] ?? "") : "";
-  return resources.hasContainer(source) ? null : `${field} names container "${source}", which does not belong to this agent`;
+  const id = parseContainerId(source);
+  return id !== null && resources.hasContainer(id) ? null : `${field} names container "${source}", which does not belong to this agent`;
 };
 
 /** Client labels; the `nono-paseo.` namespace is reserved so the owner label cannot be spoofed. */
@@ -53,7 +56,8 @@ function namespaceMode(allowedModes: readonly string[]): FieldRule {
     if (typeof value !== "string") return `${field} must be a string`;
     if (allowedModes.includes(value)) return null;
     if (value.startsWith(CONTAINER_MODE_PREFIX)) {
-      return resources.hasContainer(value.slice(CONTAINER_MODE_PREFIX.length))
+      const id = parseContainerId(value.slice(CONTAINER_MODE_PREFIX.length));
+      return id !== null && resources.hasContainer(id)
         ? null
         : `${field} shares the namespace of a container that does not belong to this agent`;
     }
@@ -67,7 +71,10 @@ const networkMode: FieldRule = (value, field, resources) => {
   if (SHARED_NETWORK_NAMES.includes(value)) return null;
   if (value === "host") return "NetworkMode host is not allowed for sandboxed containers";
   if (value.startsWith(CONTAINER_MODE_PREFIX)) return namespaceMode([])(value, field, resources);
-  return resources.hasNetwork(value) ? null : `NetworkMode names network "${value}", which does not belong to this agent`;
+  const id = parseNetworkId(value);
+  return id !== null && resources.hasNetwork(id)
+    ? null
+    : `NetworkMode names network "${value}", which does not belong to this agent`;
 };
 
 /** A `Binds` entry: a bare container path (anonymous volume) or one of the agent's named volumes. */
@@ -80,7 +87,8 @@ const bindEntry: FieldRule = (value, _field, resources) => {
   if (source === "" || /^[/~.]/.test(source) || /[/\\]/.test(source)) {
     return `host bind mount "${source}" is not allowed; mount one of the agent's named volumes instead`;
   }
-  return resources.hasVolume(source) ? null : `volume "${source}" does not belong to this agent`;
+  const name = parseVolumeName(source);
+  return name !== null && resources.hasVolume(name) ? null : `volume "${source}" does not belong to this agent`;
 };
 
 /** Anonymous volumes declared by container path; each becomes a generated agent volume. */
@@ -116,7 +124,10 @@ const mountEntry: FieldRule = (value, field, resources) => {
   const source = value["Source"];
   const hasSource = typeof source === "string" && source !== "";
   if (value["Type"] === "tmpfs") return hasSource ? "a tmpfs mount must not have a Source" : null;
-  return !hasSource || resources.hasVolume(source) ? null : `volume "${String(source)}" does not belong to this agent`;
+  const name = parseVolumeName(source);
+  return !hasSource || (name !== null && resources.hasVolume(name))
+    ? null
+    : `volume "${String(source)}" does not belong to this agent`;
 };
 
 /** Resource limits shared by container create and container update. */
@@ -302,7 +313,7 @@ const VOLUME_CREATE_FIELDS: FieldRules = {
 /**
  * Decides a container create: replaces every named container and network with its full ID,
  * checks every field, turns anonymous volumes into generated agent volumes, and adds the owner
- * label. The generated names travel in the decision so the proxy records them after success.
+ * label. The generated names travel in the decision so the proxy adds them after success.
  */
 export const decideContainerCreate: RouteRule = (request, context) => {
   if (request.body === null) return badRequest("a container create needs a JSON body");
@@ -332,7 +343,7 @@ export const decideVolumeCreate = labelledCreate(VOLUME_CREATE_FIELDS, "volume c
 /** Refusal reason when the container a route path names is not one of the agent's, or `null`. */
 export function pathContainerProblem(request: PreparedDockerRequest, context: RuleContext): string | null {
   const reference = request.route.reference?.value ?? "";
-  const id = context.resolved.containerId(reference);
+  const id = parseContainerId(context.resolved.containerId(reference));
   return id !== null && context.resources.hasContainer(id) ? null : `container "${reference}" does not belong to this agent`;
 }
 
@@ -345,20 +356,21 @@ function labelledCreate(fields: FieldRules, label: string): RouteRule {
   };
 }
 
-function endpointNetworkProblem(network: string, resources: AgentResourceView): string | null {
+function endpointNetworkProblem(network: string, resources: AgentDockerObjectsView): string | null {
   if (SHARED_NETWORK_NAMES.includes(network)) return null;
   if (network === "host") return "joining the host network is not allowed";
-  return resources.hasNetwork(network) ? null : `network "${network}" does not belong to this agent`;
+  const id = parseNetworkId(network);
+  return id !== null && resources.hasNetwork(id) ? null : `network "${network}" does not belong to this agent`;
 }
 
 /**
  * Rewrites anonymous volumes — bare container paths in `Binds`, `Volumes` entries, and volume
  * mounts without a source — to generated agent volumes, and returns the generated names.
  */
-function assignAnonymousVolumes(body: Record<string, unknown>, resources: AgentResourceView): string[] {
-  const generated: string[] = [];
-  const nextName = (): string => {
-    const name = resources.nextAnonymousVolumeName();
+function assignAnonymousVolumes(body: Record<string, unknown>, resources: AgentDockerObjectsView): VolumeName[] {
+  const generated: VolumeName[] = [];
+  const nextName = (): VolumeName => {
+    const name = resources.reserveAnonymousVolumeName();
     generated.push(name);
     return name;
   };
