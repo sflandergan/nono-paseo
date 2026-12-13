@@ -6,8 +6,9 @@ For code changes, run these package scripts in order:
 
 1. `pnpm run typecheck`
 2. `pnpm test`
-3. `pnpm build`
-4. `pnpm test:integration`
+3. `pnpm run format:check`
+4. `pnpm build`
+5. `pnpm test:integration`
 
 Documentation-only changes need no application checks.
 

@@ -8,6 +8,8 @@ audits do not apply to bundled shell or browser code.
 
 - Use pnpm when package scripts exist.
 - Do not assume a workspace or use package filters without an actual workspace configuration.
+- Prettier owns layout; run `pnpm run format` before handoff. Do not hand-wrap or compress code to
+  satisfy a style.
 
 ## Types and exports
 
