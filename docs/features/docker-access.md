@@ -1,38 +1,47 @@
 # Docker access feature map
 
-Docker access lets a covered OpenCode agent use the host Docker daemon (the `docker` CLI and
+Docker access lets a covered agent use the host Docker daemon (the `docker` CLI and
 Testcontainers-style libraries) without the daemon becoming a way around nono's file access. A
-per-agent filtering proxy runs in the Paseo daemon process on a plugin-owned unix socket under
+per-agent Docker daemon proxy runs in the Paseo daemon process on a plugin-owned unix socket under
 `<PASEO_HOME>/nono-paseo/docker/`; covered launches receive a connect-only grant for that socket
 and `DOCKER_HOST` pointing at it, and the proxy is the only path to the daemon. It is default-deny:
-checked bodies are parsed strictly (duplicate and case-variant keys and unreviewed fields are
-refused) and re-serialised before forwarding, host bind mounts and privileged/host-namespace
-containers are refused, every container and network name is resolved to its full ID through the
-daemon before the check, and operations are restricted to agent Docker resources (containers,
-execs, networks, and volumes the agent created through its proxy), which persist across openings
-and are removed on archive. When no usable daemon socket exists the launch proceeds without Docker
-access. Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the proxy,
-the policy, and the agent Docker resource records. The Linux raw-socket bypass gap is documented in
-the README and tracked in issue #21.
+request bodies are parsed strictly (every repeated key is refused, including equal values, along
+with case-variant keys and unreviewed fields) and re-serialised before forwarding, host bind mounts
+and privileged/host-namespace containers are refused, every container and network reference is
+resolved to its full ID through the daemon before the check, and operations are restricted to the
+agent's Docker objects (containers, networks, and volumes created through its proxy; an exec
+instance belongs to whoever owns its container), which persist across openings and are removed on
+archive.
+When no usable daemon socket exists the launch proceeds without Docker access. Paseo owns agent
+lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon proxy, the Docker
+request policy, and the agent's Docker objects. The Linux raw-socket bypass gap is documented in
+[ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 
 ## Main Packages and Entry Points
 
-- `src/index.server.ts` — registers the `agent.open.before` and `agent.archive.after` hooks and
-  returns the cleanup that closes every proxy listener.
-- `src/runtime-security/container-access/` — Docker access: daemon endpoint resolution
-  (`docker-endpoint.ts`), agent Docker resource records (`agent-docker-resources.ts`), the pure
-  request policy (`policy.ts` with `routes.ts`, `checked-json.ts`, `docker-api-version.ts`,
-  `decisions.ts`, `field-rules.ts`, `general-rules.ts`, `references.ts`, `create-rules.ts`,
-  `resource-rules.ts`, `listing-filters.ts`), the unix-socket HTTP proxy (`proxy.ts`,
-  `upstream.ts`, `reference-resolution.ts`, `proxy-responses.ts`), and lifecycle wiring
-  (`container-access.ts`).
+- `src/index.server.ts` — registers the `agent.open.before` and `agent.archive.after` hooks,
+  composes Docker access and profile application, and returns the cleanup that closes every Docker
+  daemon proxy listener.
+- `src/runtime-security/` — `agent-id.ts`, `covered-provider.ts`, and `error-description.ts`, with
+  `profile-application/` beside them.
+- `src/runtime-security/docker-access/` — Docker access lifecycle (`docker-access.ts`); the Docker
+  daemon proxy and its daemon transport (`docker-daemon-proxy.ts`, `docker-daemon-client.ts`, and
+  endpoint resolution in `docker-endpoint.ts`); the Docker request policy
+  (`docker-request-policy.ts`, `docker-routes.ts`, `docker-policy-decision.ts`,
+  `allowed-fields.ts`, `docker-object-resolution.ts`, `owner-label.ts`, and `policy/` for
+  containers, exec instances, networks, volumes, images, and daemon info); the agent Docker objects
+  (`agent-docker-objects.ts`) and the file that keeps them (`agent-docker-objects-file.ts`); strict
+  request-body parsing (`strict-json.ts`); response handling (`docker-response-handling.ts`);
+  logging (`docker-access-logger.ts`); and the value objects (`docker-object-id.ts`,
+  `docker-object-reference.ts`, `volume-name.ts`, `docker-api-version.ts`, `unix-socket-path.ts`,
+  `agent-path-key.ts`).
 
 ## Non-obvious Decisions
 
 - [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md) — mediate Docker access through
-  a per-agent filtering proxy instead of granting the raw socket: on macOS the sandbox already
+  a per-agent Docker daemon proxy instead of granting the raw socket: on macOS the sandbox already
   cannot reach the daemon socket, and on Linux the remaining raw-socket gap predates the feature
-  and is tracked separately (#21).
+  and is out of scope.
 - Only the legacy builder is supported; BuildKit (`/session`, `/grpc`) is refused (#20), and there
   is no per-project enablement switch (#19).
 - Anonymous volumes become generated agent volumes (`nono-paseo-<hash>-anon-<n>`) instead of being

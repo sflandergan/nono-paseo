@@ -83,8 +83,8 @@ Effective filesystem access is the union of:
   `ROOT` (the bracketed grants in the launch prefix). A git directory without a `commondir` file
   gains the single `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
 - When Docker access is available for the agent (see below), a connect-only grant for that agent's
-  Docker proxy socket. Without a usable daemon socket the prefix is exactly as shown without the
-  bracketed grant.
+  Docker daemon proxy socket. Without a usable daemon socket the prefix is exactly as shown without
+  the bracketed grant.
 
 The read-only launch grants are additive. They add no write access and do not remove write access
 already granted by the workspace, `/tmp`, or the pack. Write denial inside the OpenCode runtime
@@ -105,12 +105,12 @@ process environment remain readable by the sandboxed server.
 
 ## Docker access
 
-Covered openings always have Docker access through a per-agent filtering proxy that runs inside
+Covered openings always have Docker access through a per-agent Docker daemon proxy that runs inside
 the Paseo daemon process. The sandboxed agent never receives the real daemon socket: it gets a
 connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`, plus
 `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, and `DOCKER_BUILDKIT=0`.
-The proxy is default-deny and checks every request body, so Docker cannot widen the file access
-nono enforces:
+The Docker daemon proxy is default-deny and checks every request body, so Docker cannot widen the
+file access nono enforces:
 
 - Works: image pull/list/inspect/tag/remove/load/save, legacy-builder `docker build` with a
   client-sent context, creating and operating containers the agent itself created, `docker exec`
@@ -127,12 +127,13 @@ nono enforces:
 Streaming and held responses (`docker logs`, `docker events`, `docker wait`, and `docker run`)
 are relayed as they arrive rather than buffered.
 
-Containers, execs, networks, and volumes an agent creates are its agent Docker resources: the
-proxy recognises them by full ID, they survive the agent closing and reopening (the proxy keeps
-listening until the agent is archived), they are shown in full only to that agent (other
-containers appear as reduced listing rows), and they are removed when the agent is archived. If no
-usable daemon socket exists, or the proxy cannot start, the agent still opens — without Docker
-access — and the reason is logged.
+Containers, networks, and volumes an agent creates are its agent Docker objects: the Docker daemon
+proxy recognises containers and networks by full ID and volumes by name, they survive the agent
+closing and reopening (the proxy keeps listening until the agent is archived), they are shown in
+full only to that agent (other containers appear as reduced listing rows), and they are removed
+when the agent is archived. An exec instance belongs to whoever owns its container. If no usable
+daemon socket exists, or the Docker daemon proxy cannot start, the agent still opens — without
+Docker access — and the reason is logged.
 The decision is recorded in
 [ADR 0003](docs/adr/0003-docker-access-through-filtering-proxy.md).
 
@@ -140,9 +141,9 @@ Limitations:
 
 - **Linux:** nono does not mediate pathname unix-socket connects by default, so a sandbox whose
   user can reach `/var/run/docker.sock` (for example through the `docker` group) can bypass the
-  proxy and reach the daemon directly. This gap predates Docker access and is tracked in
-  [#21](https://github.com/sflandergan/nono-paseo/issues/21). On macOS, Seatbelt already denies
-  connecting to the raw daemon socket, so the proxy is the only path.
+  proxy and reach the daemon directly. This gap predates Docker access and is out of scope. On
+  macOS, Seatbelt already denies connecting to the raw daemon socket, so the proxy is the only
+  path.
 - Only the legacy builder is supported; BuildKit builds are refused (tracked in
   [#20](https://github.com/sflandergan/nono-paseo/issues/20)).
 - There is no per-project or per-workspace switch; Docker access is always on for covered
@@ -151,13 +152,13 @@ Limitations:
   Desktop also reaches services listening on the host's loopback interface; the image cache is
   shared between agents.
 
-Rollback: reverting the plugin version removes the proxy. Leftover agent Docker resources carry
-the `nono-paseo.agent` label and can be removed with
+Rollback: reverting the plugin version removes the Docker daemon proxy. Leftover agent Docker
+objects carry the `nono-paseo.agent` label and can be removed with
 `docker rm -f $(docker ps -aq --filter label=nono-paseo.agent)`,
 `docker network rm $(docker network ls -q --filter label=nono-paseo.agent)`, and
 `docker volume rm $(docker volume ls -q --filter label=nono-paseo.agent)`; generated anonymous
-volumes are named `nono-paseo-*-anon-*`. The records under
-`<PASEO_HOME>/nono-paseo/docker/agents/` can then be deleted.
+volumes are named `nono-paseo-*-anon-*`. The files under
+`<PASEO_HOME>/nono-paseo/docker/agents/` that keep each agent's Docker objects can then be deleted.
 
 ## Paseo home and the OpenCode runtime directory
 
