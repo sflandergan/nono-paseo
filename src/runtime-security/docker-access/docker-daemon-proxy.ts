@@ -159,7 +159,7 @@ async function decideIncoming(
   if (!resolution.reachable) return unreachable(context);
   const judged = judgeDockerRequest(parsed, context.objects.snapshot(), resolution.resolved);
   if (judged.outcome !== "allow") return refusal(judged);
-  const completed = completeAnonymousVolumeNames(judged, context.objects);
+  const completed = reserveAnonymousVolumeNames(judged, context.objects);
   return {
     kind: "forward",
     allowed: completed.allowed,
@@ -171,7 +171,7 @@ async function decideIncoming(
 }
 
 /** Reserves the anonymous volume names the allowed body needs and completes the body. */
-function completeAnonymousVolumeNames(
+function reserveAnonymousVolumeNames(
   allowed: Allow,
   objects: AgentDockerObjects,
 ): { readonly allowed: Allow; readonly reservedVolumeNames: readonly VolumeName[] } {
@@ -294,7 +294,7 @@ async function relayResponse(
   const status = daemonResponse.statusCode ?? 502;
   const handling = inFlight.request.matched.policy.daemonResponse;
   const responseContext = daemonResponseContext(inFlight);
-  const headers = responseHeaders(daemonResponse.headers, handling, responseContext);
+  const headers = replyHeaders(daemonResponse.headers, handling, responseContext);
   if (handling?.body === undefined && handling?.changes === undefined) {
     res.writeHead(status, headers);
     // A held response (for example `POST /containers/{id}/wait`) sends its headers long before its
@@ -338,7 +338,7 @@ async function applyObjectChanges(
 }
 
 /** Daemon response headers without hop-by-hop headers; a route may add or replace its headers. */
-function responseHeaders(
+function replyHeaders(
   daemonHeaders: IncomingHttpHeaders,
   handling: DaemonResponseHandling | undefined,
   context: DaemonResponseContext,
