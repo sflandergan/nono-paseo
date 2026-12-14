@@ -83,7 +83,9 @@ function isMissingPathError(error: unknown): boolean {
   );
 }
 
-function createRequest(overrides: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest {
+function createRequest(
+  overrides: Partial<PluginSessionOpenRequest> = {},
+): PluginSessionOpenRequest {
   return {
     agentId: "agent-1",
     workspaceId: null,
@@ -224,21 +226,18 @@ test("a provider id that only resembles opencode opens unmodified", async () => 
 test("a missing Paseo home prevents an OpenCode launch", async () => {
   const fixture = await createLaunchFixture();
   try {
-    await withPluginEnvironment(
-      { PATH: fixture.binDirectory, PASEO_HOME: undefined },
-      async () => {
-        await assert.rejects(
-          applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true })),
-          (error: unknown) => {
-            assert.ok(error instanceof Error);
-            assert.match(error.message, /PASEO_HOME/);
-            assert.match(error.message, /not set/i);
-            assert.match(error.message, /standard launcher/i);
-            return true;
-          },
-        );
-      },
-    );
+    await withPluginEnvironment({ PATH: fixture.binDirectory, PASEO_HOME: undefined }, async () => {
+      await assert.rejects(
+        applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true })),
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /PASEO_HOME/);
+          assert.match(error.message, /not set/i);
+          assert.match(error.message, /standard launcher/i);
+          return true;
+        },
+      );
+    });
   } finally {
     await fixture.cleanup();
   }
@@ -288,10 +287,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
     );
 
     assert.ok(result.wrap);
-    assert.equal(
-      argumentAfter(result.wrap, "--read"),
-      fixture.openCodeRuntimeDirectory,
-    );
+    assert.equal(argumentAfter(result.wrap, "--read"), fixture.openCodeRuntimeDirectory);
   } finally {
     await fixture.cleanup();
   }
@@ -552,7 +548,10 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
   try {
     const requested = join(fixture.root, "standalone");
     await mkdir(requested, { recursive: true });
-    const socketPath = unixSocketPath(join("/tmp", "nono-paseo", "agent.sock"), "Docker daemon proxy socket");
+    const socketPath = unixSocketPath(
+      join("/tmp", "nono-paseo", "agent.sock"),
+      "Docker daemon proxy socket",
+    );
 
     const result = await withFixtureEnvironment(fixture, () =>
       applyProfile(

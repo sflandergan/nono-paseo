@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
-import {
-  containerPathExists,
-  readContainerFile,
-  sha256,
-} from "../support/commands.ts";
+import { containerPathExists, readContainerFile, sha256 } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
 import {
   DENIED_HOME,

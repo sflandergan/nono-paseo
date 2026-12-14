@@ -2,16 +2,8 @@ import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
-import {
-  archiveAgent,
-  createAgent,
-} from "../support/agents.ts";
-import {
-  asRecord,
-  execInContainer,
-  waitFor,
-  withTimeout,
-} from "../support/commands.ts";
+import { archiveAgent, createAgent } from "../support/agents.ts";
+import { asRecord, execInContainer, waitFor, withTimeout } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
 import {
   findAgentServer,
@@ -33,17 +25,20 @@ export async function scenarioMissingNonoPack(
     environment.container,
     "the enabled runtime to release its nono server",
   );
-  const packVersion = await readInstalledPackVersion(
-    environment.container,
-    "nolabs-ai/opencode",
-  );
+  const packVersion = await readInstalledPackVersion(environment.container, "nolabs-ai/opencode");
   try {
     const removed = await execInContainer(environment.container, [
-      "nono", "remove", "nolabs-ai/opencode",
+      "nono",
+      "remove",
+      "nolabs-ai/opencode",
     ]);
     assert.equal(removed.exitCode, 0, `could not remove the pack: ${removed.stderr}`);
     const beforePull = await execInContainer(environment.container, [
-      "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+      "nono",
+      "profile",
+      "show",
+      "nolabs-ai/opencode",
+      "--json",
     ]);
     assert.notEqual(beforePull.exitCode, 0, "the pack was not removed before the covered launch");
 
@@ -68,26 +63,19 @@ async function assertAutomaticPullLaunch(
   environment: Environment,
   bootstrapped: PaseoAgentHandle,
 ): Promise<void> {
-  await waitFor(
-    "the OpenCode server started after the automatic pack pull",
-    async () => {
-      try {
-        const server = await findAgentServer(
-          environment.container,
-          "auto-pulled-pack",
-          bootstrapped.id,
-        );
-        return server.hasNonoAncestor;
-      } catch {
-        return false;
-      }
-    },
-  );
-  const server = await findAgentServer(
-    environment.container,
-    "auto-pulled-pack",
-    bootstrapped.id,
-  );
+  await waitFor("the OpenCode server started after the automatic pack pull", async () => {
+    try {
+      const server = await findAgentServer(
+        environment.container,
+        "auto-pulled-pack",
+        bootstrapped.id,
+      );
+      return server.hasNonoAncestor;
+    } catch {
+      return false;
+    }
+  });
+  const server = await findAgentServer(environment.container, "auto-pulled-pack", bootstrapped.id);
   const nono = findNonoParent(server);
   assert.ok(nono, "the bootstrapped server has no nono parent");
   assert.match(nono.cmd, /--profile nolabs-ai\/opencode/);
@@ -97,10 +85,7 @@ async function assertAutomaticPullLaunch(
   );
   t.diagnostic(
     `automatic pack pull: ${JSON.stringify({
-      restoredVersion: await readInstalledPackVersion(
-        environment.container,
-        "nolabs-ai/opencode",
-      ),
+      restoredVersion: await readInstalledPackVersion(environment.container, "nolabs-ai/opencode"),
       serverPid: server.pid,
       nonoCommand: nono.cmd,
     })}`,
@@ -109,7 +94,11 @@ async function assertAutomaticPullLaunch(
 
 async function isPackInstalled(container: StartedTestContainer): Promise<boolean> {
   const shown = await execInContainer(container, [
-    "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+    "nono",
+    "profile",
+    "show",
+    "nolabs-ai/opencode",
+    "--json",
   ]);
   return shown.exitCode === 0;
 }
@@ -138,11 +127,18 @@ async function restoreOpenCodePack(
   version: string,
 ): Promise<void> {
   const restored = await execInContainer(container, [
-    "nono", "pull", `nolabs-ai/opencode@${version}`, "--force",
+    "nono",
+    "pull",
+    `nolabs-ai/opencode@${version}`,
+    "--force",
   ]);
   assert.equal(restored.exitCode, 0, `could not restore the pack: ${restored.stderr}`);
   const shown = await execInContainer(container, [
-    "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+    "nono",
+    "profile",
+    "show",
+    "nolabs-ai/opencode",
+    "--json",
   ]);
   assert.equal(shown.exitCode, 0, `restored pack is unusable: ${shown.stderr}`);
 }

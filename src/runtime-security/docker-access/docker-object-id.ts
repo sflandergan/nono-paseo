@@ -32,7 +32,9 @@ const EXEC_ID_PATTERN = /^[0-9a-f]{64}$/;
 
 /** Returns a container's 64-character lower-case hex ID, or `null` for anything else. */
 export function parseContainerId(value: unknown): ContainerId | null {
-  return typeof value === "string" && CONTAINER_ID_PATTERN.test(value) ? (value as ContainerId) : null;
+  return typeof value === "string" && CONTAINER_ID_PATTERN.test(value)
+    ? (value as ContainerId)
+    : null;
 }
 
 /** Returns a network's full or swarm-scoped ID, or `null` for anything else. */

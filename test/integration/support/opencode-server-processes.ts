@@ -28,9 +28,7 @@ export interface ServerProcess {
  * The fixture program reports raw parent records; nono ancestry is derived here so the
  * predicate lives in exactly one place.
  */
-export async function inspectServers(
-  container: StartedTestContainer,
-): Promise<ServerProcess[]> {
+export async function inspectServers(container: StartedTestContainer): Promise<ServerProcess[]> {
   const result = await execInContainer(container, ["node", "/fixtures/inspect-servers.mjs"]);
   assert.equal(result.exitCode, 0, `process inspection failed: ${result.stderr}`);
   const parsed: unknown = JSON.parse(result.stdout);
@@ -48,7 +46,9 @@ function parseServerProcess(value: unknown): ServerProcess {
   return {
     pid: record["pid"] as number,
     exe: record["exe"] as string,
-    cmdline: (record["cmdline"] as unknown[]).filter((item): item is string => typeof item === "string"),
+    cmdline: (record["cmdline"] as unknown[]).filter(
+      (item): item is string => typeof item === "string",
+    ),
     marker: typeof record["marker"] === "string" ? record["marker"] : null,
     agentId: typeof record["agentId"] === "string" ? record["agentId"] : null,
     opencodeConfig: typeof record["opencodeConfig"] === "string" ? record["opencodeConfig"] : null,

@@ -15,8 +15,14 @@ import {
   type ContainerId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
-import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
-import { type DirectoryPath, resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import {
+  parseVolumeName,
+  type VolumeName,
+} from "../../../src/runtime-security/docker-access/volume-name.ts";
+import {
+  type DirectoryPath,
+  resolveDirectoryPath,
+} from "../../../src/runtime-security/profile-application/directory-path.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const AGENT_ID: AgentId = agentIdFrom("agent-1");
@@ -66,7 +72,9 @@ async function createFileFixture(): Promise<FileFixture> {
 }
 
 function filesOf(fixture: FileFixture): AgentDockerObjectsFiles {
-  return agentDockerObjectsFiles(fixture.paseoHome, { warn: (message) => fixture.warnings.push(message) });
+  return agentDockerObjectsFiles(fixture.paseoHome, {
+    warn: (message) => fixture.warnings.push(message),
+  });
 }
 
 test("an agent's containers networks and volumes are remembered after a restart", async () => {
@@ -195,7 +203,11 @@ test("a saved file with a container name instead of a full ID is unreadable and 
       volumes: [],
       anonymousVolumeCount: 0,
     };
-    await writeFile(join(fixture.directory, `${AGENT_PATH_KEY}.json`), JSON.stringify(stored), "utf8");
+    await writeFile(
+      join(fixture.directory, `${AGENT_PATH_KEY}.json`),
+      JSON.stringify(stored),
+      "utf8",
+    );
     const objects = await filesOf(fixture).load(AGENT_ID);
     assert.deepEqual(objects.containers(), []);
     assert.equal(fixture.warnings.length, 1);
@@ -225,7 +237,11 @@ test("the listing skips an unreadable file and reports it", async () => {
   try {
     await (await filesOf(fixture).load(AGENT_ID)).add({ kind: "volume", name: VOLUME_NAME });
     const otherAgent = agentIdFrom("agent-broken");
-    await writeFile(join(fixture.directory, `${agentPathKeyFor(otherAgent)}.json`), "{not json", "utf8");
+    await writeFile(
+      join(fixture.directory, `${agentPathKeyFor(otherAgent)}.json`),
+      "{not json",
+      "utf8",
+    );
     assert.deepEqual(await filesOf(fixture).agentsWithFiles(), [AGENT_ID]);
     assert.equal(fixture.warnings.length, 1);
     assert.match(fixture.warnings[0] ?? "", new RegExp(`${agentPathKeyFor(otherAgent)}\\.json`));

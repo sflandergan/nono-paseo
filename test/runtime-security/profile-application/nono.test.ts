@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -48,11 +57,7 @@ async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture
   const argumentLog = join(root, "arguments.log");
   const openCodeRuntimeDirectory = await createOpenCodeRuntimeDirectory(root);
 
-  const lines = [
-    "#!/bin/sh",
-    "PATH=/usr/bin:/bin",
-    `printf '%s\\n' "$@" > '${argumentLog}'`,
-  ];
+  const lines = ["#!/bin/sh", "PATH=/usr/bin:/bin", `printf '%s\\n' "$@" > '${argumentLog}'`];
   if (options.sleepMilliseconds !== undefined) {
     lines.push(`sleep ${options.sleepMilliseconds / 1000}`);
   }
@@ -169,7 +174,7 @@ function buildAutoPullScript(
     "PATH=/usr/bin:/bin",
     `{ printf 'call\\n'; i=0; for arg in "$@"; do printf '%s\\t%s\\n' "$i" "$arg"; i=$((i+1)); done; } >> '${paths.invocationLog}'`,
     `printf '%s\\n' "$@" > '${paths.argumentLog}'`,
-    "case \"$1\" in",
+    'case "$1" in',
     "  profile)",
     `    if [ -f '${paths.marker}' ]; then printf '%s' '${profileOutput}'; exit 0; fi`,
     "    printf '%s' 'nono: Profile not found: nolabs-ai/opencode' >&2; exit 1",
@@ -312,17 +317,9 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     );
     assert.deepEqual(
       launch,
-      buildExpectedLaunchVector(
-        executable,
-        scope,
-        fixture.openCodeRuntimeDirectory,
-      ),
+      buildExpectedLaunchVector(executable, scope, fixture.openCodeRuntimeDirectory),
     );
-    assert.deepEqual(grantedDirectories(launch), [
-      scope,
-      "/tmp",
-      fixture.openCodeRuntimeDirectory,
-    ]);
+    assert.deepEqual(grantedDirectories(launch), [scope, "/tmp", fixture.openCodeRuntimeDirectory]);
   } finally {
     await fixture.cleanup();
   }
@@ -619,10 +616,7 @@ test("concurrent covered openings share one automatic pack pull", async () => {
 
     assert.equal(launches.length, 2);
     const invocations = await readInvocations(fixture.invocationLog);
-    assert.equal(
-      invocations.filter((invocation) => invocation[0] === "pull").length,
-      1,
-    );
+    assert.equal(invocations.filter((invocation) => invocation[0] === "pull").length, 1);
   } finally {
     await fixture.cleanup();
   }

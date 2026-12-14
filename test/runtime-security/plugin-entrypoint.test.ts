@@ -10,12 +10,23 @@ import type {
 } from "@getpaseo/plugin/server";
 import contribution from "../../src/index.server.ts";
 import { dockerSocketPathForAgent } from "../../src/runtime-security/docker-access/docker-access.ts";
-import { type DirectoryPath, resolveDirectoryPath } from "../../src/runtime-security/profile-application/directory-path.ts";
+import {
+  type DirectoryPath,
+  resolveDirectoryPath,
+} from "../../src/runtime-security/profile-application/directory-path.ts";
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
 import { withPluginEnvironment } from "./profile-application/plugin-environment.ts";
-import { startFakeDockerDaemon, type FakeDockerDaemon } from "./docker-access/fake-docker-daemon.ts";
+import {
+  startFakeDockerDaemon,
+  type FakeDockerDaemon,
+} from "./docker-access/fake-docker-daemon.ts";
 
-const PROFILE_DESCRIPTION = JSON.stringify({ name: "opencode", filesystem: {}, network: {}, workdir: {} });
+const PROFILE_DESCRIPTION = JSON.stringify({
+  name: "opencode",
+  filesystem: {},
+  network: {},
+  workdir: {},
+});
 
 interface Fixture {
   readonly binDirectory: string;
@@ -37,7 +48,11 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   t.after(() => rm(root, { recursive: true, force: true }));
   const binDirectory = join(root, "bin");
   await mkdir(binDirectory);
-  await writeFile(join(binDirectory, "nono"), `#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s' '${PROFILE_DESCRIPTION}'\n`, { mode: 0o755 });
+  await writeFile(
+    join(binDirectory, "nono"),
+    `#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s' '${PROFILE_DESCRIPTION}'\n`,
+    { mode: 0o755 },
+  );
   const paseoHome = join(root, "home");
   await mkdir(join(paseoHome, "runtime", "opencode"), { recursive: true });
   const workspace = join(root, "workspace");
@@ -57,7 +72,10 @@ type HookHandler = (payload: never, context: PluginHookContext) => unknown;
 
 interface InstalledContribution {
   readonly hooks: readonly string[];
-  open(payload: PluginHookPayload<"agent.open.before">, context: PluginHookContext): Promise<PluginSessionOpenRequest>;
+  open(
+    payload: PluginHookPayload<"agent.open.before">,
+    context: PluginHookContext,
+  ): Promise<PluginSessionOpenRequest>;
   cleanup(): Promise<void>;
 }
 
@@ -98,13 +116,20 @@ function hookContext(): PluginHookContext {
   return {
     signal: new AbortController().signal,
     paseo: {
-      agents: { ref: (agentId: string) => ({ refresh: async () => ({ agent: { id: agentId, archivedAt: null } }) }) },
+      agents: {
+        ref: (agentId: string) => ({
+          refresh: async () => ({ agent: { id: agentId, archivedAt: null } }),
+        }),
+      },
       workspaces: { ref: () => ({ refresh: async () => null }) },
     } as unknown as PluginHookContext["paseo"],
   };
 }
 
-function openRequest(fixture: Fixture, overrides: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest {
+function openRequest(
+  fixture: Fixture,
+  overrides: Partial<PluginSessionOpenRequest> = {},
+): PluginSessionOpenRequest {
   return {
     agentId: "agent-1",
     workspaceId: null,
@@ -152,7 +177,9 @@ function pingStatus(socketPath: string): Promise<number> {
   });
 }
 
-async function captureWarnings<T>(operation: () => Promise<T>): Promise<{ readonly result: T; readonly warnings: string[] }> {
+async function captureWarnings<T>(
+  operation: () => Promise<T>,
+): Promise<{ readonly result: T; readonly warnings: string[] }> {
   const warnings: string[] = [];
   const previous = console.warn;
   console.warn = (message?: unknown) => {
@@ -185,12 +212,19 @@ test("a covered launch without a usable Docker daemon is unchanged and the reaso
   const installed = installContribution(t);
   const { result, warnings } = await captureWarnings(() =>
     withPluginEnvironment(
-      { PATH: fixture.binDirectory, PASEO_HOME: fixture.paseoHome, DOCKER_HOST: "tcp://127.0.0.1:2375" },
+      {
+        PATH: fixture.binDirectory,
+        PASEO_HOME: fixture.paseoHome,
+        DOCKER_HOST: "tcp://127.0.0.1:2375",
+      },
       async () => {
         const request = openRequest(fixture);
         const withoutDocker = await applyProfile(request, hookContext());
         const first = await installed.open({ request }, hookContext());
-        const second = await installed.open({ request: openRequest(fixture, { agentId: "agent-2" }) }, hookContext());
+        const second = await installed.open(
+          { request: openRequest(fixture, { agentId: "agent-2" }) },
+          hookContext(),
+        );
         return { withoutDocker, first, second };
       },
     ),

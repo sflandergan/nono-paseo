@@ -6,7 +6,10 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PluginHookContext } from "@getpaseo/plugin/server";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
-import { agentDockerObjectsFiles, type AgentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
+import {
+  agentDockerObjectsFiles,
+  type AgentDockerObjectsFiles,
+} from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
 import {
   createDockerAccess,
@@ -19,8 +22,14 @@ import {
   type ContainerId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
-import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
-import { type DirectoryPath, resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import {
+  parseVolumeName,
+  type VolumeName,
+} from "../../../src/runtime-security/docker-access/volume-name.ts";
+import {
+  type DirectoryPath,
+  resolveDirectoryPath,
+} from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
 type AgentState = "live" | "archived" | "missing" | "unreachable";
@@ -73,7 +82,9 @@ function hookContext(agents: Readonly<Record<string, AgentState>> = {}): PluginH
     const state = agents[agentId] ?? "live";
     if (state === "unreachable") throw new Error("Paseo did not answer");
     if (state === "missing") return null;
-    return { agent: { id: agentId, archivedAt: state === "archived" ? "2026-12-12T00:00:00Z" : null } };
+    return {
+      agent: { id: agentId, archivedAt: state === "archived" ? "2026-12-12T00:00:00Z" : null },
+    };
   };
   return {
     signal: new AbortController().signal,
@@ -84,11 +95,19 @@ function hookContext(agents: Readonly<Record<string, AgentState>> = {}): PluginH
   };
 }
 
-function openAgent(access: DockerAccess, agentId = "agent-1", context = hookContext()): Promise<string | null> {
+function openAgent(
+  access: DockerAccess,
+  agentId = "agent-1",
+  context = hookContext(),
+): Promise<string | null> {
   return access.openAgent(agentIdFrom(agentId), context);
 }
 
-function archiveAgent(access: DockerAccess, agentId: string, context = hookContext()): Promise<void> {
+function archiveAgent(
+  access: DockerAccess,
+  agentId: string,
+  context = hookContext(),
+): Promise<void> {
   return access.archiveAgent(agentIdFrom(agentId), context);
 }
 
@@ -126,7 +145,9 @@ function volumeNameOf(agentId: string): VolumeName {
 }
 
 function agentFiles(fixture: Fixture): AgentDockerObjectsFiles {
-  return agentDockerObjectsFiles(fixture.canonicalHome, { warn: (message) => fixture.warnings.push(message) });
+  return agentDockerObjectsFiles(fixture.canonicalHome, {
+    warn: (message) => fixture.warnings.push(message),
+  });
 }
 
 async function loadObjects(fixture: Fixture, agentId: string): Promise<AgentDockerObjects> {
@@ -140,24 +161,26 @@ async function seedDockerObjects(fixture: Fixture, agentId: string): Promise<voi
   await objects.add({ kind: "volume", name: volumeNameOf(agentId) });
 }
 
-async function savedDockerObjects(fixture: Fixture, agentId: string): Promise<readonly (readonly string[])[]> {
+async function savedDockerObjects(
+  fixture: Fixture,
+  agentId: string,
+): Promise<readonly (readonly string[])[]> {
   const objects = await loadObjects(fixture, agentId);
   return [objects.containers(), objects.networks(), objects.volumes()];
 }
 
 function removals(fixture: Fixture): string[] {
-  return fixture.daemon.received.filter((entry) => entry.method === "DELETE").map((entry) => entry.path);
+  return fixture.daemon.received
+    .filter((entry) => entry.method === "DELETE")
+    .map((entry) => entry.path);
 }
 
-test(
-  "the Docker daemon proxy socket lies under the Paseo home and outside the agent's workspace",
-  async (t) => {
-    const fixture = await createFixture(t);
-    const socketPath = await openAgent(createAccess(t, fixture));
-    assert.ok(socketPath?.startsWith(join(fixture.canonicalHome, "nono-paseo", "docker") + "/"));
-    assert.ok(!socketPath?.startsWith(await realpath(fixture.workspace)));
-  },
-);
+test("the Docker daemon proxy socket lies under the Paseo home and outside the agent's workspace", async (t) => {
+  const fixture = await createFixture(t);
+  const socketPath = await openAgent(createAccess(t, fixture));
+  assert.ok(socketPath?.startsWith(join(fixture.canonicalHome, "nono-paseo", "docker") + "/"));
+  assert.ok(!socketPath?.startsWith(await realpath(fixture.workspace)));
+});
 
 test("reopening an agent reuses its socket and the listening proxy", async (t) => {
   const fixture = await createFixture(t);
@@ -182,7 +205,10 @@ test("an unavailable Docker daemon opens the agent without a proxy and reports t
   const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
   assert.equal(await openAgent(access, "agent-1"), null);
   assert.equal(await openAgent(access, "agent-2"), null);
-  assert.equal(fixture.warnings.filter((message) => message.includes("DOCKER_HOST uses tcp://")).length, 1);
+  assert.equal(
+    fixture.warnings.filter((message) => message.includes("DOCKER_HOST uses tcp://")).length,
+    1,
+  );
 });
 
 test("plugin cleanup closes every proxy and keeps every agent's Docker objects", async (t) => {
@@ -220,21 +246,37 @@ test("a Docker object the daemon refuses to remove on archive stays saved for th
   fixture.daemon.volumeRemoveStatus = 409;
   await seedDockerObjects(fixture, "agent-1");
   await archiveAgent(createAccess(t, fixture), "agent-1");
-  assert.deepEqual(await savedDockerObjects(fixture, "agent-1"), [[], [], [volumeNameOf("agent-1")]]);
-  assert.ok(fixture.warnings.some((message) => message.includes(`/volumes/${volumeNameOf("agent-1")}`)));
+  assert.deepEqual(await savedDockerObjects(fixture, "agent-1"), [
+    [],
+    [],
+    [volumeNameOf("agent-1")],
+  ]);
+  assert.ok(
+    fixture.warnings.some((message) => message.includes(`/volumes/${volumeNameOf("agent-1")}`)),
+  );
 });
 
 test("the plugin-start clean-up removes the Docker objects of archived and missing agents and keeps live ones", async (t) => {
   const fixture = await createFixture(t);
-  for (const agentId of ["agent-archived", "agent-missing", "agent-live"]) await seedDockerObjects(fixture, agentId);
+  for (const agentId of ["agent-archived", "agent-missing", "agent-live"])
+    await seedDockerObjects(fixture, agentId);
   const access = createAccess(t, fixture);
-  const context = hookContext({ "agent-archived": "archived", "agent-missing": "missing", "agent-live": "live" });
+  const context = hookContext({
+    "agent-archived": "archived",
+    "agent-missing": "missing",
+    "agent-live": "live",
+  });
   await openAgent(access, "agent-other", context);
   await access.shutdown();
-  assert.deepEqual(removals(fixture).filter((path) => path.startsWith("/containers/")).sort(), [
-    `/containers/${containerIdOf("agent-archived")}?force=1&v=1`,
-    `/containers/${containerIdOf("agent-missing")}?force=1&v=1`,
-  ]);
+  assert.deepEqual(
+    removals(fixture)
+      .filter((path) => path.startsWith("/containers/"))
+      .sort(),
+    [
+      `/containers/${containerIdOf("agent-archived")}?force=1&v=1`,
+      `/containers/${containerIdOf("agent-missing")}?force=1&v=1`,
+    ],
+  );
   assert.deepEqual(await savedDockerObjects(fixture, "agent-live"), [
     [containerIdOf("agent-live")],
     [networkIdOf("agent-live")],

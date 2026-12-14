@@ -9,7 +9,9 @@ declare const networkReferenceBrand: unique symbol;
  * and a reference is never accepted where the daemon's full ID is required. A name can point to a
  * different object after the one it named is removed, so the proxy resolves it per request.
  */
-export type ContainerReference = string & { readonly [containerReferenceBrand]: "ContainerReference" };
+export type ContainerReference = string & {
+  readonly [containerReferenceBrand]: "ContainerReference";
+};
 
 /**
  * What a Docker client uses to name a network: its name, short ID, or full ID.

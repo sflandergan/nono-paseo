@@ -65,9 +65,15 @@ export async function inspectOpenCodeRuntimeDirectory(
   container: StartedTestContainer,
 ): Promise<OpenCodeRuntimeDirectorySnapshot> {
   const result = await execInContainer(container, [
-    "node", "/fixtures/inspect-runtime-directory.mjs", PASEO_HOME,
+    "node",
+    "/fixtures/inspect-runtime-directory.mjs",
+    PASEO_HOME,
   ]);
-  assert.equal(result.exitCode, 0, `OpenCode runtime directory inspection failed: ${result.stderr}`);
+  assert.equal(
+    result.exitCode,
+    0,
+    `OpenCode runtime directory inspection failed: ${result.stderr}`,
+  );
   const record = asRecord(JSON.parse(result.stdout));
   assert.ok(typeof record["directory"] === "string");
   const entries = Array.isArray(record["entries"]) ? record["entries"] : [];
@@ -110,10 +116,7 @@ export function selectPaseoPluginPackage(
 }
 
 /** Finds the `file://` specifier for the Paseo plugin package in the server configuration. */
-export function findPaseoPluginUrl(
-  opencodeConfig: string,
-  runtimeDirectory: string,
-): string {
+export function findPaseoPluginUrl(opencodeConfig: string, runtimeDirectory: string): string {
   const config = JSON.parse(opencodeConfig) as { plugin?: unknown; plugins?: unknown };
   const specifiers: unknown[] = [];
   if (Array.isArray(config.plugin)) {
@@ -166,13 +169,10 @@ export async function assertPaseoPluginLoaded(
   container: StartedTestContainer,
   pluginPath: string,
 ): Promise<void> {
-  const opencodeLog = (await readContainerFile(
-    container,
-    `${USER_HOME}/.local/share/opencode/log/opencode.log`,
-  )).toString("utf8");
-  const pluginLogLines = opencodeLog
-    .split("\n")
-    .filter((line) => line.includes(pluginPath));
+  const opencodeLog = (
+    await readContainerFile(container, `${USER_HOME}/.local/share/opencode/log/opencode.log`)
+  ).toString("utf8");
+  const pluginLogLines = opencodeLog.split("\n").filter((line) => line.includes(pluginPath));
   assert.ok(
     pluginLogLines.some((line) => line.includes("loading plugin")),
     `OpenCode did not log loading the Paseo plugin ${pluginPath}`,
@@ -291,9 +291,10 @@ async function assertPaseoPluginProbeRestored(
   return probeRemoved;
 }
 
-export function paseoPluginProbeOutputs(
-  probe: PaseoPluginAssetProbe,
-): { readonly copy: string; readonly sentinel: string } {
+export function paseoPluginProbeOutputs(probe: PaseoPluginAssetProbe): {
+  readonly copy: string;
+  readonly sentinel: string;
+} {
   return {
     copy: join(WORKTREE, `paseo-plugin-asset-${probe.token}.json`),
     sentinel: join(WORKTREE, `daemon-state-result-${probe.token}`),
@@ -301,9 +302,5 @@ export function paseoPluginProbeOutputs(
 }
 
 export function paseoPluginProbeCreatedPath(probe: PaseoPluginAssetProbe): string {
-  return join(
-    probe.runtimeDirectory,
-    probe.packageName,
-    `sandbox-created-${probe.token}.txt`,
-  );
+  return join(probe.runtimeDirectory, probe.packageName, `sandbox-created-${probe.token}.txt`);
 }

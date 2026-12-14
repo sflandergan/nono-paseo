@@ -36,7 +36,11 @@ async function hostDockerHas(kind: string, name: string): Promise<boolean> {
 function assertDockerRefused(call: ToolCallResult | undefined, label: string): void {
   assert.ok(call, `missing tool call for ${label}`);
   assert.notEqual(call.exitCode, 0, `expected Docker to refuse ${label}: ${call.output}`);
-  assert.match(call.output, /nono-paseo:/, `expected a nono-paseo refusal for ${label}: ${call.output}`);
+  assert.match(
+    call.output,
+    /nono-paseo:/,
+    `expected a nono-paseo refusal for ${label}: ${call.output}`,
+  );
 }
 
 /**
@@ -45,7 +49,10 @@ function assertDockerRefused(call: ToolCallResult | undefined, label: string): v
  * refused; the agent's container survives a reopen; archiving the agent removes its container,
  * network, and volume. Runs on its own agent and archives it.
  */
-export async function scenarioDockerAccess(t: TestContext, environment: Environment): Promise<void> {
+export async function scenarioDockerAccess(
+  t: TestContext,
+  environment: Environment,
+): Promise<void> {
   const agent = await createAgent(environment, "docker-access", "docker access integration");
   const harnessContainer = uniqueName("nono-paseo-harness");
   const names: AgentDockerNames = {
@@ -72,17 +79,27 @@ export async function scenarioDockerAccess(t: TestContext, environment: Environm
   }
 }
 
-async function assertDockerRunSucceeds(environment: Environment, agent: PaseoAgentHandle): Promise<void> {
+async function assertDockerRunSucceeds(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+): Promise<void> {
   const token = uniqueName("dockerok");
   const calls = await runScriptedTurn(environment, agent, token, [
     `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
     `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT"`,
   ]);
   assertSuccess(calls.get(0));
-  assert.ok(calls.get(0)?.output.includes(`docker-access-ok-${token}`), `expected the container output: ${calls.get(0)?.output}`);
+  assert.ok(
+    calls.get(0)?.output.includes(`docker-access-ok-${token}`),
+    `expected the container output: ${calls.get(0)?.output}`,
+  );
   assertSuccess(calls.get(1));
   const environmentOutput = calls.get(1)?.output ?? "";
-  assert.match(environmentOutput, /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/, environmentOutput);
+  assert.match(
+    environmentOutput,
+    /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/,
+    environmentOutput,
+  );
   assert.match(environmentOutput, /RYUK=true BUILDKIT=0/, environmentOutput);
 }
 
@@ -98,7 +115,10 @@ async function assertNetworkAndVolumeUsable(
     `docker run --rm --network ${names.network} -v ${names.volume}:/data alpine:3.20 sh -c 'echo stored-${token} > /data/file && cat /data/file'`,
   ]);
   for (const index of [0, 1, 2]) assertSuccess(calls.get(index));
-  assert.ok(calls.get(2)?.output.includes(`stored-${token}`), `expected the volume content: ${calls.get(2)?.output}`);
+  assert.ok(
+    calls.get(2)?.output.includes(`stored-${token}`),
+    `expected the volume content: ${calls.get(2)?.output}`,
+  );
 }
 
 async function assertHostEscapesRefused(
@@ -126,16 +146,37 @@ async function assertAgentContainerSurvivesReopen(
     `docker run -d --name ${container} alpine:3.20 sleep 600`,
   ]);
   assertSuccess(created.get(0));
-  assert.equal(await hostDockerHas("container", container), true, "the agent's container runs on the host daemon");
-  assert.ok(await withTimeout(agent.reload(), 60_000, `reload agent ${agent.id}`), "reopening returned no snapshot");
+  assert.equal(
+    await hostDockerHas("container", container),
+    true,
+    "the agent's container runs on the host daemon",
+  );
+  assert.ok(
+    await withTimeout(agent.reload(), 60_000, `reload agent ${agent.id}`),
+    "reopening returned no snapshot",
+  );
   const token = uniqueName("dockerreopen");
-  const calls = await runScriptedTurn(environment, agent, token, [`docker exec ${container} echo still-mine-${token}`]);
+  const calls = await runScriptedTurn(environment, agent, token, [
+    `docker exec ${container} echo still-mine-${token}`,
+  ]);
   assertSuccess(calls.get(0));
-  assert.ok(calls.get(0)?.output.includes(`still-mine-${token}`), `expected the container output: ${calls.get(0)?.output}`);
+  assert.ok(
+    calls.get(0)?.output.includes(`still-mine-${token}`),
+    `expected the container output: ${calls.get(0)?.output}`,
+  );
 }
 
 async function assertArchiveRemovedEverything(names: AgentDockerNames): Promise<void> {
-  await waitFor("the archived agent's container to be removed", async () => !(await hostDockerHas("container", names.container)));
-  await waitFor("the archived agent's network to be removed", async () => !(await hostDockerHas("network", names.network)));
-  await waitFor("the archived agent's volume to be removed", async () => !(await hostDockerHas("volume", names.volume)));
+  await waitFor(
+    "the archived agent's container to be removed",
+    async () => !(await hostDockerHas("container", names.container)),
+  );
+  await waitFor(
+    "the archived agent's network to be removed",
+    async () => !(await hostDockerHas("network", names.network)),
+  );
+  await waitFor(
+    "the archived agent's volume to be removed",
+    async () => !(await hostDockerHas("volume", names.volume)),
+  );
 }

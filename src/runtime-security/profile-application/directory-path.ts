@@ -68,9 +68,7 @@ export async function resolveDirectoryPath(
     );
   });
   if (!entry.isDirectory()) {
-    throw new Error(
-      `The ${directoryRole} "${directory}" is not a directory. Choose a directory.`,
-    );
+    throw new Error(`The ${directoryRole} "${directory}" is not a directory. Choose a directory.`);
   }
   return canonical as DirectoryPath;
 }

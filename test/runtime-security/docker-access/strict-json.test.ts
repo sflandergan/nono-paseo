@@ -27,9 +27,12 @@ test("escaped characters and numbers are read like the standard parser", () => {
 });
 
 test("a malformed document is rejected without echoing its content", () => {
-  assert.throws(() => parseStrictJson('{"secret":'), (error: unknown) => {
-    return error instanceof Error && !error.message.includes("secret");
-  });
+  assert.throws(
+    () => parseStrictJson('{"secret":'),
+    (error: unknown) => {
+      return error instanceof Error && !error.message.includes("secret");
+    },
+  );
 });
 
 test("a field repeated with the same value is refused", () => {
@@ -41,10 +44,7 @@ test("an escaped spelling of a repeated field is refused", () => {
 });
 
 test("an equal-value repeated field at depth is refused", () => {
-  assert.throws(
-    () => parseStrictJson('{"outer":{"a":1,"a":1}}'),
-    /repeated field in JSON body/,
-  );
+  assert.throws(() => parseStrictJson('{"outer":{"a":1,"a":1}}'), /repeated field in JSON body/);
 });
 
 test("the same field in distinct nested objects is allowed", () => {

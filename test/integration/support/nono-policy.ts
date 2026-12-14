@@ -5,10 +5,7 @@ import type { StartedTestContainer } from "testcontainers";
 import { asRecord, execInContainer } from "./commands.ts";
 import { GIT_COMMON_DIRECTORY, GIT_DIRECTORY, WORKTREE } from "./fixture-worktree.ts";
 import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
-import {
-  OPENCODE_RUNTIME_DIRECTORY,
-  type PaseoPluginAssetProbe,
-} from "./paseo-opencode-plugin.ts";
+import { OPENCODE_RUNTIME_DIRECTORY, type PaseoPluginAssetProbe } from "./paseo-opencode-plugin.ts";
 
 export interface LaunchGrants {
   readonly command: string;
@@ -25,7 +22,11 @@ export async function logEffectivePackPolicy(
   container: StartedTestContainer,
 ): Promise<void> {
   const shown = await execInContainer(container, [
-    "nono", "profile", "show", "nolabs-ai/opencode", "--json",
+    "nono",
+    "profile",
+    "show",
+    "nolabs-ai/opencode",
+    "--json",
   ]);
   assert.equal(shown.exitCode, 0, `effective pack policy inspection failed: ${shown.stderr}`);
   const profile = asRecord(JSON.parse(shown.stdout));
@@ -38,10 +39,7 @@ export async function logEffectivePackPolicy(
       includedGroups: asRecord(profile["groups"])["include"] ?? [],
     })}`,
   );
-  assertPolicyDoesNotReferencePaseoHome(
-    filesystem,
-    "the installed pack filesystem policy",
-  );
+  assertPolicyDoesNotReferencePaseoHome(filesystem, "the installed pack filesystem policy");
 
   const expanded: Record<string, unknown> = {};
   for (const group of ["user_caches_linux", "node_runtime", "opencode_linux", "user_tools"]) {
@@ -100,10 +98,7 @@ function expandHome(path: string): string {
  * worktree's git directories read-only: read grants for exactly those three directories, in
  * launch order, and no write grant that contains any of them.
  */
-export function assertLaunchGrants(
-  grants: LaunchGrants,
-  probe: PaseoPluginAssetProbe,
-): void {
+export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAssetProbe): void {
   const readOnlyDirectories = [probe.runtimeDirectory, GIT_DIRECTORY, GIT_COMMON_DIRECTORY];
   assert.deepEqual(
     grants.readOnlyLaunchGrants,
@@ -134,8 +129,18 @@ export function runNonoProbe(
   trailing: readonly string[],
 ): Promise<{ readonly stdout: string; readonly stderr: string; readonly exitCode: number }> {
   return execInContainer(container, [
-    "nono", "run", "--silent", "--profile", "nolabs-ai/opencode",
-    "--workdir", WORKTREE, "--allow", WORKTREE, "--allow", "/tmp", ...trailing,
+    "nono",
+    "run",
+    "--silent",
+    "--profile",
+    "nolabs-ai/opencode",
+    "--workdir",
+    WORKTREE,
+    "--allow",
+    WORKTREE,
+    "--allow",
+    "/tmp",
+    ...trailing,
   ]);
 }
 

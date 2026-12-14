@@ -49,7 +49,12 @@ export async function applyProfile(
   const gitReadDirectories = await resolveGitReadDirectories(scope);
   const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
   const launch = await buildNonoLaunchCommand(
-    { scope, openCodeRuntimeDirectory, gitReadDirectories, dockerProxySocketPath: dockerDaemonProxySocket },
+    {
+      scope,
+      openCodeRuntimeDirectory,
+      gitReadDirectories,
+      dockerProxySocketPath: dockerDaemonProxySocket,
+    },
     { signal: context.signal },
   );
   const dockerEnvironment = dockerEnvironmentForSocket(dockerDaemonProxySocket ?? null);
@@ -95,9 +100,7 @@ function launchWrapsMatch(existing: readonly string[], launch: readonly string[]
   );
 }
 
-function dockerEnvironmentForSocket(
-  socketPath: string | null,
-): Readonly<Record<string, string>> {
+function dockerEnvironmentForSocket(socketPath: string | null): Readonly<Record<string, string>> {
   if (socketPath === null) {
     return {};
   }

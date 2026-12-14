@@ -63,7 +63,10 @@ test("an ssh Docker host leaves Docker access unavailable", () => {
 });
 
 test("a relative unix Docker host leaves Docker access unavailable", () => {
-  assert.equal(dockerEndpointFromEnvironment({ DOCKER_HOST: "unix://relative.sock" }).available, false);
+  assert.equal(
+    dockerEndpointFromEnvironment({ DOCKER_HOST: "unix://relative.sock" }).available,
+    false,
+  );
   assert.equal(dockerEndpointFromEnvironment({ DOCKER_HOST: "unix://" }).available, false);
 });
 

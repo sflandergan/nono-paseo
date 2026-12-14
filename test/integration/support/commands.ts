@@ -48,7 +48,11 @@ export async function readContainerFile(
   path: string,
 ): Promise<Buffer> {
   const result = await execInContainer(container, [
-    "node", "--input-type=module", "-e", READ_FILE_SCRIPT, path,
+    "node",
+    "--input-type=module",
+    "-e",
+    READ_FILE_SCRIPT,
+    path,
   ]);
   if (result.exitCode !== 0) {
     throw new Error(`could not read ${path}: ${result.stderr}`);
@@ -62,7 +66,12 @@ export async function writeContainerFile(
   content: string,
 ): Promise<void> {
   const result = await execInContainer(container, [
-    "node", "--input-type=module", "-e", WRITE_FILE_SCRIPT, path, content,
+    "node",
+    "--input-type=module",
+    "-e",
+    WRITE_FILE_SCRIPT,
+    path,
+    content,
   ]);
   if (result.exitCode !== 0) {
     throw new Error(`could not write ${path}: ${result.stderr}`);
@@ -74,7 +83,11 @@ export async function containerPathExists(
   path: string,
 ): Promise<boolean> {
   const result = await execInContainer(container, [
-    "node", "--input-type=module", "-e", EXISTS_SCRIPT, path,
+    "node",
+    "--input-type=module",
+    "-e",
+    EXISTS_SCRIPT,
+    path,
   ]);
   if (result.exitCode !== 0) {
     throw new Error(`could not inspect ${path}: ${result.stderr}`);
@@ -111,7 +124,7 @@ export async function removeContainerPathsQuietly(
 export async function stopModelServer(container: StartedTestContainer): Promise<void> {
   const command =
     `pid=$(cat ${MODEL_SERVER_PID_FILE} 2>/dev/null || true); ` +
-    "if [ -n \"$pid\" ]; then kill \"$pid\" 2>/dev/null || true; fi";
+    'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi';
   const result = await execInContainer(container, ["bash", "-c", command]);
   if (result.exitCode !== 0) {
     throw new Error(`could not stop the model server: ${result.stderr}`);

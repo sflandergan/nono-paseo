@@ -26,7 +26,9 @@ export interface ContainerHandle {
 /** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
 function hostDockerSocket(): string {
   const dockerHost = process.env["DOCKER_HOST"];
-  return dockerHost?.startsWith("unix://") ? dockerHost.slice("unix://".length) : "/var/run/docker.sock";
+  return dockerHost?.startsWith("unix://")
+    ? dockerHost.slice("unix://".length)
+    : "/var/run/docker.sock";
 }
 
 /**
@@ -42,7 +44,9 @@ async function dockerSocketGroup(socketPath: string): Promise<string> {
     const result = await helper.exec(["stat", "-c", "%g %a", "/var/run/docker.sock"]);
     const [group = "", mode = "0"] = result.output.trim().split(" ");
     if ((Number.parseInt(mode, 8) & 0o020) === 0) {
-      throw new Error(`the Docker socket ${socketPath} has mode ${mode} inside containers; the Docker access step needs a socket its group can write`);
+      throw new Error(
+        `the Docker socket ${socketPath} has mode ${mode} inside containers; the Docker access step needs a socket its group can write`,
+      );
     }
     return group;
   } finally {
@@ -66,8 +70,14 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   const socketGroup = await dockerSocketGroup(socketPath);
   setTrustedContainerUser(`paseo:${socketGroup}`);
   const container = await configureContainer(image, logs, socketPath, socketGroup).start();
-  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], { user: `paseo:${socketGroup}` });
-  assert.equal(probe.exitCode, 0, "the Paseo daemon's user cannot write to the mounted Docker socket");
+  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], {
+    user: `paseo:${socketGroup}`,
+  });
+  assert.equal(
+    probe.exitCode,
+    0,
+    "the Paseo daemon's user cannot write to the mounted Docker socket",
+  );
   t.after(async () => {
     await stopModelServerQuietly(container);
     await container.stop();
@@ -99,9 +109,7 @@ function configureContainer(
         `paseo daemon run --home "${PASEO_HOME}" & exec sleep infinity`,
     ])
     .withWaitStrategy(
-      Wait.forHttp("/api/health", DAEMON_PORT)
-        .forStatusCode(200)
-        .withStartupTimeout(180_000),
+      Wait.forHttp("/api/health", DAEMON_PORT).forStatusCode(200).withStartupTimeout(180_000),
     )
     .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
     .withDroppedCapabilities("ALL")
@@ -128,12 +136,32 @@ function materializeHomeCommand(): string {
 function fixtureCopies() {
   return [
     { source: join(FIXTURES_DIR, "setup.mjs"), target: "/fixtures/setup.mjs", mode: 0o644 },
-    { source: join(FIXTURES_DIR, "model-server.mjs"), target: "/fixtures/model-server.mjs", mode: 0o644 },
+    {
+      source: join(FIXTURES_DIR, "model-server.mjs"),
+      target: "/fixtures/model-server.mjs",
+      mode: 0o644,
+    },
     { source: join(FIXTURES_DIR, "opencode.json"), target: "/fixtures/opencode.json", mode: 0o644 },
-    { source: join(FIXTURES_DIR, "inspect-servers.mjs"), target: "/fixtures/inspect-servers.mjs", mode: 0o644 },
-    { source: join(FIXTURES_DIR, "inspect-runtime-directory.mjs"), target: "/fixtures/inspect-runtime-directory.mjs", mode: 0o644 },
-    { source: join(DIST_DIR, "index.server.ts"), target: "/fixtures/plugin/index.server.ts", mode: 0o644 },
-    { source: join(DIST_DIR, "paseo-plugin.json"), target: "/fixtures/plugin/paseo-plugin.json", mode: 0o644 },
+    {
+      source: join(FIXTURES_DIR, "inspect-servers.mjs"),
+      target: "/fixtures/inspect-servers.mjs",
+      mode: 0o644,
+    },
+    {
+      source: join(FIXTURES_DIR, "inspect-runtime-directory.mjs"),
+      target: "/fixtures/inspect-runtime-directory.mjs",
+      mode: 0o644,
+    },
+    {
+      source: join(DIST_DIR, "index.server.ts"),
+      target: "/fixtures/plugin/index.server.ts",
+      mode: 0o644,
+    },
+    {
+      source: join(DIST_DIR, "paseo-plugin.json"),
+      target: "/fixtures/plugin/paseo-plugin.json",
+      mode: 0o644,
+    },
   ];
 }
 

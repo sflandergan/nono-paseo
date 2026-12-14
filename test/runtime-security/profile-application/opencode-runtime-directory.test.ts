@@ -123,7 +123,11 @@ test("a relative Paseo home prevents OpenCode runtime directory resolution", asy
   try {
     await withPluginEnvironment({ PASEO_HOME: join("relative", "paseo-home") }, async () => {
       await assert.rejects(resolveOpenCodeRuntimeDirectory(), (error: unknown) =>
-        assertRejection(error, [/Paseo home directory/i, /not an absolute path/i, /relative paths/i]),
+        assertRejection(error, [
+          /Paseo home directory/i,
+          /not an absolute path/i,
+          /relative paths/i,
+        ]),
       );
     });
   } finally {

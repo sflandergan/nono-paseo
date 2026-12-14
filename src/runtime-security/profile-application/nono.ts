@@ -74,7 +74,12 @@ export async function buildNonoLaunchCommand(
 
 function buildNonoArguments(
   executable: string,
-  { scope, openCodeRuntimeDirectory, gitReadDirectories = [], dockerProxySocketPath }: BuildNonoLaunchCommandInput,
+  {
+    scope,
+    openCodeRuntimeDirectory,
+    gitReadDirectories = [],
+    dockerProxySocketPath,
+  }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
   return [
     executable,

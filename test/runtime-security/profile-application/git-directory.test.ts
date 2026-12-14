@@ -195,7 +195,10 @@ test("a .git that is not a plain file grants nothing", async (t) => {
       {
         situation: "it is a symbolic link to another worktree's .git file",
         arrange: async (fixture) => {
-          const otherScope = await createDirectory(join(fixture.root, "other"), "workspace directory");
+          const otherScope = await createDirectory(
+            join(fixture.root, "other"),
+            "workspace directory",
+          );
           const otherDirectory = await createDirectory(
             join(fixture.commonDirectory, "worktrees", "other"),
             "git directory",

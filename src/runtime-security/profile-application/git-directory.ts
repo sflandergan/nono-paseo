@@ -57,7 +57,9 @@ async function discoverGitReadDirectories(
   return distinctOutside(worktreeDirectory, [gitDirectory, gitCommonDirectory]);
 }
 
-async function resolveGitDirectory(worktreeDirectory: DirectoryPath): Promise<DirectoryPath | null> {
+async function resolveGitDirectory(
+  worktreeDirectory: DirectoryPath,
+): Promise<DirectoryPath | null> {
   const firstLine = await readFirstLine(worktreeDirectory, ".git");
   if (firstLine === null || !firstLine.startsWith("gitdir:")) {
     return null;

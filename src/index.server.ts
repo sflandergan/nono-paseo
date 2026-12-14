@@ -20,11 +20,15 @@ const contribution: PluginServerContribution = (server) => {
   const removeHooks = [
     server.addHook("agent.open.before", async ({ request }, context) => {
       if (!isCoveredOpening(request)) return request;
-      const dockerDaemonProxySocket = await dockerAccess.openAgent(agentIdFrom(request.agentId), context);
+      const dockerDaemonProxySocket = await dockerAccess.openAgent(
+        agentIdFrom(request.agentId),
+        context,
+      );
       return applyProfile(request, context, { dockerDaemonProxySocket });
     }),
     server.addHook("agent.archive.after", ({ agent }, context) =>
-      dockerAccess.archiveAgent(agentIdFrom(agent.id), context)),
+      dockerAccess.archiveAgent(agentIdFrom(agent.id), context),
+    ),
   ];
   return async () => {
     for (const removeHook of removeHooks) removeHook();

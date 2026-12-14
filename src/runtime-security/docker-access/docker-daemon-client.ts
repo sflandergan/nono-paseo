@@ -13,7 +13,12 @@ const DAEMON_RESPONSE_LIMIT_BYTES = 16 * 1_048_576;
 
 /** One answer from the daemon; HTTP error statuses are answers, not failures. */
 export type DockerDaemonAnswer =
-  | { readonly reachable: true; readonly status: number; readonly headers: IncomingHttpHeaders; readonly json: unknown }
+  | {
+      readonly reachable: true;
+      readonly status: number;
+      readonly headers: IncomingHttpHeaders;
+      readonly json: unknown;
+    }
   | { readonly reachable: false; readonly reason: string };
 
 /** One request the Docker daemon proxy forwards on behalf of a sandboxed Docker client. */
@@ -54,7 +59,12 @@ export function createDockerDaemonClient(socketPath: UnixSocketPath): DockerDaem
       return parseDockerApiVersion(answer.reachable ? answer.headers["api-version"] : undefined);
     },
     forward: (forward) =>
-      httpRequest({ socketPath, method: forward.method, path: forward.path, headers: forward.headers }),
+      httpRequest({
+        socketPath,
+        method: forward.method,
+        path: forward.path,
+        headers: forward.headers,
+      }),
   };
 }
 
@@ -72,7 +82,13 @@ function requestJson(
     }
     const req = httpRequest({ socketPath, method, path, headers }, (res) => {
       collectBody(res, DAEMON_RESPONSE_LIMIT_BYTES).then(
-        (text) => resolve({ reachable: true, status: res.statusCode ?? 0, headers: res.headers, json: parseJsonOrNull(text) }),
+        (text) =>
+          resolve({
+            reachable: true,
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            json: parseJsonOrNull(text),
+          }),
         (error: unknown) => resolve({ reachable: false, reason: describeError(error) }),
       );
     });

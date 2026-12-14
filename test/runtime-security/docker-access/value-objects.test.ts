@@ -8,13 +8,20 @@ import {
   parseDockerApiVersion,
   REVIEWED_DOCKER_API_VERSION,
 } from "../../../src/runtime-security/docker-access/docker-api-version.ts";
-import { parseContainerId, parseExecId, parseNetworkId } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+import {
+  parseContainerId,
+  parseExecId,
+  parseNetworkId,
+} from "../../../src/runtime-security/docker-access/docker-object-id.ts";
 import {
   containerReference,
   networkReference,
   type ContainerReference,
 } from "../../../src/runtime-security/docker-access/docker-object-reference.ts";
-import { MAX_SOCKET_PATH_LENGTH, unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
+import {
+  MAX_SOCKET_PATH_LENGTH,
+  unixSocketPath,
+} from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { parseVolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
 
 test("a container is identified only by its 64-character full ID", () => {
@@ -30,7 +37,14 @@ test("a network ID is the daemon's full or swarm-scoped identifier", () => {
   assert.equal(parseNetworkId(fullId), fullId);
   const swarmScopedId = "0123456789abcdefghijklmno";
   assert.equal(parseNetworkId(swarmScopedId), swarmScopedId);
-  for (const rejected of ["bridge", fullId.slice(0, 24), "b".repeat(26), "B".repeat(64), "0123456789ABCDEFGHIJKLMNO", null]) {
+  for (const rejected of [
+    "bridge",
+    fullId.slice(0, 24),
+    "b".repeat(26),
+    "B".repeat(64),
+    "0123456789ABCDEFGHIJKLMNO",
+    null,
+  ]) {
     assert.equal(parseNetworkId(rejected), null);
   }
 });
@@ -108,7 +122,10 @@ test("a socket path at the unix limit is accepted", () => {
 });
 
 test("a relative socket path is refused with its role named", () => {
-  assert.throws(() => unixSocketPath("run/docker.sock", "Docker daemon socket"), /Docker daemon socket/);
+  assert.throws(
+    () => unixSocketPath("run/docker.sock", "Docker daemon socket"),
+    /Docker daemon socket/,
+  );
 });
 
 test("a Docker daemon proxy socket path longer than 100 bytes is refused with its role named", () => {

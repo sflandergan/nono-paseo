@@ -12,5 +12,7 @@ const VOLUME_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]+$/;
 
 /** Returns a name matching Docker's volume naming rule, or `null` for anything else. */
 export function parseVolumeName(value: unknown): VolumeName | null {
-  return typeof value === "string" && VOLUME_NAME_PATTERN.test(value) ? (value as VolumeName) : null;
+  return typeof value === "string" && VOLUME_NAME_PATTERN.test(value)
+    ? (value as VolumeName)
+    : null;
 }

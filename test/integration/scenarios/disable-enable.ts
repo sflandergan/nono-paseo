@@ -1,22 +1,9 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
-import {
-  archiveAgent,
-  archiveAllAgents,
-  createAgent,
-} from "../support/agents.ts";
-import {
-  execInContainer,
-  readContainerFile,
-  writeContainerFile,
-} from "../support/commands.ts";
+import { archiveAgent, archiveAllAgents, createAgent } from "../support/agents.ts";
+import { execInContainer, readContainerFile, writeContainerFile } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
-import {
-  DENIED_HOME,
-  DENIED_SIBLING,
-  uniqueName,
-  WORKTREE,
-} from "../support/fixture-worktree.ts";
+import { DENIED_HOME, DENIED_SIBLING, uniqueName, WORKTREE } from "../support/fixture-worktree.ts";
 import {
   findAgentServer,
   hasNonoProcess,
@@ -24,11 +11,7 @@ import {
   waitForNoNonoServers,
 } from "../support/opencode-server-processes.ts";
 import { PASEO_HOME } from "../support/paseo-daemon.ts";
-import {
-  assertDeniedRead,
-  assertSuccess,
-  runScriptedTurn,
-} from "../support/sandboxed-turn.ts";
+import { assertDeniedRead, assertSuccess, runScriptedTurn } from "../support/sandboxed-turn.ts";
 
 /**
  * Disables the plugin without uninstalling it, proves profile application is gone, then enables
@@ -73,7 +56,13 @@ async function releaseArchivedServers(environment: Environment): Promise<void> {
 
 async function disablePlugin(t: TestContext, environment: Environment): Promise<void> {
   const disabled = await execInContainer(environment.container, [
-    "paseo", "plugin", "disable", "nono-paseo", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "disable",
+    "nono-paseo",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(disabled.exitCode, 0, `plugin disable failed: ${disabled.stderr}`);
   const disabledStatus = JSON.parse(disabled.stdout) as { status?: unknown; enabled?: unknown };
@@ -97,13 +86,19 @@ async function runPluginStateTurn(
   const token = uniqueName(options.tokenLabel);
   const output = `${WORKTREE}/${options.tokenLabel}-result-${token}`;
   const expected = await readContainerFile(environment.container, DENIED_HOME);
-  const calls = await runScriptedTurn(environment, agent, token, [`cat ${DENIED_HOME} > ${output}`]);
+  const calls = await runScriptedTurn(environment, agent, token, [
+    `cat ${DENIED_HOME} > ${output}`,
+  ]);
   if (options.expectDenied) {
     assertDeniedRead(calls.get(0), DENIED_HOME, output);
     assert.equal((await readContainerFile(environment.container, output)).length, 0);
     assert.deepEqual(await readContainerFile(environment.container, DENIED_HOME), expected);
     const server = await findAgentServer(environment.container, options.marker, agent.id);
-    assert.equal(server.hasNonoAncestor, true, "the re-enabled OpenCode server has no nono ancestor");
+    assert.equal(
+      server.hasNonoAncestor,
+      true,
+      "the re-enabled OpenCode server has no nono ancestor",
+    );
   } else {
     assertSuccess(calls.get(0));
     assert.deepEqual(await readContainerFile(environment.container, output), expected);
@@ -119,22 +114,36 @@ async function runPluginStateTurn(
   await archiveAgent(environment, agent.id);
 }
 
-async function enableAndReloadPlugin(
-  t: TestContext,
-  environment: Environment,
-): Promise<void> {
+async function enableAndReloadPlugin(t: TestContext, environment: Environment): Promise<void> {
   const enabled = await execInContainer(environment.container, [
-    "paseo", "plugin", "enable", "nono-paseo", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "enable",
+    "nono-paseo",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(enabled.exitCode, 0, `plugin enable failed: ${enabled.stderr}`);
   const reloaded = await execInContainer(environment.container, [
-    "paseo", "plugin", "reload", "nono-paseo", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "reload",
+    "nono-paseo",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(reloaded.exitCode, 0, `plugin reload failed: ${reloaded.stderr}`);
   const reloadStatus = JSON.parse(reloaded.stdout) as { status?: unknown };
   assert.equal(reloadStatus.status, "running");
   const listed = await execInContainer(environment.container, [
-    "paseo", "plugin", "ls", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "ls",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(listed.exitCode, 0, `plugin status failed: ${listed.stderr}`);
   const plugins = JSON.parse(listed.stdout) as Array<{
@@ -157,17 +166,11 @@ async function enableAndReloadPlugin(
 
 async function resetDeniedFixtures(environment: Environment): Promise<void> {
   const setup = environment.setup;
-  await writeContainerFile(
-    environment.container,
-    DENIED_HOME,
-    `${setup.deniedHomeToken}\n`,
-  );
-  await writeContainerFile(
-    environment.container,
-    DENIED_SIBLING,
-    `${setup.deniedSiblingToken}\n`,
-  );
+  await writeContainerFile(environment.container, DENIED_HOME, `${setup.deniedHomeToken}\n`);
+  await writeContainerFile(environment.container, DENIED_SIBLING, `${setup.deniedSiblingToken}\n`);
   await execInContainer(environment.container, [
-    "bash", "-c", `rm -f ${WORKTREE}/*-result-* /tmp/allowed-*.txt`,
+    "bash",
+    "-c",
+    `rm -f ${WORKTREE}/*-result-* /tmp/allowed-*.txt`,
   ]);
 }

@@ -3,7 +3,10 @@ import type { PluginHookContext } from "@getpaseo/plugin/server";
 import { agentIdFrom, type AgentId } from "../agent-id.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import { resolvePaseoHomeDirectory } from "../profile-application/opencode-runtime-directory.ts";
-import { agentDockerObjectsFiles, type AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
+import {
+  agentDockerObjectsFiles,
+  type AgentDockerObjectsFiles,
+} from "./agent-docker-objects-file.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { createDockerDaemonClient, type DockerDaemonClient } from "./docker-daemon-client.ts";
@@ -106,7 +109,12 @@ interface ArchivedAgentCleanUpDependencies {
  * Docker access and reports why.
  */
 export function dockerSocketPathForAgent(paseoHome: string, agentId: string): UnixSocketPath {
-  const socketPath = join(paseoHome, "nono-paseo", "docker", `${agentPathKeyFor(agentIdFrom(agentId))}.sock`);
+  const socketPath = join(
+    paseoHome,
+    "nono-paseo",
+    "docker",
+    `${agentPathKeyFor(agentIdFrom(agentId))}.sock`,
+  );
   return unixSocketPath(socketPath, "Docker daemon proxy socket");
 }
 
@@ -124,9 +132,24 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     files ??= agentDockerObjectsFiles(paseoHome, deps.logger);
     return files;
   };
-  const proxies = createProxyRegistry({ logger: deps.logger, daemonSocket, resolvePaseoHome, filesFor });
-  const removal = createAgentObjectsRemoval({ logger: deps.logger, daemonSocket, resolvePaseoHome, filesFor });
-  const cleanUp = createArchivedAgentCleanUp({ logger: deps.logger, resolvePaseoHome, filesFor, removal });
+  const proxies = createProxyRegistry({
+    logger: deps.logger,
+    daemonSocket,
+    resolvePaseoHome,
+    filesFor,
+  });
+  const removal = createAgentObjectsRemoval({
+    logger: deps.logger,
+    daemonSocket,
+    resolvePaseoHome,
+    filesFor,
+  });
+  const cleanUp = createArchivedAgentCleanUp({
+    logger: deps.logger,
+    resolvePaseoHome,
+    filesFor,
+    removal,
+  });
   return {
     async openAgent(agentId, context) {
       cleanUp.start(context);
@@ -145,7 +168,10 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
   };
 }
 
-function createDockerDaemonSocket(env: NodeJS.ProcessEnv, logger: DockerAccessLogger): DockerDaemonSocket {
+function createDockerDaemonSocket(
+  env: NodeJS.ProcessEnv,
+  logger: DockerAccessLogger,
+): DockerDaemonSocket {
   let reportedUnavailable = false;
   return {
     async available() {
@@ -260,11 +286,17 @@ function volumePath(name: VolumeName): string {
   return `/volumes/${encodeURIComponent(name)}`;
 }
 
-async function removeFromDaemon(daemon: DockerDaemonClient, path: string, logger: DockerAccessLogger): Promise<boolean> {
+async function removeFromDaemon(
+  daemon: DockerDaemonClient,
+  path: string,
+  logger: DockerAccessLogger,
+): Promise<boolean> {
   const result = await daemon.requestJson("DELETE", path);
   if (result.reachable && (result.status < 300 || result.status === 404)) return true;
   const cause = result.reachable ? `status ${result.status}` : result.reason;
-  logger.warn(`nono-paseo: removing the agent's Docker object ${path} failed (${cause}); it stays saved for the next plugin start`);
+  logger.warn(
+    `nono-paseo: removing the agent's Docker object ${path} failed (${cause}); it stays saved for the next plugin start`,
+  );
   return false;
 }
 
@@ -272,7 +304,9 @@ function createArchivedAgentCleanUp(deps: ArchivedAgentCleanUpDependencies): Arc
   let running: Promise<void> | null = null;
   function start(context: PluginHookContext): void {
     running ??= cleanUpArchivedAgents(context, deps).catch((error: unknown) => {
-      deps.logger.warn(`nono-paseo: the clean-up of agents' Docker objects failed: ${describeError(error)}`);
+      deps.logger.warn(
+        `nono-paseo: the clean-up of agents' Docker objects failed: ${describeError(error)}`,
+      );
     });
   }
   return {
@@ -290,7 +324,8 @@ async function cleanUpArchivedAgents(
 ): Promise<void> {
   const files = deps.filesFor(await deps.resolvePaseoHome());
   for (const agentId of await files.agentsWithFiles()) {
-    if (await isArchivedOrMissing(agentId, context, deps.logger)) await deps.removal.remove(agentId);
+    if (await isArchivedOrMissing(agentId, context, deps.logger))
+      await deps.removal.remove(agentId);
   }
 }
 

@@ -82,14 +82,19 @@ async function readState(
   return state;
 }
 
-async function listAgentIds(directory: string, logger: DockerAccessLogger): Promise<readonly AgentId[]> {
+async function listAgentIds(
+  directory: string,
+  logger: DockerAccessLogger,
+): Promise<readonly AgentId[]> {
   await mkdir(directory, { recursive: true, mode: DIRECTORY_MODE });
   const agentIds: AgentId[] = [];
   for (const entry of await readdir(directory)) {
     if (!entry.endsWith(".json")) continue;
     const state = parseState(await readFile(join(directory, entry), "utf8").catch(() => ""));
     if (state === null) {
-      logger.warn(`nono-paseo: the file that keeps an agent's Docker objects ${entry} is unreadable; skipping it`);
+      logger.warn(
+        `nono-paseo: the file that keeps an agent's Docker objects ${entry} is unreadable; skipping it`,
+      );
       continue;
     }
     agentIds.push(state.agentId);
@@ -102,13 +107,18 @@ async function listAgentIds(directory: string, logger: DockerAccessLogger): Prom
  * state, so a failed save is healed by the next one. Failures are reported and never reject, so a
  * full disk cannot crash the Paseo daemon process the proxy runs in.
  */
-function saveQueue(path: string, logger: DockerAccessLogger): (state: AgentDockerObjectsState) => Promise<void> {
+function saveQueue(
+  path: string,
+  logger: DockerAccessLogger,
+): (state: AgentDockerObjectsState) => Promise<void> {
   let tail: Promise<void> = Promise.resolve();
   return (state) => {
     tail = tail
       .then(() => writeStateAtomically(path, state))
       .catch((error: unknown) => {
-        logger.warn(`nono-paseo: could not save the file that keeps an agent's Docker objects ${path}: ${describeError(error)}`);
+        logger.warn(
+          `nono-paseo: could not save the file that keeps an agent's Docker objects ${path}: ${describeError(error)}`,
+        );
       });
     return tail;
   };
@@ -116,7 +126,10 @@ function saveQueue(path: string, logger: DockerAccessLogger): (state: AgentDocke
 
 async function writeStateAtomically(path: string, state: AgentDockerObjectsState): Promise<void> {
   const temporaryPath = `${path}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(state)}\n`, { encoding: "utf8", mode: FILE_MODE });
+  await writeFile(temporaryPath, `${JSON.stringify(state)}\n`, {
+    encoding: "utf8",
+    mode: FILE_MODE,
+  });
   await rename(temporaryPath, path);
 }
 
@@ -164,5 +177,7 @@ function unreadableFileMessage(agentId: AgentId): string {
 }
 
 function isMissingFile(error: unknown): boolean {
-  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT";
+  return (
+    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT"
+  );
 }

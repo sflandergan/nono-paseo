@@ -42,6 +42,9 @@ export function compareDockerApiVersions(left: DockerApiVersion, right: DockerAp
 }
 
 /** Returns the older of two Docker API versions; the first when they are equal. */
-export function olderDockerApiVersion(left: DockerApiVersion, right: DockerApiVersion): DockerApiVersion {
+export function olderDockerApiVersion(
+  left: DockerApiVersion,
+  right: DockerApiVersion,
+): DockerApiVersion {
   return compareDockerApiVersions(left, right) <= 0 ? left : right;
 }

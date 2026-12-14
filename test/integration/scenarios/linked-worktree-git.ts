@@ -61,7 +61,11 @@ async function assertGitFixtureLayout(environment: Environment): Promise<void> {
 
 async function trustedGitHead(environment: Environment): Promise<string> {
   const result = await execInContainer(environment.container, [
-    "git", "-C", WORKTREE, "rev-parse", "HEAD",
+    "git",
+    "-C",
+    WORKTREE,
+    "rev-parse",
+    "HEAD",
   ]);
   assert.equal(result.exitCode, 0, `trusted git rev-parse failed: ${result.stderr}`);
   const head = result.stdout.trim();

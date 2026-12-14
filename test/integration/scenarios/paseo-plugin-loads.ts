@@ -12,11 +12,7 @@ import {
   inspectOpenCodeRuntimeDirectory,
   REQUIRED_PASEO_TOOLS,
 } from "../support/paseo-opencode-plugin.ts";
-import {
-  assertSuccess,
-  readTurnToolNames,
-  runScriptedTurn,
-} from "../support/sandboxed-turn.ts";
+import { assertSuccess, readTurnToolNames, runScriptedTurn } from "../support/sandboxed-turn.ts";
 
 /**
  * Proves the Paseo OpenCode plugin loaded inside the sandbox and that the current turn offers its
@@ -48,10 +44,7 @@ async function assertPaseoPluginLoadedFromConfiguration(
   const pluginFile = runtimeDirectory.entries.find(
     (entry) => entry.isFile && /^paseo-[0-9a-f]{64}\.mjs$/.test(entry.name),
   );
-  assert.ok(
-    pluginFile,
-    `no materialized Paseo OpenCode plugin in ${runtimeDirectory.directory}`,
-  );
+  assert.ok(pluginFile, `no materialized Paseo OpenCode plugin in ${runtimeDirectory.directory}`);
   assert.ok(pluginFile.size > 0, "the materialized Paseo OpenCode plugin is empty");
 
   const server = await findAgentServer(environment.container, marker, agent.id);
