@@ -9,6 +9,17 @@ export type AgentDockerObject =
   | { readonly kind: "network"; readonly id: NetworkId }
   | { readonly kind: "volume"; readonly name: VolumeName };
 
+/**
+ * A read-only copy of one agent's Docker objects, taken when the request policy judges a request:
+ * later changes to the agent's objects do not change it.
+ */
+export interface AgentDockerObjectsSnapshot {
+  readonly agentId: AgentId;
+  readonly containers: ReadonlySet<ContainerId>;
+  readonly networks: ReadonlySet<NetworkId>;
+  readonly volumes: ReadonlySet<VolumeName>;
+}
+
 /** The saved contents of the file that keeps one agent's Docker objects. */
 export interface AgentDockerObjectsState {
   readonly agentId: AgentId;
@@ -39,6 +50,8 @@ export interface AgentDockerObjects {
   containers(): readonly ContainerId[];
   networks(): readonly NetworkId[];
   volumes(): readonly VolumeName[];
+  /** Returns a read-only copy of the objects at this moment for the request policy. */
+  snapshot(): AgentDockerObjectsSnapshot;
   /** Reserves the next generated name for an anonymous volume; the reservation is saved with the next change. */
   reserveAnonymousVolumeName(): VolumeName;
 }
@@ -75,6 +88,7 @@ export function createAgentDockerObjects(
     containers: () => [...objects.containers],
     networks: () => [...objects.networks],
     volumes: () => [...objects.volumes],
+    snapshot: () => snapshotObjects(objects),
     reserveAnonymousVolumeName: () => reserveName(objects),
   };
 }
@@ -97,6 +111,15 @@ function snapshotOf(objects: MutableObjects): AgentDockerObjectsState {
     networks: [...objects.networks],
     volumes: [...objects.volumes],
     anonymousVolumeCount: objects.anonymousVolumeCount,
+  };
+}
+
+function snapshotObjects(objects: MutableObjects): AgentDockerObjectsSnapshot {
+  return {
+    agentId: objects.agentId,
+    containers: new Set(objects.containers),
+    networks: new Set(objects.networks),
+    volumes: new Set(objects.volumes),
   };
 }
 
@@ -130,9 +153,13 @@ function removeObject(objects: MutableObjects, object: AgentDockerObject): void 
 
 function reserveName(objects: MutableObjects): VolumeName {
   objects.anonymousVolumeCount += 1;
-  const name = parseVolumeName(`nono-paseo-${objects.pathKey}-anon-${objects.anonymousVolumeCount}`);
+  const name = parseVolumeName(
+    `nono-paseo-${objects.pathKey}-anon-${objects.anonymousVolumeCount}`,
+  );
   if (name === null) {
-    throw new Error(`The generated anonymous volume name for agent key "${objects.pathKey}" is invalid.`);
+    throw new Error(
+      `The generated anonymous volume name for agent key "${objects.pathKey}" is invalid.`,
+    );
   }
   return name;
 }

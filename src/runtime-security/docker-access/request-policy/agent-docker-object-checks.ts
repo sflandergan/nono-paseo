@@ -1,0 +1,75 @@
+import type { AgentDockerObjectsSnapshot } from "../agent-docker-objects.ts";
+import type { ExecId } from "../docker-object-id.ts";
+import type { ContainerReference, NetworkReference } from "../docker-object-reference.ts";
+import { parseVolumeName } from "../volume-name.ts";
+import { deny, type Deny } from "./docker-policy-decision.ts";
+import { isSharedNetwork } from "./docker-network-modes.ts";
+import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
+
+/**
+ * The object-ownership checks a route policy's `decide` runs: each accepts the agent's object,
+ * shared network, or exec instance and otherwise returns the denial that refuses it.
+ */
+
+/** A denial unless the container is one of the agent's, else `null`. */
+export function denyUnlessAgentContainer(
+  reference: ContainerReference,
+  agent: AgentDockerObjectsSnapshot,
+  daemon: ResolvedDockerObjects,
+): Deny | null {
+  const id = daemon.containerId(reference);
+  return id !== null && agent.containers.has(id)
+    ? null
+    : deny(`container "${reference}" does not belong to this agent`, "forbidden");
+}
+
+/** A denial unless the network is one of the agent's, else `null`. */
+export function denyUnlessAgentNetwork(
+  reference: NetworkReference,
+  agent: AgentDockerObjectsSnapshot,
+  daemon: ResolvedDockerObjects,
+): Deny | null {
+  const network = daemon.network(reference);
+  return network !== null && agent.networks.has(network.id)
+    ? null
+    : deny(`network "${reference}" does not belong to this agent`, "forbidden");
+}
+
+/** A denial unless the network is the agent's or a shared network, else `null`. */
+export function denyUnlessAgentOrSharedNetwork(
+  reference: NetworkReference,
+  agent: AgentDockerObjectsSnapshot,
+  daemon: ResolvedDockerObjects,
+): Deny | null {
+  const network = daemon.network(reference);
+  const allowed =
+    network !== null && (agent.networks.has(network.id) || isSharedNetwork(network.name));
+  return allowed ? null : deny(`network "${reference}" does not belong to this agent`, "forbidden");
+}
+
+/** A denial unless the volume name is one of the agent's, else `null`. */
+export function denyUnlessAgentVolume(
+  name: string,
+  agent: AgentDockerObjectsSnapshot,
+): Deny | null {
+  const volumeName = parseVolumeName(name);
+  return volumeName !== null && agent.volumes.has(volumeName)
+    ? null
+    : deny(`volume "${name}" does not belong to this agent`, "forbidden");
+}
+
+/** A denial unless the exec instance runs in one of the agent's containers, else `null`. */
+export function denyUnlessExecInAgentContainer(
+  execId: ExecId,
+  agent: AgentDockerObjectsSnapshot,
+  daemon: ResolvedDockerObjects,
+): Deny | null {
+  const execInstance = daemon.execInstance(execId);
+  if (execInstance === null) return deny(`no such exec instance: ${execId}`, "not-found");
+  return agent.containers.has(execInstance.containerId)
+    ? null
+    : deny(
+        `exec instance ${execId} runs in a container that does not belong to this agent`,
+        "forbidden",
+      );
+}

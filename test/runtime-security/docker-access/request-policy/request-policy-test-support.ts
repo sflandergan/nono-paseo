@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { agentIdFrom, type AgentId } from "../../../../src/runtime-security/agent-id.ts";
+import type { AgentDockerObjectsSnapshot } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import {
+  parseDockerApiVersion,
+  type DockerApiVersion,
+} from "../../../../src/runtime-security/docker-access/docker-api-version.ts";
+import type { DockerFieldPolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy.ts";
+import {
+  type Allow,
+  type DenialStatus,
+  type Deny,
+  type DockerPolicyDecision,
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
+import {
+  parseContainerId,
+  parseExecId,
+  parseNetworkId,
+  type ContainerId,
+  type ExecId,
+  type NetworkId,
+} from "../../../../src/runtime-security/docker-access/docker-object-id.ts";
+import {
+  type DockerRequestBody,
+  type DockerRoutePolicy,
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
+import {
+  type ExecInstanceIdentity,
+  type NetworkIdentity,
+  type ResolvedDockerObjects,
+} from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
+import {
+  parseVolumeName,
+  type VolumeName,
+} from "../../../../src/runtime-security/docker-access/volume-name.ts";
+
+/**
+ * Fixtures shared by the Docker request policy tests: value-object IDs, an agent snapshot, the
+ * daemon's answers, fake route policies, and forwarding and denial assertions.
+ */
+
+export const AGENT_CONTAINER_ID = containerIdFixture("c");
+export const OTHER_CONTAINER_ID = containerIdFixture("d");
+export const AGENT_NETWORK_ID = networkIdFixture("a");
+export const OTHER_NETWORK_ID = networkIdFixture("e");
+export const BRIDGE_NETWORK_ID = networkIdFixture("1");
+export const NONE_NETWORK_ID = networkIdFixture("2");
+export const HOST_NETWORK_ID = networkIdFixture("3");
+export const AGENT_EXEC_ID = execIdFixture("f");
+export const OTHER_EXEC_ID = execIdFixture("e");
+export const UNKNOWN_EXEC_ID = execIdFixture("9");
+export const AGENT_VOLUME_NAME = volumeNameFixture("agent-data");
+export const OTHER_VOLUME_NAME = volumeNameFixture("other-data");
+
+function containerIdFixture(character: string): ContainerId {
+  const id = parseContainerId(character.repeat(64));
+  assert.ok(id !== null);
+  return id;
+}
+
+function networkIdFixture(character: string): NetworkId {
+  const id = parseNetworkId(character.repeat(64));
+  assert.ok(id !== null);
+  return id;
+}
+
+function execIdFixture(character: string): ExecId {
+  const id = parseExecId(character.repeat(64));
+  assert.ok(id !== null);
+  return id;
+}
+
+function volumeNameFixture(name: string): VolumeName {
+  const volumeName = parseVolumeName(name);
+  assert.ok(volumeName !== null);
+  return volumeName;
+}
+
+/** Parses a daemon API version for a test; the literal must have the `major.minor` form. */
+export function testApiVersion(value: string): DockerApiVersion {
+  const version = parseDockerApiVersion(value);
+  assert.ok(version !== null, `test Docker API version ${value} is invalid`);
+  return version;
+}
+
+export interface SnapshotOptions {
+  readonly agentId?: AgentId;
+  readonly containers?: readonly ContainerId[];
+  readonly networks?: readonly NetworkId[];
+  readonly volumes?: readonly VolumeName[];
+}
+
+/** The agent's objects: one container, the "agent-net" network, and the "agent-data" volume. */
+export function snapshot(options: SnapshotOptions = {}): AgentDockerObjectsSnapshot {
+  return {
+    agentId: options.agentId ?? agentIdFrom("agent-1"),
+    containers: new Set(options.containers ?? [AGENT_CONTAINER_ID]),
+    networks: new Set(options.networks ?? [AGENT_NETWORK_ID]),
+    volumes: new Set(options.volumes ?? [AGENT_VOLUME_NAME]),
+  };
+}
+
+const CONTAINERS: Readonly<Record<string, ContainerId>> = {
+  [AGENT_CONTAINER_ID]: AGENT_CONTAINER_ID,
+  cccccccccccc: AGENT_CONTAINER_ID,
+  "agent-db": AGENT_CONTAINER_ID,
+  plain: AGENT_CONTAINER_ID,
+  [OTHER_CONTAINER_ID]: OTHER_CONTAINER_ID,
+  dddddddddddd: OTHER_CONTAINER_ID,
+  "other-db": OTHER_CONTAINER_ID,
+  "reused-name": OTHER_CONTAINER_ID,
+};
+
+const NETWORKS: Readonly<Record<string, NetworkIdentity>> = {
+  "agent-net": { id: AGENT_NETWORK_ID, name: "agent-net" },
+  [AGENT_NETWORK_ID]: { id: AGENT_NETWORK_ID, name: "agent-net" },
+  "other-net": { id: OTHER_NETWORK_ID, name: "other-net" },
+  [OTHER_NETWORK_ID]: { id: OTHER_NETWORK_ID, name: "other-net" },
+  bridge: { id: BRIDGE_NETWORK_ID, name: "bridge" },
+  [BRIDGE_NETWORK_ID]: { id: BRIDGE_NETWORK_ID, name: "bridge" },
+  none: { id: NONE_NETWORK_ID, name: "none" },
+  [NONE_NETWORK_ID]: { id: NONE_NETWORK_ID, name: "none" },
+  host: { id: HOST_NETWORK_ID, name: "host" },
+  [HOST_NETWORK_ID]: { id: HOST_NETWORK_ID, name: "host" },
+};
+
+const EXEC_INSTANCES: Readonly<Record<string, ExecInstanceIdentity>> = {
+  [AGENT_EXEC_ID]: { id: AGENT_EXEC_ID, containerId: AGENT_CONTAINER_ID },
+  [OTHER_EXEC_ID]: { id: OTHER_EXEC_ID, containerId: OTHER_CONTAINER_ID },
+};
+
+export interface ResolvedObjectOptions {
+  readonly containers?: Readonly<Record<string, ContainerId | null>>;
+  readonly networks?: Readonly<Record<string, NetworkIdentity | null>>;
+  readonly execInstances?: Readonly<Record<string, ExecInstanceIdentity | null>>;
+  readonly existingVolumes?: readonly VolumeName[];
+}
+
+/** What the fake daemon answers when the proxy looks up a container, network, exec, or volume. */
+export function resolvedObjects(options: ResolvedObjectOptions = {}): ResolvedDockerObjects {
+  const containers: Readonly<Record<string, ContainerId | null>> = {
+    ...CONTAINERS,
+    ...options.containers,
+  };
+  const networks: Readonly<Record<string, NetworkIdentity | null>> = {
+    ...NETWORKS,
+    ...options.networks,
+  };
+  const execInstances: Readonly<Record<string, ExecInstanceIdentity | null>> = {
+    ...EXEC_INSTANCES,
+    ...options.execInstances,
+  };
+  const volumes = new Set(options.existingVolumes ?? [AGENT_VOLUME_NAME, OTHER_VOLUME_NAME]);
+  return {
+    containerId: (reference) => containers[reference] ?? null,
+    network: (reference) => networks[reference] ?? null,
+    execInstance: (execId) => execInstances[execId] ?? null,
+    volumeExists: (name) => volumes.has(name),
+  };
+}
+
+export interface FakePolicyOptions {
+  readonly name?: string;
+  readonly methods?: readonly string[];
+  readonly path?: string;
+  readonly queryParameters?: DockerFieldPolicies;
+  readonly requestBody?: DockerRequestBody;
+  readonly decide?: DockerRoutePolicy["decide"];
+  readonly daemonResponse?: DockerRoutePolicy["daemonResponse"];
+}
+
+/** A route policy for a test; defaults to `GET /_ping` with no fields and no decision. */
+export function fakePolicy(options: FakePolicyOptions = {}): DockerRoutePolicy {
+  return {
+    route: {
+      name: options.name ?? "fake-route",
+      methods: options.methods ?? ["GET"],
+      path: options.path ?? "/_ping",
+    },
+    queryParameters: options.queryParameters ?? {},
+    requestBody: options.requestBody ?? { kind: "none" },
+    ...(options.decide === undefined ? {} : { decide: options.decide }),
+    ...(options.daemonResponse === undefined ? {} : { daemonResponse: options.daemonResponse }),
+  };
+}
+
+export interface ForwardingExpectation {
+  readonly path: string;
+  readonly query?: string;
+  readonly body?: unknown;
+}
+
+/** Asserts an allow and the exact forwarded path, query string, and parsed JSON body. */
+export function assertAllowsForwarding(
+  decision: DockerPolicyDecision,
+  expected: ForwardingExpectation,
+): Allow {
+  assert.equal(decision.outcome, "allow", JSON.stringify(decision));
+  assert.equal(decision.request.path, expected.path);
+  assert.equal(decision.request.query.toString(), expected.query ?? "");
+  if (expected.body === undefined) {
+    assert.equal(decision.request.body, null);
+    return decision;
+  }
+  assert.equal(typeof decision.request.body, "string", "the forwarded body is JSON text");
+  assert.deepEqual(JSON.parse(decision.request.body as string), expected.body);
+  return decision;
+}
+
+export interface DenialExpectation {
+  readonly status: DenialStatus;
+  readonly reason: string | RegExp;
+}
+
+/** Asserts a denial with the exact status and a reason compared exactly or by pattern. */
+export function assertDenies(decision: DockerPolicyDecision, expected: DenialExpectation): Deny {
+  assert.equal(decision.outcome, "deny", JSON.stringify(decision));
+  assert.equal(decision.status, expected.status, JSON.stringify(decision));
+  if (typeof expected.reason === "string") assert.equal(decision.reason, expected.reason);
+  else assert.match(decision.reason, expected.reason);
+  return decision;
+}

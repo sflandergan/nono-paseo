@@ -13,11 +13,15 @@ import {
   type ContainerId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
-import { parseVolumeName, type VolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
+import {
+  parseVolumeName,
+  type VolumeName,
+} from "../../../src/runtime-security/docker-access/volume-name.ts";
 
 const AGENT_ID: AgentId = agentIdFrom("agent-1");
 const AGENT_PATH_KEY = agentPathKeyFor(AGENT_ID);
 const CONTAINER_ID = containerIdFixture("a");
+const OTHER_CONTAINER_ID = containerIdFixture("c");
 const NETWORK_ID = networkIdFixture("b");
 const VOLUME_NAME = volumeNameFixture("agent-data");
 
@@ -47,7 +51,14 @@ interface AggregateFixture {
 function createAggregate(overrides: Partial<AgentDockerObjectsState> = {}): AggregateFixture {
   const saves: AgentDockerObjectsState[] = [];
   const objects = createAgentDockerObjects(
-    { agentId: AGENT_ID, containers: [], networks: [], volumes: [], anonymousVolumeCount: 0, ...overrides },
+    {
+      agentId: AGENT_ID,
+      containers: [],
+      networks: [],
+      volumes: [],
+      anonymousVolumeCount: 0,
+      ...overrides,
+    },
     async (state) => {
       saves.push(state);
     },
@@ -108,4 +119,22 @@ test("removing networks and volumes forgets them", async () => {
   await objects.remove({ kind: "network", id: NETWORK_ID });
   await objects.remove({ kind: "volume", name: VOLUME_NAME });
   assert.deepEqual([objects.networks(), objects.volumes()], [[], []]);
+});
+
+test("a snapshot does not change when the agent's objects change afterwards", async () => {
+  const { objects } = createAggregate({
+    containers: [CONTAINER_ID],
+    networks: [NETWORK_ID],
+    volumes: [VOLUME_NAME],
+  });
+  const snapshot = objects.snapshot();
+  await objects.add({ kind: "container", id: OTHER_CONTAINER_ID });
+  await objects.remove({ kind: "network", id: NETWORK_ID });
+
+  assert.equal(snapshot.agentId, AGENT_ID);
+  assert.deepEqual([...snapshot.containers], [CONTAINER_ID]);
+  assert.deepEqual([...snapshot.networks], [NETWORK_ID]);
+  assert.deepEqual([...snapshot.volumes], [VOLUME_NAME]);
+  assert.deepEqual(objects.containers(), [CONTAINER_ID, OTHER_CONTAINER_ID]);
+  assert.deepEqual(objects.networks(), []);
 });
