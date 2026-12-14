@@ -47,6 +47,11 @@ import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 export const MAX_STRICT_JSON_BODY_BYTES = 1_048_576;
 
 /**
+ * The default policy pipeline over the reviewed registry; the exported stages below project from it.
+ */
+const defaultRequestPolicy = createDockerRequestPolicy(dockerRoutePolicies);
+
+/**
  * Creates the three policy stages over a route-policy registry. Throws when two policies could
  * match one request, because a request must never have two possible rules.
  */
@@ -74,8 +79,6 @@ export function createDockerRequestPolicy(policies: readonly DockerRoutePolicy[]
       judgeRequestIn(parsed.matched.policy, parsed, agent, resolved),
   };
 }
-
-const defaultRequestPolicy = createDockerRequestPolicy(dockerRoutePolicies);
 
 /** Matches a method and pathname to a reviewed Docker route policy, or denies the request. */
 export const matchDockerRoute = defaultRequestPolicy.matchDockerRoute;
