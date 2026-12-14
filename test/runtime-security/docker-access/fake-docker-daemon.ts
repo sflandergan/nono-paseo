@@ -33,6 +33,8 @@ export interface FakeDockerDaemon {
   volumeRemoveStatus: number;
   addContainer(name: string, id: string): void;
   hasContainer(id: string): boolean;
+  /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
+  addVolume(name: string): void;
   close(): Promise<void>;
 }
 
@@ -51,10 +53,11 @@ export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
   const containers = new Map<string, FakeContainer>();
   const execs = new Map<string, FakeExec>();
+  const volumes = new Set<string>();
   const upgraded = new Set<Duplex>();
   const heldWaits: Array<() => void> = [];
   const server = createServer((req, res) => {
-    void readText(req).then((body) => answer(daemon, containers, execs, req, res, body));
+    void readText(req).then((body) => answer(daemon, containers, execs, volumes, req, res, body));
   });
   const daemon: FakeDockerDaemon = {
     socketPath: join(directory, "docker.sock"),
@@ -73,6 +76,9 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       containers.set(id, { id, name });
     },
     hasContainer: (id) => containers.has(id),
+    addVolume: (name) => {
+      volumes.add(name);
+    },
     close: async () => {
       daemon.releaseWaits();
       for (const socket of upgraded) socket.destroy();
@@ -82,8 +88,14 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   };
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
     upgraded.add(socket);
-    daemon.upgrades.push({ method: req.method ?? "", path: req.url ?? "", body: head.toString("utf8") });
-    socket.write("HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n");
+    daemon.upgrades.push({
+      method: req.method ?? "",
+      path: req.url ?? "",
+      body: head.toString("utf8"),
+    });
+    socket.write(
+      "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
+    );
     socket.on("data", (chunk: Buffer) => socket.write(chunk));
   });
   server.listen(daemon.socketPath);
@@ -96,6 +108,7 @@ function answer(
   daemon: FakeDockerDaemon,
   containers: Map<string, FakeContainer>,
   execs: Map<string, FakeExec>,
+  volumes: Set<string>,
   req: IncomingMessage,
   res: ServerResponse,
   body: string,
@@ -103,22 +116,31 @@ function answer(
   const url = new URL(req.url ?? "/", "http://docker");
   const versioned = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname);
   daemon.received.push({ method: req.method ?? "", path: url.pathname + url.search, body });
-  if (versioned !== null) daemon.forwarded.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+  if (versioned !== null)
+    daemon.forwarded.push({ method: req.method ?? "", path: url.pathname + url.search, body });
   const path = versioned === null ? url.pathname : url.pathname.slice(versioned[0].length);
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));
-  switch (`${req.method} ${first}${reference === "" ? "" : "/:ref"}${action === "" ? "" : `/${action}`}`) {
+  switch (
+    `${req.method} ${first}${reference === "" ? "" : "/:ref"}${action === "" ? "" : `/${action}`}`
+  ) {
     case "GET _ping":
     case "HEAD _ping":
       return reply(res, 200, "OK", { "Api-Version": daemon.apiVersion, "Builder-Version": "2" });
     case "GET version":
-      return reply(res, 200, { ApiVersion: daemon.apiVersion, MinAPIVersion: "1.24", Version: "29.0.0" });
+      return reply(res, 200, {
+        ApiVersion: daemon.apiVersion,
+        MinAPIVersion: "1.24",
+        Version: "29.0.0",
+      });
     case "GET containers/:ref": // GET /containers/json lists all containers
       return reply(res, 200, [...new Set(containers.values())].map(listRow));
     case "POST containers/:ref": // POST /containers/create
       return createContainer(daemon, url, res);
     case "GET containers/:ref/json":
-      return container === undefined ? reply(res, 404, { message: "No such container" }) : reply(res, 200, { Id: container.id, Name: `/${container.name}` });
+      return container === undefined
+        ? reply(res, 404, { message: "No such container" })
+        : reply(res, 200, { Id: container.id, Name: `/${container.name}` });
     case "DELETE containers/:ref":
       return removeContainer(containers, container, res);
     case "POST containers/:ref/exec":
@@ -132,11 +154,27 @@ function answer(
     case "POST containers/:ref/wait":
       return holdContainerWait(daemon, res);
     case "GET networks/:ref":
-      return reference === "bridge" || reference === BRIDGE_NETWORK.Id ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} }) : reply(res, 404, { message: "network not found" });
+      return reference === "bridge" || reference === BRIDGE_NETWORK.Id
+        ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} })
+        : reply(res, 404, { message: "network not found" });
     case "DELETE networks/:ref":
       return reply(res, 204, "");
+    case "POST volumes/:ref":
+      return reference === "create"
+        ? createVolume(volumes, res, body)
+        : reply(res, 404, { message: "page not found" });
+    case "GET volumes/:ref": {
+      const name = decodeURIComponent(reference);
+      return volumes.has(name)
+        ? reply(res, 200, { Name: name, Driver: "local", Labels: {} })
+        : reply(res, 404, { message: "no such volume" });
+    }
     case "DELETE volumes/:ref":
-      return reply(res, daemon.volumeRemoveStatus, daemon.volumeRemoveStatus === 204 ? "" : { message: "volume is in use" });
+      return reply(
+        res,
+        daemon.volumeRemoveStatus,
+        daemon.volumeRemoveStatus === 204 ? "" : { message: "volume is in use" },
+      );
     default:
       return reply(res, 404, { message: "page not found" });
   }
@@ -149,20 +187,51 @@ function holdContainerWait(daemon: FakeDockerDaemon, res: ServerResponse): void 
 }
 
 function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse): void {
-  if (daemon.createStatus !== 201) return reply(res, daemon.createStatus, { message: "create failed" });
+  if (daemon.createStatus !== 201)
+    return reply(res, daemon.createStatus, { message: "create failed" });
   const id = randomBytes(32).toString("hex");
   daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
   reply(res, 201, { Id: id, Warnings: [] });
 }
 
-function createExec(execs: Map<string, FakeExec>, container: FakeContainer | undefined, res: ServerResponse): void {
+/** Creates a volume from the reviewed create body; Docker names an unnamed volume itself. */
+function createVolume(volumes: Set<string>, res: ServerResponse, body: string): void {
+  const request = requestBody(body);
+  const name =
+    typeof request["Name"] === "string" && request["Name"] !== ""
+      ? request["Name"]
+      : randomBytes(16).toString("hex");
+  volumes.add(name);
+  reply(res, 201, { Name: name, Labels: request["Labels"] ?? {} });
+}
+
+function requestBody(body: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function createExec(
+  execs: Map<string, FakeExec>,
+  container: FakeContainer | undefined,
+  res: ServerResponse,
+): void {
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   const id = randomBytes(32).toString("hex");
   execs.set(id, { id, containerId: container.id });
   reply(res, 201, { Id: id });
 }
 
-function removeContainer(containers: Map<string, FakeContainer>, container: FakeContainer | undefined, res: ServerResponse): void {
+function removeContainer(
+  containers: Map<string, FakeContainer>,
+  container: FakeContainer | undefined,
+  res: ServerResponse,
+): void {
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   containers.delete(container.id);
   containers.delete(container.name);
@@ -170,12 +239,29 @@ function removeContainer(containers: Map<string, FakeContainer>, container: Fake
 }
 
 function listRow(container: FakeContainer): Record<string, unknown> {
-  return { Id: container.id, Names: [`/${container.name}`], Image: "alpine", State: "running", Status: "Up", Ports: [], Mounts: [{ Source: "/secret" }] };
+  return {
+    Id: container.id,
+    Names: [`/${container.name}`],
+    Image: "alpine",
+    State: "running",
+    Status: "Up",
+    Ports: [],
+    Mounts: [{ Source: "/secret" }],
+  };
 }
 
-function reply(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+function reply(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
   const text = typeof body === "string" ? body : JSON.stringify(body);
-  res.writeHead(status, { "Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(text)), ...headers });
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Content-Length": String(Buffer.byteLength(text)),
+    ...headers,
+  });
   res.end(text);
 }
 

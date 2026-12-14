@@ -17,8 +17,15 @@ import {
   startDockerDaemonProxy,
   type DockerDaemonProxy,
 } from "../../../src/runtime-security/docker-access/docker-daemon-proxy.ts";
-import { parseContainerId, type ContainerId } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
-import { unixSocketPath, type UnixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
+import {
+  parseContainerId,
+  type ContainerId,
+} from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+import {
+  unixSocketPath,
+  type UnixSocketPath,
+} from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
+import { parseVolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
@@ -59,7 +66,9 @@ async function startFixture(t: TestContext): Promise<ProxyFixture> {
   const daemon = await startFakeDockerDaemon(directory);
   daemon.addContainer("other-db", OTHER_CONTAINER_ID);
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
-  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+    agentIdFrom("agent-1"),
+  );
   const proxy = await startDockerDaemonProxy({
     socketPath: proxySocketPathIn(directory),
     daemon: daemonClientFor(daemon),
@@ -73,17 +82,33 @@ async function startFixture(t: TestContext): Promise<ProxyFixture> {
   return { daemon, proxy, resources };
 }
 
-function send(fixture: ProxyFixture, method: string, path: string, body?: string): Promise<ProxyReply> {
+function send(
+  fixture: ProxyFixture,
+  method: string,
+  path: string,
+  body?: string,
+): Promise<ProxyReply> {
   return new Promise((resolve, reject) => {
-    const headers = body === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) };
-    const req = request({ socketPath: fixture.proxy.socketPath, method, path, headers, agent: false }, (res) => {
-      const chunks: Buffer[] = [];
-      res.on("data", (chunk: Buffer) => chunks.push(chunk));
-      res.on("end", () => {
-        const text = Buffer.concat(chunks).toString("utf8");
-        resolve({ status: res.statusCode ?? 0, headers: res.headers, text, json: text === "" ? null : (JSON.parse(text) as unknown) });
-      });
-    });
+    const headers =
+      body === undefined
+        ? {}
+        : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) };
+    const req = request(
+      { socketPath: fixture.proxy.socketPath, method, path, headers, agent: false },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk: Buffer) => chunks.push(chunk));
+        res.on("end", () => {
+          const text = Buffer.concat(chunks).toString("utf8");
+          resolve({
+            status: res.statusCode ?? 0,
+            headers: res.headers,
+            text,
+            json: text === "" ? null : (JSON.parse(text) as unknown),
+          });
+        });
+      },
+    );
     req.on("error", reject);
     req.end(body);
   });
@@ -94,7 +119,12 @@ function messageOf(reply: ProxyReply): string {
 }
 
 async function createAgentContainer(fixture: ProxyFixture, name: string): Promise<ContainerId> {
-  const reply = await send(fixture, "POST", `/v1.56/containers/create?name=${name}`, '{"Image":"alpine","Cmd":["sleep","60"]}');
+  const reply = await send(
+    fixture,
+    "POST",
+    `/v1.56/containers/create?name=${name}`,
+    '{"Image":"alpine","Cmd":["sleep","60"]}',
+  );
   assert.equal(reply.status, 201, reply.text);
   const id = parseContainerId((reply.json as { Id: string }).Id);
   assert.ok(id !== null);
@@ -141,7 +171,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 
 test("a refused container create never reaches the Docker daemon", async (t) => {
   const fixture = await startFixture(t);
-  const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Privileged":true}}');
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/create",
+    '{"Image":"alpine","HostConfig":{"Privileged":true}}',
+  );
   assert.equal(reply.status, 403);
   assert.match(messageOf(reply), /^nono-paseo: Privileged must be empty/);
   assert.deepEqual(fixture.daemon.forwarded, []);
@@ -150,7 +185,9 @@ test("a refused container create never reaches the Docker daemon", async (t) => 
 test("an allowed container create reaches the daemon with the owner label and becomes the agent's container", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");
-  const forwarded = JSON.parse(fixture.daemon.forwarded[0]?.body ?? "{}") as { Labels: Record<string, string> };
+  const forwarded = JSON.parse(fixture.daemon.forwarded[0]?.body ?? "{}") as {
+    Labels: Record<string, string>;
+  };
   assert.equal(forwarded.Labels["nono-paseo.agent"], "agent-1");
   assert.equal(fixture.resources.hasContainer(id), true);
 });
@@ -173,11 +210,20 @@ test("every request on one connection is checked", async (t) => {
   const fixture = await startFixture(t);
   const socket = await openRawConnection(fixture);
   socket.write(rawRequest("GET", "/v1.56/containers/json"));
-  socket.write(rawRequest("POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Privileged":true}}'));
+  socket.write(
+    rawRequest(
+      "POST",
+      "/v1.56/containers/create",
+      '{"Image":"alpine","HostConfig":{"Privileged":true}}',
+    ),
+  );
   const text = await textUntil(socket, (received) => received.includes("403 Forbidden"));
   socket.destroy();
   assert.match(text, /^HTTP\/1\.1 200 OK/);
-  assert.deepEqual(fixture.daemon.forwarded.map((entry) => entry.path), ["/v1.56/containers/json"]);
+  assert.deepEqual(
+    fixture.daemon.forwarded.map((entry) => entry.path),
+    ["/v1.56/containers/json"],
+  );
 });
 
 test("a malformed request body is rejected before it reaches the daemon", async (t) => {
@@ -205,7 +251,10 @@ test("an unreachable Docker daemon is reported with its socket path", async (t) 
   await fixture.daemon.close();
   const reply = await send(fixture, "GET", "/_ping");
   assert.equal(reply.status, 502);
-  assert.equal(messageOf(reply), `nono-paseo: Docker daemon unreachable at ${fixture.daemon.socketPath}`);
+  assert.equal(
+    messageOf(reply),
+    `nono-paseo: Docker daemon unreachable at ${fixture.daemon.socketPath}`,
+  );
 });
 
 test("the advertised API version never exceeds the reviewed version and only the legacy builder is offered", async (t) => {
@@ -214,10 +263,13 @@ test("the advertised API version never exceeds the reviewed version and only the
   const ping = await send(fixture, "HEAD", "/_ping");
   assert.equal(ping.headers["api-version"], "1.56");
   assert.equal(ping.headers["builder-version"], "1");
-  assert.equal(((await send(fixture, "GET", "/version")).json as { ApiVersion: string }).ApiVersion, "1.56");
+  assert.equal(
+    ((await send(fixture, "GET", "/version")).json as { ApiVersion: string }).ApiVersion,
+    "1.56",
+  );
 });
 
-test("a request without a version is forwarded at the daemon's version when that is older", async (t) => {
+test("an unversioned request is forwarded at the older version the daemon reports from its /_ping Api-Version header", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.apiVersion = "1.50";
   await send(fixture, "GET", "/containers/json");
@@ -227,9 +279,18 @@ test("a request without a version is forwarded at the daemon's version when that
 test("a container listing shows other containers only by name, image, and state", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");
-  const rows = (await send(fixture, "GET", "/v1.56/containers/json?all=1")).json as Array<Record<string, unknown>>;
+  const rows = (await send(fixture, "GET", "/v1.56/containers/json?all=1")).json as Array<
+    Record<string, unknown>
+  >;
   const otherRow = rows.find((row) => row["Id"] === OTHER_CONTAINER_ID) ?? {};
-  assert.deepEqual(Object.keys(otherRow).sort(), ["Id", "Image", "Names", "Ports", "State", "Status"]);
+  assert.deepEqual(Object.keys(otherRow).sort(), [
+    "Id",
+    "Image",
+    "Names",
+    "Ports",
+    "State",
+    "Status",
+  ]);
   assert.ok("Mounts" in (rows.find((row) => row["Id"] === id) ?? {}));
 });
 
@@ -243,21 +304,71 @@ test("removing the agent's container forgets it", async (t) => {
 test("a container create the daemon rejects adds nothing", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.createStatus = 500;
-  const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":"alpine","HostConfig":{"Binds":["/data"]}}');
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/create",
+    '{"Image":"alpine","HostConfig":{"Binds":["/data"]}}',
+  );
   assert.equal(reply.status, 500);
   assert.deepEqual([fixture.resources.containers(), fixture.resources.volumes()], [[], []]);
+});
+
+test("[volume-create] a volume the daemon already has is refused and never created", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.addVolume("taken");
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/volumes/create",
+    '{"Name":"taken","Driver":"local"}',
+  );
+  assert.equal(reply.status, 403);
+  assert.equal(messageOf(reply), 'nono-paseo: volume "taken" already exists');
+  assert.deepEqual(fixture.daemon.forwarded, []);
+});
+
+test("[volume-create] a new volume is created and then usable by the agent", async (t) => {
+  const fixture = await startFixture(t);
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/volumes/create",
+    '{"Name":"new-data","Driver":"local"}',
+  );
+  assert.equal(reply.status, 201, reply.text);
+  const name = parseVolumeName("new-data");
+  assert.ok(name !== null);
+  assert.equal(fixture.resources.hasVolume(name), true);
+  assert.equal((await send(fixture, "GET", "/v1.56/volumes/new-data")).status, 200);
+  assert.equal(fixture.daemon.forwarded.at(-1)?.path, "/v1.56/volumes/new-data");
 });
 
 test("a command in the agent's container streams both ways once it is allowed", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");
-  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}');
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}',
+  );
   const execId = (exec.json as { Id: string }).Id;
   const socket = await openRawConnection(fixture);
-  socket.write(rawRequest("POST", `/v1.56/exec/${execId}/start`, '{"Detach":false,"Tty":false}', UPGRADE_HEADERS));
+  socket.write(
+    rawRequest(
+      "POST",
+      `/v1.56/exec/${execId}/start`,
+      '{"Detach":false,"Tty":false}',
+      UPGRADE_HEADERS,
+    ),
+  );
   assert.match(await textUntil(socket, (text) => text.includes("\r\n\r\n")), /^HTTP\/1\.1 101/);
   socket.write("hello from the agent");
-  assert.match(await textUntil(socket, (text) => text.includes("hello from the agent")), /hello from the agent/);
+  assert.match(
+    await textUntil(socket, (text) => text.includes("hello from the agent")),
+    /hello from the agent/,
+  );
   socket.destroy();
   assert.equal(fixture.daemon.upgrades.length, 1);
 });
@@ -268,7 +379,9 @@ test("an exec instance created before the plugin restarted can still be started"
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
   const socketPath = proxySocketPathIn(directory);
   const startProxy = async (): Promise<ProxyFixture> => {
-    const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
+    const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+      agentIdFrom("agent-1"),
+    );
     const proxy = await startDockerDaemonProxy({
       socketPath,
       daemon: daemonClientFor(daemon),
@@ -279,7 +392,12 @@ test("an exec instance created before the plugin restarted can still be started"
   };
   const first = await startProxy();
   await createAgentContainer(first, "web");
-  const exec = await send(first, "POST", "/v1.56/containers/web/exec", '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}');
+  const exec = await send(
+    first,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}',
+  );
   const execId = (exec.json as { Id: string }).Id;
   await first.proxy.close();
   const restarted = await startProxy();
@@ -288,10 +406,20 @@ test("an exec instance created before the plugin restarted can still be started"
     await daemon.close();
   });
   const socket = await openRawConnection(restarted);
-  socket.write(rawRequest("POST", `/v1.56/exec/${execId}/start`, '{"Detach":false,"Tty":false}', UPGRADE_HEADERS));
+  socket.write(
+    rawRequest(
+      "POST",
+      `/v1.56/exec/${execId}/start`,
+      '{"Detach":false,"Tty":false}',
+      UPGRADE_HEADERS,
+    ),
+  );
   assert.match(await textUntil(socket, (text) => text.includes("\r\n\r\n")), /^HTTP\/1\.1 101/);
   socket.write("hello after restart");
-  assert.match(await textUntil(socket, (text) => text.includes("hello after restart")), /hello after restart/);
+  assert.match(
+    await textUntil(socket, (text) => text.includes("hello after restart")),
+    /hello after restart/,
+  );
   socket.destroy();
   assert.equal(daemon.upgrades.length, 1);
 });
@@ -299,7 +427,12 @@ test("an exec instance created before the plugin restarted can still be started"
 test("an upgrade body delivered with the headers is checked before the upgrade", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");
-  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["true"],"AttachStdout":true}');
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["true"],"AttachStdout":true}',
+  );
   const execId = (exec.json as { Id: string }).Id;
   const socket = await openRawConnection(fixture);
   // Without Content-Length, Node delivers these body bytes in the upgrade request's `head`
@@ -317,7 +450,12 @@ test("an upgrade body delivered with the headers is checked before the upgrade",
 test("upgrade stream bytes sent past the body are forwarded after the upgrade", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");
-  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}');
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}',
+  );
   const execId = (exec.json as { Id: string }).Id;
   const body = '{"Detach":false,"Tty":false}';
   const socket = await openRawConnection(fixture);
@@ -335,7 +473,12 @@ test("upgrade stream bytes sent past the body are forwarded after the upgrade", 
 test("an upgrade body over the strict-JSON limit is refused before the upgrade", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");
-  const exec = await send(fixture, "POST", "/v1.56/containers/web/exec", '{"Cmd":["true"],"AttachStdout":true}');
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["true"],"AttachStdout":true}',
+  );
   const execId = (exec.json as { Id: string }).Id;
   const socket = await openRawConnection(fixture);
   socket.write(
@@ -373,7 +516,9 @@ test("a wait reply's headers reach the client before the daemon sends its body",
 test("a stream into another container is refused before anything is piped", async (t) => {
   const fixture = await startFixture(t);
   const socket = await openRawConnection(fixture);
-  socket.write(rawRequest("POST", "/v1.56/containers/other-db/attach?stream=1&stdin=1", "", UPGRADE_HEADERS));
+  socket.write(
+    rawRequest("POST", "/v1.56/containers/other-db/attach?stream=1&stdin=1", "", UPGRADE_HEADERS),
+  );
   const text = await textUntil(socket, (received) => received.includes("}"));
   socket.destroy();
   assert.match(text, /^HTTP\/1\.1 403/);
@@ -386,10 +531,14 @@ test("starting the proxy replaces a stale socket file and makes the socket priva
   const socketPath = join(directory, "agent.sock");
   await writeFile(socketPath, "stale");
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
-  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(agentIdFrom("agent-1"));
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+    agentIdFrom("agent-1"),
+  );
   const proxy = await startDockerDaemonProxy({
     socketPath: unixSocketPath(socketPath, "Docker daemon proxy socket"),
-    daemon: createDockerDaemonClient(unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket")),
+    daemon: createDockerDaemonClient(
+      unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket"),
+    ),
     objects: resources,
     logger: { warn: () => undefined },
   });
