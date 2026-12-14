@@ -1,4 +1,5 @@
 import type { DockerRoutePolicy } from "./docker-route-policy.ts";
+import { containerCreatePolicy } from "./route-policies/container-create/container-create-policy.ts";
 import { containerOperationRoutePolicies } from "./route-policies/container-operation-route-policies.ts";
 import { daemonRoutePolicies } from "./route-policies/daemon-route-policies.ts";
 import { execRoutePolicies } from "./route-policies/exec-route-policies.ts";
@@ -16,5 +17,6 @@ export const dockerRoutePolicies: readonly DockerRoutePolicy[] = [
   ...volumeRoutePolicies,
   ...networkRoutePolicies,
   ...containerOperationRoutePolicies,
+  containerCreatePolicy,
   ...execRoutePolicies,
 ];
