@@ -1,7 +1,12 @@
 import type { DockerRoutePolicy } from "./docker-route-policy.ts";
+import { daemonRoutePolicies } from "./route-policies/daemon-route-policies.ts";
+import { imageRoutePolicies } from "./route-policies/image-route-policies.ts";
 
 /**
- * The registry of every reviewed Docker route policy. It stays empty until the route-policy tasks
- * add their arrays; the request policy is default-deny until then.
+ * The registry of every reviewed Docker route policy. The request policy is default-deny, so a
+ * route is allowed only when it appears here.
  */
-export const dockerRoutePolicies: readonly DockerRoutePolicy[] = [];
+export const dockerRoutePolicies: readonly DockerRoutePolicy[] = [
+  ...daemonRoutePolicies,
+  ...imageRoutePolicies,
+];
