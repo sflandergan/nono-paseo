@@ -396,6 +396,47 @@ test("[container-create] a mount of another agent's volume is denied", () => {
   });
 });
 
+test("[container-create] a tmpfs mount option that is not listed is refused", () => {
+  assertDenies(decideCreate(withHostConfig({ Tmpfs: { "/scratch": "rw,bind" } })), {
+    status: "forbidden",
+    reason: 'tmpfs option "bind" is not allowed',
+  });
+  const mount = {
+    Type: "tmpfs",
+    Target: "/scratch",
+    TmpfsOptions: { Options: [["rbind"]] },
+  };
+  assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
+    status: "forbidden",
+    reason: 'tmpfs option "rbind" is not allowed',
+  });
+});
+
+test("[container-create] listed tmpfs options are forwarded", () => {
+  const hostConfig = {
+    Tmpfs: { "/scratch": "rw,noexec,size=64m", "/empty": "" },
+    Mounts: [
+      {
+        Type: "tmpfs",
+        Target: "/cache",
+        TmpfsOptions: { Options: [["noexec"], ["mode", "1770"]] },
+      },
+    ],
+  };
+  assertAllowsForwarding(decideCreate(withHostConfig(hostConfig)), {
+    path: "/v1.56/containers/create",
+    query: "name=work",
+    body: minimalBody({ HostConfig: hostConfig }),
+  });
+});
+
+test("[container-create] a relative tmpfs target is refused", () => {
+  assertDenies(decideCreate(withHostConfig({ Tmpfs: { scratch: "rw" } })), {
+    status: "forbidden",
+    reason: 'tmpfs target "scratch" must be an absolute container path',
+  });
+});
+
 test("[container-create] a tmpfs mount with a Source is denied", () => {
   const mount = { Type: "tmpfs", Source: "agent-data", Target: "/scratch" };
   assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {

@@ -10,6 +10,7 @@ import { agentContainerReference } from "../../docker-object-field-policies.ts";
 import { resourceLimitFields } from "../../resource-limit-fields.ts";
 import { bindsField, mountsField } from "./mount-fields.ts";
 import { containerNamespaceMode, networkMode } from "./network-mode-fields.ts";
+import { tmpfsField } from "./tmpfs-fields.ts";
 
 /**
  * The reviewed `HostConfig` fields of a container create body: resource limits, the agent's volumes
@@ -51,7 +52,7 @@ export const hostConfigFields: DockerFieldPolicies = {
   ReadonlyRootfs: unrestricted,
   SecurityOpt: listOf(oneOf(["no-new-privileges", "no-new-privileges:true"])),
   StorageOpt: mustBeEmpty,
-  Tmpfs: unrestricted,
+  Tmpfs: tmpfsField,
   UTSMode: oneOf([""]),
   UsernsMode: oneOf([""]),
   ShmSize: unrestricted,

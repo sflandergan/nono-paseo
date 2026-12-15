@@ -10,6 +10,7 @@ import {
 } from "../../docker-field-policies.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../../docker-field-policy.ts";
 import { deny } from "../../docker-policy-decision.ts";
+import { tmpfsOptionsField } from "./tmpfs-fields.ts";
 
 /**
  * The `Binds`, `Volumes`, and `Mounts` field policies of a container create body: the agent's named
@@ -35,7 +36,7 @@ const mountFields: DockerFieldPolicies = {
   TmpfsOptions: nestedFields({
     SizeBytes: unrestricted,
     Mode: unrestricted,
-    Options: unrestricted,
+    Options: tmpfsOptionsField,
   }),
   BindOptions: mustBeEmpty,
   ImageOptions: mustBeEmpty,
