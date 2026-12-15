@@ -1,5 +1,5 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { isCoveredOpening } from "../covered-provider.ts";
+import { isSupportedProvider } from "../supported-provider.ts";
 import type { UnixSocketPath } from "../docker-access/unix-socket-path.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { resolveGitReadDirectories } from "./git-directory.ts";
@@ -7,7 +7,7 @@ import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
 
-/** Optional additions a covered opening may carry. */
+/** Optional additions an opening of a supported provider may carry. */
 export interface ApplyProfileOptions {
   /**
    * The agent's Docker daemon proxy socket, when Docker access is listening for this agent.
@@ -20,7 +20,7 @@ export interface ApplyProfileOptions {
 /**
  * Applies nono's official OpenCode profile to an `agent.open.before` request.
  *
- * Only openings of the covered provider are changed. The workspace attached to the request
+ * Only openings of a supported provider are changed. The workspace attached to the request
  * supplies the filesystem scope, or the requested directory does when the agent has no
  * workspace. The OpenCode runtime directory is resolved beneath the trusted Paseo home directory
  * and added as a read-only launch grant. A linked worktree's git directory and git common
@@ -38,7 +38,7 @@ export async function applyProfile(
   context: PluginHookContext,
   options: ApplyProfileOptions = {},
 ): Promise<PluginSessionOpenRequest> {
-  if (!isCoveredOpening(request)) {
+  if (!isSupportedProvider(request)) {
     return request;
   }
 

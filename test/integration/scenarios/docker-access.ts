@@ -44,10 +44,10 @@ function assertDockerRefused(call: ToolCallResult | undefined, label: string): v
 }
 
 /**
- * A covered agent runs containers and uses its own network and volume through its Docker daemon
- * proxy; host bind mounts, privileged mode, and exec into a container the harness started are
- * refused; the agent's container survives a reopen; archiving the agent removes its container,
- * network, and volume. Runs on its own agent and archives it.
+ * An agent of a supported provider runs containers and uses its own network and volume through its
+ * Docker daemon proxy; host bind mounts, privileged mode, and exec into a container the harness
+ * started are refused; the agent's container survives a reopen; archiving the agent removes its
+ * container, network, and volume. Runs on its own agent and archives it.
  */
 export async function scenarioDockerAccess(
   t: TestContext,

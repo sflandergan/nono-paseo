@@ -29,7 +29,9 @@ export function createDockerDaemonSocket(
       if (endpoint.available) return endpoint.socketPath;
       if (!reportedUnavailable) {
         reportedUnavailable = true;
-        logger.warn(`nono-paseo: ${endpoint.reason}; covered agents open without Docker access`);
+        logger.warn(
+          `nono-paseo: ${endpoint.reason}; agents of a supported provider open without Docker access`,
+        );
       }
       return null;
     },

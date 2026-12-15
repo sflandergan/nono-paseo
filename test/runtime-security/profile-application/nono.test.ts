@@ -517,7 +517,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
   }
 });
 
-test("a missing official pack is pulled and rechecked before the covered launch", async () => {
+test("a missing official pack is pulled and rechecked before the launch of a supported provider", async () => {
   const fixture = await createAutoPullFixture();
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
@@ -596,7 +596,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
   }
 });
 
-test("concurrent covered openings share one automatic pack pull", async () => {
+test("concurrent openings of a supported provider share one automatic pack pull", async () => {
   const fixture = await createAutoPullFixture({ pullSleepMilliseconds: 1000 });
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");

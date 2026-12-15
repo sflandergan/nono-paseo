@@ -12,8 +12,9 @@ import {
 } from "../support/opencode-server-processes.ts";
 
 /**
- * Removes the official pack and proves the first covered launch pulls it automatically and still
- * starts the dedicated server under nono, then restores the pack version installed before removal.
+ * Removes the official pack and proves the first launch of a supported provider pulls it
+ * automatically and still starts the dedicated server under nono, then restores the pack version
+ * installed before removal.
  */
 export async function scenarioMissingNonoPack(
   t: TestContext,
@@ -40,7 +41,11 @@ export async function scenarioMissingNonoPack(
       "nolabs-ai/opencode",
       "--json",
     ]);
-    assert.notEqual(beforePull.exitCode, 0, "the pack was not removed before the covered launch");
+    assert.notEqual(
+      beforePull.exitCode,
+      0,
+      "the pack was not removed before the launch of a supported provider",
+    );
 
     const bootstrapped = await withTimeout(
       createAgent(environment, "auto-pulled-pack", "automatic pack pull"),
@@ -81,7 +86,7 @@ async function assertAutomaticPullLaunch(
   assert.match(nono.cmd, /--profile nolabs-ai\/opencode/);
   assert.ok(
     await isPackInstalled(environment.container),
-    "a covered launch succeeded without restoring the official pack",
+    "a launch of a supported provider succeeded without restoring the official pack",
   );
   t.diagnostic(
     `automatic pack pull: ${JSON.stringify({

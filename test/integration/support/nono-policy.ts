@@ -123,7 +123,10 @@ export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAsset
   assert.equal(probe.runtimeDirectory, OPENCODE_RUNTIME_DIRECTORY);
 }
 
-/** Runs a trusted-driver nono probe with the same profile and write grants as the covered launch. */
+/**
+ * Runs a trusted-driver nono probe with the same profile and write grants as a launch of a
+ * supported provider.
+ */
 export function runNonoProbe(
   container: StartedTestContainer,
   trailing: readonly string[],

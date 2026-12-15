@@ -47,13 +47,13 @@ type ProfileInspection =
   | { readonly status: "missing" }
   | { readonly status: "unusable"; readonly error: Error };
 
-/** One pull in progress, shared by concurrent covered openings. */
+/** One pull in progress, shared by concurrent openings of a supported provider. */
 let packPull: Promise<void> | undefined;
 
 /**
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
  *
- * The nono executable is discovered on the daemon `PATH` and canonicalized. The installed
+ * The nono executable is found on the daemon `PATH` and canonicalized. The installed
  * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing,
  * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The

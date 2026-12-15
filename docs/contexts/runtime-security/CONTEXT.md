@@ -31,6 +31,10 @@ and configuration shared by every worktree.
 The coding-agent runtime that manages model interaction and tool execution, such as OpenCode,
 Codex, or Claude Code.
 
+**Supported provider**:
+A Paseo agent provider whose launches this plugin sandboxes with nono; currently only OpenCode.
+_Avoid_: Covered provider, covered opening
+
 **Sandbox**:
 An OS-enforced capability boundary around a launched process and its descendants.
 _Avoid_: Workspace isolation when only harness execution is restricted

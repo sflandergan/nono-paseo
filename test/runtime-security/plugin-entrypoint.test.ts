@@ -193,7 +193,7 @@ async function captureWarnings<T>(
   }
 }
 
-test("a covered launch gains the Docker socket grant and environment together", async (t) => {
+test("a launch of a supported provider gains the Docker socket grant and environment together", async (t) => {
   const fixture = await createFixture(t);
   const installed = installContribution(t);
   const result = await openThroughContribution(fixture, installed);
@@ -211,7 +211,7 @@ test("a covered launch gains the Docker socket grant and environment together", 
   await installed.cleanup();
 });
 
-test("a covered launch without a usable Docker daemon is unchanged and the reason is reported once", async (t) => {
+test("a launch of a supported provider without a usable Docker daemon is unchanged and the reason is reported once", async (t) => {
   const fixture = await createFixture(t);
   const installed = installContribution(t);
   const { result, warnings } = await captureWarnings(() =>
