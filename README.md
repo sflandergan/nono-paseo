@@ -13,20 +13,20 @@ You install these host prerequisites; the plugin resolves and checks them:
 - A Docker daemon reachable at a unix socket (`DOCKER_HOST=unix://…` or `/var/run/docker.sock`).
   Optional: without a usable socket the agent still opens, just without Docker access.
 
-The official `nolabs-ai/opencode` pack does not need a separate setup step. On the first covered
-OpenCode launch where the profile is missing, the plugin runs a full
+The official `nolabs-ai/opencode` pack does not need a separate setup step. On the first launch of
+a supported provider where the profile is missing, the plugin runs a full
 `nono pull nolabs-ai/opencode` and rechecks before starting the agent. It does not update an
 already installed pack.
 
 Enabling the plugin therefore authorizes a trusted host operation: `nono pull` fetches the signed
 pack, and its installation and preparation can run hooks and add OpenCode plugin/skill wiring in
-user configuration. Review the upstream pack before the first covered launch. The decision to
-bootstrap it automatically is recorded in
+user configuration. Review the upstream pack before the first launch of a supported provider. The
+decision to bootstrap it automatically is recorded in
 [ADR 0001](docs/adr/0001-automatic-official-pack-bootstrap.md).
 
 A missing `nono` executable, a failed pull or recheck, or another unusable prerequisite refuses the
-covered launch and reports the failed check with a corrective action. The plugin never installs
-nono or OpenCode or retries unsandboxed.
+launch and reports the failed check with a corrective action. The plugin never installs nono or
+OpenCode or retries unsandboxed.
 
 ## Build and install
 
@@ -62,8 +62,9 @@ proves neither that prerequisites are usable nor that an agent launch stayed und
 
 ## Effective filesystem access
 
-For a covered opening the plugin adds this launch prefix, where `ROOT` is the canonical workspace
-scope and `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime directory:
+For an opening of a supported provider the plugin adds this launch prefix, where `ROOT` is the
+canonical workspace scope and `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime
+directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
@@ -90,7 +91,7 @@ The read-only launch grants are additive. They add no write access and do not re
 already granted by the workspace, `/tmp`, or the pack. Write denial inside the OpenCode runtime
 directory therefore holds only when that directory lies outside every write-capable grant; the
 tested ordinary layout places it outside them. The same holds for `GIT_DIRECTORY` and
-`GIT_COMMON_DIRECTORY`: they are never covered by a write grant added for git access.
+`GIT_COMMON_DIRECTORY`: they are never included in a write grant added for git access.
 
 Git write operations (`add`, `commit`, checkout, stash, …) stay denied inside the sandbox for a
 linked-worktree workspace, because its git directory and git common directory are granted
@@ -105,10 +106,11 @@ process environment remain readable by the sandboxed server.
 
 ## Docker access
 
-Covered openings always have Docker access through a per-agent Docker daemon proxy that runs inside
-the Paseo daemon process. The sandboxed agent never receives the real daemon socket: it gets a
-connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`, plus
-`DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, and `DOCKER_BUILDKIT=0`.
+Openings of supported providers always have Docker access through a per-agent Docker daemon proxy
+that runs inside the Paseo daemon process. The sandboxed agent never receives the real daemon
+socket: it gets a connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`,
+plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, and
+`DOCKER_BUILDKIT=0`.
 The Docker daemon proxy is default-deny and checks every request body, so Docker cannot widen the
 file access nono enforces:
 
@@ -146,8 +148,8 @@ Limitations:
   path.
 - Only the legacy builder is supported; BuildKit builds are refused (tracked in
   [#20](https://github.com/sflandergan/nono-paseo/issues/20)).
-- There is no per-project or per-workspace switch; Docker access is always on for covered
-  openings (tracked in [#19](https://github.com/sflandergan/nono-paseo/issues/19)).
+- There is no per-project or per-workspace switch; Docker access is always on for openings of
+  supported providers (tracked in [#19](https://github.com/sflandergan/nono-paseo/issues/19)).
 - Containers keep the sandbox's network reach, plus `host.docker.internal`, which on Docker
   Desktop also reaches services listening on the host's loopback interface; the image cache is
   shared between agents.

@@ -1,8 +1,9 @@
 # Architecture
 
-nono-paseo is a server-only Paseo plugin. It contributes agent lifecycle hooks that route covered
-OpenCode launches through nono and its official `nolabs-ai/opencode` profile, and mediate those
-agents' Docker access through a per-agent Docker daemon proxy; Paseo starts the sandboxed server.
+nono-paseo is a server-only Paseo plugin. It contributes agent lifecycle hooks that route launches
+of supported providers through nono and its official `nolabs-ai/opencode` profile, and mediate
+those agents' Docker access through a per-agent Docker daemon proxy; Paseo starts the sandboxed
+server.
 Domain vocabulary lives in the [Runtime Security
 context](contexts/runtime-security/CONTEXT.md).
 
@@ -11,24 +12,15 @@ context](contexts/runtime-security/CONTEXT.md).
 - **Paseo:** Workspaces and agent identity, provider selection, the hook, server and process
   lifecycle, plugin enable/disable.
 - **nono:** Pack download and installation, profile resolution, pack preparation, OS enforcement.
-- **nono-paseo:** Selecting covered openings; supplying the workspace scope, the OpenCode runtime
-  directory, and linked-worktree git directories (read-only); checking prerequisites; pulling the
-  missing official pack once; refusing inconsistent launches; running the per-agent Docker daemon
-  proxy and its Docker request policy; and keeping the agent Docker objects across open and
-  archive.
+- **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
+  OpenCode runtime directory, and linked-worktree git directories (read-only); checking
+  prerequisites; pulling the missing official pack once; running the per-agent Docker daemon proxy
+  and its Docker request policy.
 
 ## Hook boundary
 
-The server entrypoint registers the `agent.open.before` and `agent.archive.after` hooks and
-returns its cleanup: disabling the plugin removes its contribution, closes every Docker daemon
-proxy listener, and keeps each agent's Docker objects and the files that keep them. There is no
-close hook: an agent's proxy keeps listening until the agent is archived, so a reopen never races a
-close. On `agent.open.before` the entrypoint composes Docker access, which supplies the proxy
-socket, with profile application, which builds the launch. Profile application changes only covered
-openings, attaching the launch prefix and leaving other providers and unrelated request fields
-unchanged. Checking prerequisites runs `nono` as a short-lived host process; when the official pack
-is missing, that check includes one full `nono pull` before the launch. The plugin has no client
-runtime.
+The entrypoint registers `agent.open.before` (Docker access, then profile application) and
+`agent.archive.after` (Docker access), and its cleanup closes every Docker daemon proxy listener.
 
 ## Process and trust boundary
 

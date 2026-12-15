@@ -61,11 +61,12 @@ audits do not apply to bundled shell or browser code.
   constants and data tables; exported functions, entry points first; private helpers.
 - **Callers go above callees.** A private helper sits after the first function that uses it, so a
   reader can stop after the exported section and understand the file.
-- **Do not interleave** exported and private declarations, or two concerns, in one section.
-- **Shared helpers live in a leaf module** that no feature module imports from a sibling. Do not
-  copy a helper into a second file.
-- **Dependencies point one way:** value objects, then leaf modules, then feature modules, then the
-  entrypoint. No module imports the module that composes it, even for types.
+- **Keep a file's sections separate.** Do not mix exported and private declarations, or two
+  concerns, in one section of a file.
+- **Put a helper used by two modules in its own module.** Both modules import it from there;
+  never copy it, and never import it from one of the two modules that use it.
+- **Dependencies point one way:** value objects → shared helpers → feature modules → the
+  entrypoint. A module never imports a module that imports it, not even for types.
 - **Never mutate an argument.** Return a new value. A function whose name reads like a query must
   not change its input.
 

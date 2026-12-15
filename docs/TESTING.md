@@ -24,9 +24,7 @@ it is never a skip or a substitute run.
 
 ## Where tests live
 
-- Unit tests: `test/runtime-security/` for context-wide value objects
-- Unit tests: `test/runtime-security/profile-application/`
-- Unit tests: `test/runtime-security/docker-access/`
+- Unit tests: `test/runtime-security/`
 - Integration suite, scenarios, and fixtures: `test/integration/`
 
 ## Rules

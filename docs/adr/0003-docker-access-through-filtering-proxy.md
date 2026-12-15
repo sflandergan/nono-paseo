@@ -4,7 +4,7 @@ Status: Accepted 2026-12-12.
 
 ## Context
 
-Issue #14: sandboxed OpenCode agents cannot run Docker-based tests because nono denies the Docker
+Issue #14: sandboxed agents cannot run Docker-based tests because nono denies the Docker
 socket. Granting the socket would let any container bind-mount host paths (for example `$HOME`),
 which on Docker Desktop reach the real host filesystem through the VM's file sharing. Privileged
 containers, host namespaces, exec into other containers, and mounting the socket into a container
@@ -21,8 +21,8 @@ adds a heavy host dependency.
 ## Decision
 
 The plugin runs one in-process Docker daemon proxy per agent on a plugin-owned unix socket outside
-every sandbox grant. Covered launches receive a connect-only grant for that socket and `DOCKER_HOST`
-pointing at it; the real daemon socket is never granted. The proxy is default-deny: it parses
+every sandbox grant. Launches of supported providers receive a connect-only grant for that socket
+and `DOCKER_HOST` pointing at it; the real daemon socket is never granted. The proxy is default-deny: it parses
 bodies with exact-case keys, rejects case-variant and duplicate keys and unreviewed fields,
 forwards its own re-serialised body, refuses every host bind mount, privileged mode, added
 capabilities, devices and host namespaces, and restricts operations to agent Docker objects
