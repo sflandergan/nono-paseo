@@ -36,6 +36,12 @@ export interface FakeDockerDaemon {
   readonly heldWaits: Array<() => void>;
   /** Sends the body of every held container-wait response. */
   releaseWaits(): void;
+  /** Makes `GET /exec/{id}/json` answers wait for `releaseExecLookups()`. */
+  holdExecLookups: boolean;
+  /** Exec lookups whose answer is withheld while `holdExecLookups` is true. */
+  readonly heldExecLookups: Array<() => void>;
+  /** Answers every held exec lookup. */
+  releaseExecLookups(): void;
   /** The API version the daemon reports from `/_ping` and `/version`. */
   apiVersion: string;
   /** The status a container create answers with. */
@@ -75,6 +81,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const upgraded = new Set<Duplex>();
   let closedUpgrades = 0;
   const heldWaits: Array<() => void> = [];
+  const heldExecLookups: Array<() => void> = [];
   const server = createServer((req, res) => {
     void readText(req).then((body) => answer(daemon, containers, execs, volumes, req, res, body));
   });
@@ -91,6 +98,11 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     releaseWaits: () => {
       for (const release of heldWaits.splice(0)) release();
     },
+    holdExecLookups: false,
+    heldExecLookups,
+    releaseExecLookups: () => {
+      for (const release of heldExecLookups.splice(0)) release();
+    },
     apiVersion: "1.56",
     createStatus: 201,
     createReply: null,
@@ -105,6 +117,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     close: async () => {
       daemon.releaseWaits();
+      daemon.releaseExecLookups();
       for (const socket of upgraded) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -195,9 +208,12 @@ function answer(
       return createExec(execs, container, res);
     case "GET exec/:ref/json": {
       const exec = execs.get(decodeURIComponent(reference));
-      return exec === undefined
-        ? reply(res, 404, { message: "No such exec instance" })
-        : reply(res, 200, { ID: exec.id, ContainerID: exec.containerId });
+      if (exec === undefined) return reply(res, 404, { message: "No such exec instance" });
+      const answerExec = (): void =>
+        reply(res, 200, { ID: exec.id, ContainerID: exec.containerId });
+      if (daemon.holdExecLookups) daemon.heldExecLookups.push(answerExec);
+      else answerExec();
+      return;
     }
     case "POST containers/:ref/wait":
       return holdContainerWait(daemon, res);

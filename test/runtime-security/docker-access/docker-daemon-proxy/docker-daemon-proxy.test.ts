@@ -693,6 +693,46 @@ test("a client that resets an upgraded stream closes the daemon stream", async (
   assert.equal(uncaughtError, null);
 });
 
+test("a client that leaves while its exec start is being checked never opens a daemon stream", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}',
+  );
+  const execId = (exec.json as { Id: string }).Id;
+  fixture.daemon.holdExecLookups = true;
+  let uncaughtError: Error | null = null;
+  const onUncaught = (error: Error): void => {
+    uncaughtError = error;
+  };
+  process.once("uncaughtException", onUncaught);
+  t.after(() => process.off("uncaughtException", onUncaught));
+  const socket = await openRawConnection(fixture);
+  socket.on("error", () => undefined);
+  socket.write(
+    rawRequest(
+      "POST",
+      `/v1.56/exec/${execId}/start`,
+      '{"Detach":false,"Tty":false}',
+      UPGRADE_HEADERS,
+    ),
+  );
+  const lookupDeadline = Date.now() + 2_000;
+  while (fixture.daemon.heldExecLookups.length === 0 && Date.now() < lookupDeadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(fixture.daemon.heldExecLookups.length, 1, "the exec lookup did not arrive");
+  socket.destroy(new Error("reset"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  fixture.daemon.releaseExecLookups();
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(fixture.daemon.upgrades, []);
+  assert.equal(uncaughtError, null);
+});
+
 test("a wait reply's headers reach the client before the daemon sends its body", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");

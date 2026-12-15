@@ -35,6 +35,7 @@ export async function relayUpgradeRequest(
   head: Buffer,
   context: DockerProxyContext,
 ): Promise<void> {
+  socket.on("error", (error) => failUpgrade(socket, context, error));
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", "http://docker");
   const matched = matchDockerRoute(method, url.pathname);
@@ -43,8 +44,16 @@ export async function relayUpgradeRequest(
     return writeRawReplyForError(socket, upgradeNotAllowedReply(matched));
   }
   const body = await readUpgradeRequestBody(req, head, matched);
+  if (clientHasLeft(socket)) {
+    socket.destroy();
+    return;
+  }
   if ("kind" in body) return writeRawReplyForError(socket, body);
   const outcome = await decideRequest(matched, url.searchParams, body.text, context);
+  if (clientHasLeft(socket)) {
+    socket.destroy();
+    return;
+  }
   if (outcome.kind === "error") return writeRawReplyForError(socket, outcome);
   joinUpgradedStreams(req, socket, body.early, outcome, context);
 }
@@ -53,6 +62,11 @@ export async function relayUpgradeRequest(
 export function failUpgrade(socket: Duplex, context: DockerProxyContext, error: unknown): void {
   context.logger.warn(`nono-paseo: Docker daemon proxy stream failed: ${describeError(error)}`);
   socket.destroy();
+}
+
+/** True when the client has left: its socket is destroyed, ended, or closed. */
+function clientHasLeft(socket: Duplex): boolean {
+  return socket.destroyed || socket.closed || socket.readableEnded;
 }
 
 function writeRawReplyForError(socket: Duplex, reply: ProxyErrorReply): void {
@@ -148,7 +162,6 @@ function joinUpgradedStreams(
   const body = forwardedBodyText(forwarded.allowed.request);
   let daemonRequest: ClientRequest | null = null;
   let daemonSocket: Duplex | null = null;
-  socket.on("error", (error) => failUpgrade(socket, context, error));
   socket.on("close", () => {
     daemonRequest?.destroy();
     daemonSocket?.destroy();
