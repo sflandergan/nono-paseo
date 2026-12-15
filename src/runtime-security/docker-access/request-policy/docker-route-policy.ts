@@ -67,6 +67,11 @@ export interface DockerRoutePolicy {
   /** A parameter is allowed only if listed; `{}` allows none. */
   readonly queryParameters: DockerFieldPolicies;
   readonly requestBody: DockerRequestBody;
+  /**
+   * The route switches the connection to a raw stream (attach, exec start); only such routes accept
+   * an HTTP upgrade. Omitted: an upgrade request is denied.
+   */
+  readonly upgrade?: true;
   /** Omitted: allow the request as reviewed. */
   readonly decide?: (
     request: ReviewedDockerRequest,

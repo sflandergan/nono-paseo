@@ -66,14 +66,17 @@ export const containerOperationRoutePolicies: readonly DockerRoutePolicy[] = [
   containerOperationPolicy("container-pause", ["POST"], "/pause", []),
   containerOperationPolicy("container-unpause", ["POST"], "/unpause", []),
   containerOperationPolicy("container-wait", ["POST"], "/wait", ["condition"]),
-  containerOperationPolicy("container-attach", ["POST"], "/attach", [
-    "detachKeys",
-    "logs",
-    "stream",
-    "stdin",
-    "stdout",
-    "stderr",
-  ]),
+  {
+    ...containerOperationPolicy("container-attach", ["POST"], "/attach", [
+      "detachKeys",
+      "logs",
+      "stream",
+      "stdin",
+      "stdout",
+      "stderr",
+    ]),
+    upgrade: true,
+  },
   containerOperationPolicy("container-resize", ["POST"], "/resize", ["h", "w"]),
   containerOperationPolicy("container-rename", ["POST"], "/rename", ["name"]),
   {

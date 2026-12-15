@@ -2,6 +2,7 @@ import { chmod, mkdir, rm } from "node:fs/promises";
 import {
   createServer,
   STATUS_CODES,
+  type ClientRequest,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type OutgoingHttpHeaders,
@@ -421,6 +422,15 @@ async function handleUpgrade(
     const denied = refusal(matched);
     return writeRawReply(socket, denied.status, JSON.stringify({ message: denied.message }));
   }
+  if (matched.policy.upgrade !== true) {
+    return writeRawReply(
+      socket,
+      403,
+      JSON.stringify({
+        message: `nono-paseo: ${matched.policy.route.name} does not accept a connection upgrade`,
+      }),
+    );
+  }
   let bodyText: string | null = null;
   let early = head;
   if (matched.policy.requestBody.kind === "json") {
@@ -463,21 +473,32 @@ function pipeUpgrade(
   context: DockerProxyContext,
 ): void {
   const body = forwardedBodyText(inFlight.allowed.request);
-  const daemonRequest = context.daemon.forward({
+  let daemonRequest: ClientRequest | null = null;
+  let daemonSocket: Duplex | null = null;
+  socket.on("error", (error) => failUpgrade(socket, context, error));
+  socket.on("close", () => {
+    daemonRequest?.destroy();
+    daemonSocket?.destroy();
+  });
+  daemonRequest = context.daemon.forward({
     method: req.method ?? "GET",
     path: forwardTarget(inFlight.allowed.request),
     headers: forwardRequestHeaders(req.headers, body, { upgrade: true, streamBody: false }),
   });
   daemonRequest.on(
     "upgrade",
-    (daemonResponse: IncomingMessage, daemonSocket: Duplex, daemonHead: Buffer) => {
+    (daemonResponse: IncomingMessage, upgradedSocket: Duplex, daemonHead: Buffer) => {
+      daemonSocket = upgradedSocket;
+      upgradedSocket.on("error", (error) => {
+        failUpgrade(socket, context, error);
+        upgradedSocket.destroy();
+      });
+      upgradedSocket.on("close", () => socket.destroy());
       socket.write(rawResponseHead(daemonResponse));
       if (daemonHead.length > 0) socket.write(daemonHead);
-      if (early.length > 0) daemonSocket.write(early);
-      socket.pipe(daemonSocket);
-      daemonSocket.pipe(socket);
-      socket.on("close", () => daemonSocket.destroy());
-      daemonSocket.on("close", () => socket.destroy());
+      if (early.length > 0) upgradedSocket.write(early);
+      socket.pipe(upgradedSocket);
+      upgradedSocket.pipe(socket);
     },
   );
   daemonRequest.on("response", (daemonResponse) => {
@@ -511,9 +532,13 @@ function forwardRequestHeaders(
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined || name === "host" || HOP_BY_HOP_HEADERS.includes(name)) continue;
     if (name === "content-length" && !options.streamBody) continue;
+    if (name === "content-type" && forwardBody !== null) continue;
     forwarded[name] = value;
   }
-  if (forwardBody !== null) forwarded["content-length"] = Buffer.byteLength(forwardBody, "utf8");
+  if (forwardBody !== null) {
+    forwarded["content-length"] = Buffer.byteLength(forwardBody, "utf8");
+    forwarded["content-type"] = "application/json";
+  }
   if (options.upgrade) {
     forwarded["connection"] = "Upgrade";
     forwarded["upgrade"] = typeof headers.upgrade === "string" ? headers.upgrade : "tcp";

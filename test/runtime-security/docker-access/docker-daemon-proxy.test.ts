@@ -87,12 +87,13 @@ function send(
   method: string,
   path: string,
   body?: string,
+  contentType = "application/json",
 ): Promise<ProxyReply> {
   return new Promise((resolve, reject) => {
     const headers =
       body === undefined
         ? {}
-        : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) };
+        : { "Content-Type": contentType, "Content-Length": Buffer.byteLength(body) };
     const req = request(
       { socketPath: fixture.proxy.socketPath, method, path, headers, agent: false },
       (res) => {
@@ -190,6 +191,26 @@ test("an allowed container create reaches the daemon with the owner label and be
   };
   assert.equal(forwarded.Labels["nono-paseo.agent"], "agent-1");
   assert.equal(fixture.resources.hasContainer(id), true);
+});
+
+test("an allowed JSON body is forwarded as application/json", async (t) => {
+  const fixture = await startFixture(t);
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/create?name=web",
+    '{"Image":"alpine","Cmd":["sleep","60"]}',
+    "text/plain",
+  );
+  assert.equal(reply.status, 201, reply.text);
+  const forwarded = fixture.daemon.forwarded[0];
+  assert.equal(forwarded?.path, "/v1.56/containers/create?name=web");
+  assert.equal(forwarded?.headers["content-type"], "application/json");
+  assert.deepEqual(JSON.parse(forwarded?.body ?? "{}"), {
+    Image: "alpine",
+    Cmd: ["sleep", "60"],
+    Labels: { "nono-paseo.agent": "agent-1" },
+  });
 });
 
 test("the agent's container is forwarded by its full ID when addressed by name", async (t) => {
@@ -489,6 +510,110 @@ test("an upgrade body over the strict-JSON limit is refused before the upgrade",
   socket.destroy();
   assert.match(text, /^HTTP\/1\.1 400/);
   assert.deepEqual(fixture.daemon.upgrades, []);
+});
+
+test("an upgrade request to a route that does not switch protocols is refused before the daemon", async (t) => {
+  const fixture = await startFixture(t);
+  const socket = await openRawConnection(fixture);
+  socket.write(rawRequest("GET", "/v1.56/containers/json", "", UPGRADE_HEADERS));
+  const text = await withTimeout(
+    textUntil(socket, (received) => received.endsWith("}")),
+    2_000,
+    "the refused upgrade reply",
+  );
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 403/);
+  const body = JSON.parse(text.slice(text.indexOf("\r\n\r\n") + 4)) as { message: string };
+  assert.equal(body.message, "nono-paseo: container-list does not accept a connection upgrade");
+  assert.deepEqual(fixture.daemon.upgrades, []);
+  assert.deepEqual(fixture.daemon.received, []);
+});
+
+test("a container create sent as an upgrade is refused and nothing is created", async (t) => {
+  const fixture = await startFixture(t);
+  const socket = await openRawConnection(fixture);
+  socket.write(
+    rawRequest(
+      "POST",
+      "/v1.56/containers/create?name=web",
+      '{"Image":"alpine","Cmd":["sleep","60"]}',
+      UPGRADE_HEADERS,
+    ),
+  );
+  const text = await withTimeout(
+    textUntil(socket, (received) => received.endsWith("}")),
+    2_000,
+    "the refused upgrade reply",
+  );
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 403/);
+  const body = JSON.parse(text.slice(text.indexOf("\r\n\r\n") + 4)) as { message: string };
+  assert.equal(body.message, "nono-paseo: container-create does not accept a connection upgrade");
+  assert.deepEqual(fixture.daemon.received, []);
+  assert.deepEqual(fixture.resources.containers(), []);
+});
+
+test("an exec start the daemon answers without upgrading is relayed with the daemon's status", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["true"],"AttachStdout":true}',
+  );
+  const execId = (exec.json as { Id: string }).Id;
+  fixture.daemon.upgradeReply = { status: 404, body: { message: "no such exec" } };
+  const socket = await openRawConnection(fixture);
+  socket.write(
+    rawRequest(
+      "POST",
+      `/v1.56/exec/${execId}/start`,
+      '{"Detach":false,"Tty":false}',
+      UPGRADE_HEADERS,
+    ),
+  );
+  const text = await textUntil(socket, (received) => received.endsWith("}"));
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 404/);
+  const body = JSON.parse(text.slice(text.indexOf("\r\n\r\n") + 4)) as { message: string };
+  assert.equal(body.message, "no such exec");
+});
+
+test("a client that resets an upgraded stream closes the daemon stream", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["cat"],"AttachStdin":true,"AttachStdout":true}',
+  );
+  const execId = (exec.json as { Id: string }).Id;
+  let uncaughtError: Error | null = null;
+  const onUncaught = (error: Error): void => {
+    uncaughtError = error;
+  };
+  process.once("uncaughtException", onUncaught);
+  t.after(() => process.off("uncaughtException", onUncaught));
+  const socket = await openRawConnection(fixture);
+  socket.write(
+    rawRequest(
+      "POST",
+      `/v1.56/exec/${execId}/start`,
+      '{"Detach":false,"Tty":false}',
+      UPGRADE_HEADERS,
+    ),
+  );
+  t.after(() => socket.destroy());
+  assert.match(await textUntil(socket, (text) => text.includes("\r\n\r\n")), /^HTTP\/1\.1 101/);
+  socket.destroy();
+  const deadline = Date.now() + 2_000;
+  while (fixture.daemon.closedUpgrades === 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(fixture.daemon.closedUpgrades, 1, "the daemon's upgraded socket did not close");
+  assert.equal(uncaughtError, null);
 });
 
 test("a wait reply's headers reach the client before the daemon sends its body", async (t) => {

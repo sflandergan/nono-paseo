@@ -1,6 +1,12 @@
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import {
+  createServer,
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 
@@ -8,6 +14,7 @@ import type { Duplex } from "node:stream";
 export interface ForwardedRequest {
   readonly method: string;
   readonly path: string;
+  readonly headers: IncomingHttpHeaders;
   readonly body: string;
 }
 
@@ -21,6 +28,10 @@ export interface FakeDockerDaemon {
   /** Every request the daemon received, versioned or not. */
   readonly received: ForwardedRequest[];
   readonly upgrades: ForwardedRequest[];
+  /** An ordinary reply to an upgrade request instead of accepting it; `null` accepts upgrades. */
+  upgradeReply: { readonly status: number; readonly body: unknown } | null;
+  /** How many sockets accepted through the daemon's `upgrade` event have closed. */
+  readonly closedUpgrades: number;
   /** Container-wait responses whose headers are sent while their bodies are held. */
   readonly heldWaits: Array<() => void>;
   /** Sends the body of every held container-wait response. */
@@ -55,6 +66,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const execs = new Map<string, FakeExec>();
   const volumes = new Set<string>();
   const upgraded = new Set<Duplex>();
+  let closedUpgrades = 0;
   const heldWaits: Array<() => void> = [];
   const server = createServer((req, res) => {
     void readText(req).then((body) => answer(daemon, containers, execs, volumes, req, res, body));
@@ -64,6 +76,10 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     forwarded: [],
     received: [],
     upgrades: [],
+    upgradeReply: null,
+    get closedUpgrades() {
+      return closedUpgrades;
+    },
     heldWaits,
     releaseWaits: () => {
       for (const release of heldWaits.splice(0)) release();
@@ -91,8 +107,22 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     daemon.upgrades.push({
       method: req.method ?? "",
       path: req.url ?? "",
+      headers: req.headers,
       body: head.toString("utf8"),
     });
+    socket.once("close", () => {
+      upgraded.delete(socket);
+      closedUpgrades += 1;
+    });
+    socket.on("end", () => socket.destroy());
+    if (daemon.upgradeReply !== null) {
+      const { status, body } = daemon.upgradeReply;
+      const text = JSON.stringify(body);
+      socket.end(
+        `HTTP/1.1 ${status} ${STATUS_CODES[status] ?? ""}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(text, "utf8")}\r\nConnection: close\r\n\r\n${text}`,
+      );
+      return;
+    }
     socket.write(
       "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
     );
@@ -115,9 +145,19 @@ function answer(
 ): void {
   const url = new URL(req.url ?? "/", "http://docker");
   const versioned = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname);
-  daemon.received.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+  daemon.received.push({
+    method: req.method ?? "",
+    path: url.pathname + url.search,
+    headers: req.headers,
+    body,
+  });
   if (versioned !== null)
-    daemon.forwarded.push({ method: req.method ?? "", path: url.pathname + url.search, body });
+    daemon.forwarded.push({
+      method: req.method ?? "",
+      path: url.pathname + url.search,
+      headers: req.headers,
+      body,
+    });
   const path = versioned === null ? url.pathname : url.pathname.slice(versioned[0].length);
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));

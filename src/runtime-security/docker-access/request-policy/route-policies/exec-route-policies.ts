@@ -50,6 +50,7 @@ export const execRoutePolicies: readonly DockerRoutePolicy[] = [
     route: { name: "exec-start", methods: ["POST"], path: "/exec/{exec}/start" },
     queryParameters: {},
     requestBody: { kind: "json", fields: execStartFields },
+    upgrade: true,
     decide: decideExecOperation,
   },
   {

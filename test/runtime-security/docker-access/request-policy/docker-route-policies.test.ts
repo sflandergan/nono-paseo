@@ -26,6 +26,18 @@ test("[registry] every route name is unique", () => {
   assert.deepEqual(duplicates, []);
 });
 
+test("[registry] only container-attach and exec-start accept an upgrade, and neither reshapes its reply", () => {
+  const upgradePolicies = dockerRoutePolicies.filter((policy) => policy.upgrade === true);
+  assert.deepEqual(
+    upgradePolicies.map((policy) => policy.route.name),
+    ["container-attach", "exec-start"],
+  );
+  for (const policy of upgradePolicies) {
+    assert.equal(policy.daemonResponse?.body, undefined);
+    assert.equal(policy.daemonResponse?.changes, undefined);
+  }
+});
+
 test("[registry] every route name prefixes at least two test titles", () => {
   const counts = testTitlePrefixCounts();
   const undertested = dockerRoutePolicies
