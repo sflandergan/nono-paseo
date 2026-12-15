@@ -195,7 +195,7 @@ export function assertAllowsForwarding(
   decision: DockerPolicyDecision,
   expected: ForwardingExpectation,
 ): Allow {
-  assert.equal(decision.outcome, "allow", JSON.stringify(decision));
+  assert.equal(decision.decision, "allow", JSON.stringify(decision));
   assert.equal(decision.request.path, expected.path);
   assert.equal(decision.request.query.toString(), expected.query ?? "");
   if (expected.body === undefined) {
@@ -214,7 +214,7 @@ export interface DenialExpectation {
 
 /** Asserts a denial with the exact status and a reason compared exactly or by pattern. */
 export function assertDenies(decision: DockerPolicyDecision, expected: DenialExpectation): Deny {
-  assert.equal(decision.outcome, "deny", JSON.stringify(decision));
+  assert.equal(decision.decision, "deny", JSON.stringify(decision));
   assert.equal(decision.status, expected.status, JSON.stringify(decision));
   if (typeof expected.reason === "string") assert.equal(decision.reason, expected.reason);
   else assert.match(decision.reason, expected.reason);

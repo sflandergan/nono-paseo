@@ -13,6 +13,7 @@ import { collectFieldReferences, forwardFields, reviewRequestFields } from "./re
 import {
   allow,
   deny,
+  isDeny,
   type Deny,
   type DockerPolicyDecision,
   type DockerRequestToForward,
@@ -26,9 +27,9 @@ import { dockerObjectReferencesInPath, matchDockerRoutePath } from "./docker-rou
 import {
   assertNoOverlappingRoutePolicies,
   type DockerRequestBody,
+  type DockerRequest,
   type DockerRouteMatch,
   type DockerRoutePolicy,
-  type ParsedDockerRequest,
   type ReviewedDockerRequest,
 } from "./docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
@@ -60,9 +61,9 @@ export function createDockerRequestPolicy(policies: readonly DockerRoutePolicy[]
       readonly bodyText: string | null;
       readonly daemonApiVersion: DockerApiVersion;
     },
-  ) => ParsedDockerRequest | Deny;
+  ) => DockerRequest | Deny;
   readonly judgeDockerRequest: (
-    request: ParsedDockerRequest,
+    request: DockerRequest,
     agent: AgentDockerObjectsSnapshot,
     dockerObjects: ResolvedDockerObjects,
   ) => DockerPolicyDecision;
@@ -104,8 +105,8 @@ function matchRouteIn(
   for (const policy of policies) {
     if (!policy.route.methods.includes(method)) continue;
     const match = matchDockerRoutePath(policy.route.path, path.segments);
-    if (match.outcome === "none") continue;
-    if (match.outcome === "malformed") return deny(match.reason, "malformed");
+    if (match.kind === "unmatched") continue;
+    if (match.kind === "malformed") return deny(match.reason, "malformed");
     return {
       policy,
       version: path.version,
@@ -127,12 +128,12 @@ function readRequestIn(
     readonly bodyText: string | null;
     readonly daemonApiVersion: DockerApiVersion;
   },
-): ParsedDockerRequest | Deny {
+): DockerRequest | Deny {
   const unreviewed = firstUnreviewedQueryParameter(matched.policy.queryParameters, request.query);
   if (unreviewed !== null) return deny(unreviewed, "forbidden");
-  const parsedBody = parseRequestBody(matched.policy.requestBody, request.bodyText);
-  if ("outcome" in parsedBody) return parsedBody;
-  const body = parsedBody.body;
+  const bodyRead = parseRequestBody(matched.policy.requestBody, request.bodyText);
+  if (isDeny(bodyRead)) return bodyRead;
+  const body = bodyRead.body;
   const references = mergeDockerObjectReferences([
     dockerObjectReferencesInPath(matched.target),
     collectFieldReferences(matched.policy.queryParameters, request.query),
@@ -153,7 +154,7 @@ function readRequestIn(
 
 function judgeRequestIn(
   policy: DockerRoutePolicy,
-  request: ParsedDockerRequest,
+  request: DockerRequest,
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {

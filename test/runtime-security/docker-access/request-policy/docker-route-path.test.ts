@@ -10,8 +10,8 @@ import { AGENT_EXEC_ID } from "./request-policy-test-support.ts";
 
 function assertMatch(
   result: DockerRoutePathMatch,
-): Extract<DockerRoutePathMatch, { outcome: "match" }> {
-  assert.equal(result.outcome, "match", JSON.stringify(result));
+): Extract<DockerRoutePathMatch, { kind: "matched" }> {
+  assert.equal(result.kind, "matched", JSON.stringify(result));
   return result;
 }
 
@@ -25,12 +25,12 @@ test("a template matches literal segments and an object placeholder", () => {
 
 test("a template does not match a different literal or segment count", () => {
   assert.equal(
-    matchDockerRoutePath("/containers/{container}/json", ["containers", "agent-db"]).outcome,
-    "none",
+    matchDockerRoutePath("/containers/{container}/json", ["containers", "agent-db"]).kind,
+    "unmatched",
   );
   assert.equal(
-    matchDockerRoutePath("/containers/{container}/json", ["networks", "agent-db", "json"]).outcome,
-    "none",
+    matchDockerRoutePath("/containers/{container}/json", ["networks", "agent-db", "json"]).kind,
+    "unmatched",
   );
 });
 
@@ -57,7 +57,7 @@ test("a malformed container reference denies the match", () => {
   assert.deepEqual(
     matchDockerRoutePath("/containers/{container}/json", ["containers", "a/b", "json"]),
     {
-      outcome: "malformed",
+      kind: "malformed",
       reason: 'container reference "a/b" is malformed',
     },
   );
@@ -65,14 +65,14 @@ test("a malformed container reference denies the match", () => {
 
 test("a malformed network reference denies the match", () => {
   assert.deepEqual(matchDockerRoutePath("/networks/{network}", ["networks", "a\\b"]), {
-    outcome: "malformed",
+    kind: "malformed",
     reason: 'network reference "a\\b" is malformed',
   });
 });
 
 test("a malformed exec ID denies the match", () => {
   assert.deepEqual(matchDockerRoutePath("/exec/{exec}/json", ["exec", "not-an-exec", "json"]), {
-    outcome: "malformed",
+    kind: "malformed",
     reason: 'exec ID "not-an-exec" is malformed',
   });
 });
@@ -84,12 +84,15 @@ test("an image placeholder spans one or more path segments and names no object",
   assert.equal(result.targetIndex, null);
   assert.equal(result.target, null);
   assert.equal(
-    matchDockerRoutePath("/images/{image...}/json", ["images", "app", "json"]).outcome,
-    "match",
+    matchDockerRoutePath("/images/{image...}/json", ["images", "app", "json"]).kind,
+    "matched",
   );
 });
 
 test("an image placeholder does not match an empty image path", () => {
-  assert.equal(matchDockerRoutePath("/images/{image...}/json", ["images", "json"]).outcome, "none");
-  assert.equal(matchDockerRoutePath("/images/{image...}", ["images"]).outcome, "none");
+  assert.equal(
+    matchDockerRoutePath("/images/{image...}/json", ["images", "json"]).kind,
+    "unmatched",
+  );
+  assert.equal(matchDockerRoutePath("/images/{image...}", ["images"]).kind, "unmatched");
 });

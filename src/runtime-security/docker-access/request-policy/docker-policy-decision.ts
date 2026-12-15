@@ -27,26 +27,34 @@ export type DenialStatus = "forbidden" | "malformed" | "not-found";
 
 /** An allowed request, as the proxy will forward it. */
 export interface Allow {
-  readonly outcome: "allow";
+  readonly decision: "allow";
   readonly request: DockerRequestToForward;
 }
 
 /** A denied request: the reported category and the reason the policy refused it. */
 export interface Deny {
-  readonly outcome: "deny";
+  readonly decision: "deny";
   readonly status: DenialStatus;
   readonly reason: string;
 }
 
-/** The Docker request policy's outcome for one request: an allow, possibly rewritten, or a denial. */
+/** The Docker request policy's decision for one request: an allow, possibly rewritten, or a denial. */
 export type DockerPolicyDecision = Allow | Deny;
+
+/**
+ * True when a policy stage's result is a denial. Every stage returns either its own result or a
+ * denial, so this guard is the check each stage result uses to tell the two apart.
+ */
+export function isDeny(value: object): value is Deny {
+  return "decision" in value && value.decision === "deny";
+}
 
 /** Allows a request as the given forward request. */
 export function allow(request: DockerRequestToForward): Allow {
-  return { outcome: "allow", request };
+  return { decision: "allow", request };
 }
 
 /** Denies a request with the reason the policy rule gives and the category the proxy reports. */
 export function deny(reason: string, status: DenialStatus): Deny {
-  return { outcome: "deny", status, reason };
+  return { decision: "deny", status, reason };
 }

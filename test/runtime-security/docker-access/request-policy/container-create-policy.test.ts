@@ -4,13 +4,16 @@ import {
   parseVolumeName,
   type VolumeName,
 } from "../../../../src/runtime-security/docker-access/volume-name.ts";
-import type { DockerPolicyDecision } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
+import {
+  isDeny,
+  type DockerPolicyDecision,
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import { dockerRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policies.ts";
 import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
-  ParsedDockerRequest,
+  DockerRequest,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import { containerCreatePolicy } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/container-create/container-create-policy.ts";
 import {
@@ -62,19 +65,16 @@ function minimalBody(fields: Record<string, unknown> = {}): Record<string, unkno
   };
 }
 
-function parseCreate(
-  bodyText: string | null,
-  options: CreateRequestOptions = {},
-): ParsedDockerRequest {
+function parseCreate(bodyText: string | null, options: CreateRequestOptions = {}): DockerRequest {
   const matched = policy.matchDockerRoute("POST", options.path ?? "/containers/create");
-  if ("outcome" in matched) assert.fail(JSON.stringify(matched));
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
+  const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(options.query ?? "name=work"),
     bodyText,
     daemonApiVersion: testApiVersion("1.56"),
   });
-  if ("outcome" in parsed) assert.fail(JSON.stringify(parsed));
-  return parsed;
+  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
+  return dockerRequest;
 }
 
 function decideCreate(
@@ -83,13 +83,15 @@ function decideCreate(
   resolved = resolvedObjects(),
 ): DockerPolicyDecision {
   const matched = policy.matchDockerRoute("POST", options.path ?? "/containers/create");
-  if ("outcome" in matched) return matched;
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) return matched;
+  const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(options.query ?? "name=work"),
     bodyText,
     daemonApiVersion: testApiVersion("1.56"),
   });
-  return "outcome" in parsed ? parsed : policy.judgeDockerRequest(parsed, snapshot(), resolved);
+  return isDeny(dockerRequest)
+    ? dockerRequest
+    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
 }
 
 function requiredVolumeName(name: string): VolumeName {
@@ -104,7 +106,7 @@ function assertAllowsCompleted(
   names: readonly string[],
   expected: { readonly path: string; readonly query?: string; readonly body: unknown },
 ): void {
-  assert.equal(decision.outcome, "allow", JSON.stringify(decision));
+  assert.equal(decision.decision, "allow", JSON.stringify(decision));
   assert.equal(decision.request.path, expected.path);
   assert.equal(decision.request.query.toString(), expected.query ?? "");
   const forwarded = decision.request.body;
@@ -122,7 +124,7 @@ function assertAllowsCompleted(
 
 function changes(
   daemonBody: unknown,
-  request: ParsedDockerRequest,
+  request: DockerRequest,
   reservedVolumeNames: readonly string[] = [],
 ): readonly AgentDockerObjectChange[] {
   const handler = containerCreatePolicy.daemonResponse?.changes;
@@ -833,7 +835,7 @@ test("[container-create] an encoded path separator in the route path is denied f
 });
 
 test("[container-create] judging a create does not change the parsed request body", () => {
-  const parsed = parseCreate(
+  const request = parseCreate(
     createBody({
       Volumes: { "/cache": {} },
       HostConfig: {
@@ -845,10 +847,10 @@ test("[container-create] judging a create does not change the parsed request bod
       },
     }),
   );
-  const before = structuredClone(parsed.body);
-  const decision = policy.judgeDockerRequest(parsed, snapshot(), resolvedObjects());
-  assert.equal(decision.outcome, "allow", JSON.stringify(decision));
-  assert.deepEqual(parsed.body, before);
+  const before = structuredClone(request.body);
+  const decision = policy.judgeDockerRequest(request, snapshot(), resolvedObjects());
+  assert.equal(decision.decision, "allow", JSON.stringify(decision));
+  assert.deepEqual(request.body, before);
 });
 
 test("[container-create] a created reply records the container and every reserved anonymous volume", () => {

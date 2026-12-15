@@ -3,12 +3,13 @@ import type { DockerAccessLogger } from "../docker-access-logger.ts";
 import type { DockerApiVersion } from "../docker-api-version.ts";
 import type { DockerApiVersionLookup, DockerDaemonClient } from "../docker-daemon-client.ts";
 import { resolveDockerObjectReferences } from "../docker-object-resolution.ts";
-import type { Allow, DockerRequestToForward } from "../request-policy/docker-policy-decision.ts";
+import {
+  isDeny,
+  type Allow,
+  type DockerRequestToForward,
+} from "../request-policy/docker-policy-decision.ts";
 import { judgeDockerRequest, readDockerRequest } from "../request-policy/docker-request-policy.ts";
-import type {
-  DockerRouteMatch,
-  ParsedDockerRequest,
-} from "../request-policy/docker-route-policy.ts";
+import type { DockerRequest, DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../request-policy/resolved-docker-objects.ts";
 import type { VolumeName } from "../volume-name.ts";
 import { deniedReply, unreachableReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
@@ -33,7 +34,7 @@ export interface ForwardedDockerRequest {
   readonly kind: "forward";
   /** The allowed request the proxy forwards; its body already carries generated volume names. */
   readonly allowed: Allow;
-  readonly request: ParsedDockerRequest;
+  readonly request: DockerRequest;
   readonly resolved: ResolvedDockerObjects;
   readonly daemonApiVersion: DockerApiVersion;
   readonly reservedVolumeNames: readonly VolumeName[];
@@ -54,19 +55,19 @@ export async function decideRequest(
     return unreachableReply(context.daemon.socketPath, context.logger, versionLookup.reason);
   }
   const daemonApiVersion = versionLookup.version;
-  const parsed = readDockerRequest(matched, { query, bodyText, daemonApiVersion });
-  if ("outcome" in parsed) return deniedReply(parsed);
-  const resolution = await resolveDockerObjectReferences(context.daemon, parsed.references);
+  const request = readDockerRequest(matched, { query, bodyText, daemonApiVersion });
+  if (isDeny(request)) return deniedReply(request);
+  const resolution = await resolveDockerObjectReferences(context.daemon, request.references);
   if (!resolution.reachable) {
     return unreachableReply(context.daemon.socketPath, context.logger, resolution.reason);
   }
-  const judged = judgeDockerRequest(parsed, context.objects.snapshot(), resolution.resolved);
-  if (judged.outcome !== "allow") return deniedReply(judged);
+  const judged = judgeDockerRequest(request, context.objects.snapshot(), resolution.resolved);
+  if (isDeny(judged)) return deniedReply(judged);
   const completed = reserveAnonymousVolumeNames(judged, context.objects);
   return {
     kind: "forward",
     allowed: completed.allowed,
-    request: parsed,
+    request,
     resolved: resolution.resolved,
     daemonApiVersion,
     reservedVolumeNames: completed.reservedVolumeNames,

@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { DockerApiVersion } from "../../../../src/runtime-security/docker-access/docker-api-version.ts";
-import type { DockerPolicyDecision } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
+import {
+  isDeny,
+  type DockerPolicyDecision,
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import type {
   DaemonResponseContext,
+  DockerRequest,
   DockerRoutePolicy,
-  ParsedDockerRequest,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { daemonRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/daemon-route-policies.ts";
@@ -29,16 +32,16 @@ interface RequestOptions {
   readonly daemonApiVersion?: DockerApiVersion;
 }
 
-function parse(request: RequestOptions): ParsedDockerRequest {
+function parse(request: RequestOptions): DockerRequest {
   const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if ("outcome" in matched) assert.fail(JSON.stringify(matched));
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
+  const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(request.query ?? ""),
     bodyText: null,
     daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
   });
-  if ("outcome" in parsed) assert.fail(JSON.stringify(parsed));
-  return parsed;
+  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
+  return dockerRequest;
 }
 
 function decide(
@@ -46,13 +49,15 @@ function decide(
   resolved: ResolvedDockerObjects = resolvedObjects(),
 ): DockerPolicyDecision {
   const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if ("outcome" in matched) return matched;
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) return matched;
+  const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(request.query ?? ""),
     bodyText: null,
     daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
   });
-  return "outcome" in parsed ? parsed : policy.judgeDockerRequest(parsed, snapshot(), resolved);
+  return isDeny(dockerRequest)
+    ? dockerRequest
+    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
 }
 
 function routePolicy(name: string): DockerRoutePolicy {
@@ -62,7 +67,7 @@ function routePolicy(name: string): DockerRoutePolicy {
 }
 
 function responseContext(
-  request: ParsedDockerRequest,
+  request: DockerRequest,
   daemonApiVersion: DockerApiVersion,
 ): DaemonResponseContext {
   return { request, dockerObjects: resolvedObjects(), daemonApiVersion, reservedVolumeNames: [] };

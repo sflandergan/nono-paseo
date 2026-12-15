@@ -4,7 +4,13 @@ import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION } from "../../docker
 import { isJsonObject, parseStrictJson } from "../../strict-json.ts";
 import { unrestricted } from "../docker-field-policy-combinators.ts";
 import type { DockerFieldPolicy } from "../docker-field-policy.ts";
-import { allow, deny, type Deny, type DockerPolicyDecision } from "../docker-policy-decision.ts";
+import {
+  allow,
+  deny,
+  isDeny,
+  type Deny,
+  type DockerPolicyDecision,
+} from "../docker-policy-decision.ts";
 import type { DockerRoutePolicy, ReviewedDockerRequest } from "../docker-route-policy.ts";
 import { OWNER_LABEL } from "../owner-label.ts";
 
@@ -15,7 +21,7 @@ import { OWNER_LABEL } from "../owner-label.ts";
 const eventFilters: DockerFieldPolicy = {
   review: (value) => {
     const client = readEventFilters(value);
-    return "outcome" in client ? client : null;
+    return isDeny(client) ? client : null;
   },
 };
 
@@ -67,7 +73,7 @@ function decideEvents(
   agent: AgentDockerObjectsSnapshot,
 ): DockerPolicyDecision {
   const client = readEventFilters(request.query.get("filters"));
-  if ("outcome" in client) return client;
+  if (isDeny(client)) return client;
   const query = new URLSearchParams(request.query);
   query.set("filters", JSON.stringify(eventFiltersLimitedToAgent(client.filters, agent.agentId)));
   return allow({ ...request.forward, query });

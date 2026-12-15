@@ -30,12 +30,12 @@ export type TargetDockerObject =
 /** A route path matched to segments, the malformed target it names, or no match at all. */
 export type DockerRoutePathMatch =
   | {
-      readonly outcome: "match";
+      readonly kind: "matched";
       readonly targetIndex: number | null;
       readonly target: TargetDockerObject | null;
     }
-  | { readonly outcome: "malformed"; readonly reason: string }
-  | { readonly outcome: "none" };
+  | { readonly kind: "malformed"; readonly reason: string }
+  | { readonly kind: "unmatched" };
 
 const IMAGE_PLACEHOLDER = "{image...}";
 
@@ -51,21 +51,21 @@ export function matchDockerRoutePath(
   const tokens = template.split("/").filter((token) => token !== "");
   const imageIndex = tokens.indexOf(IMAGE_PLACEHOLDER);
   if (imageIndex !== -1) return matchImageTemplate(tokens, segments, imageIndex);
-  if (tokens.length !== segments.length) return { outcome: "none" };
+  if (tokens.length !== segments.length) return { kind: "unmatched" };
   let targetIndex: number | null = null;
   let target: TargetDockerObject | null = null;
   for (const [index, token] of tokens.entries()) {
     const segment = segments[index] ?? "";
     const parsed = parseObjectPlaceholder(token, segment);
     if (parsed === null) {
-      if (token !== segment) return { outcome: "none" };
+      if (token !== segment) return { kind: "unmatched" };
       continue;
     }
-    if ("reason" in parsed) return { outcome: "malformed", reason: parsed.reason };
+    if ("reason" in parsed) return { kind: "malformed", reason: parsed.reason };
     targetIndex = index;
     target = parsed.target;
   }
-  return { outcome: "match", targetIndex, target };
+  return { kind: "matched", targetIndex, target };
 }
 
 /**
@@ -182,12 +182,12 @@ function matchImageTemplate(
 ): DockerRoutePathMatch {
   const prefix = tokens.slice(0, imageIndex);
   const suffix = tokens.slice(imageIndex + 1);
-  if (segments.length < prefix.length + suffix.length + 1) return { outcome: "none" };
+  if (segments.length < prefix.length + suffix.length + 1) return { kind: "unmatched" };
   const head = segments.slice(0, prefix.length);
   const tail = segments.slice(segments.length - suffix.length);
   return sameSegments(head, prefix) && sameSegments(tail, suffix)
-    ? { outcome: "match", targetIndex: null, target: null }
-    : { outcome: "none" };
+    ? { kind: "matched", targetIndex: null, target: null }
+    : { kind: "unmatched" };
 }
 
 function sameSegments(left: readonly string[], right: readonly string[]): boolean {

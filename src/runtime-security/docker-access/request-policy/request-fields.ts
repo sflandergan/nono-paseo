@@ -6,7 +6,7 @@ import {
   noDockerObjectReferences,
   type DockerObjectReferences,
 } from "./docker-object-references.ts";
-import type { DockerRoutePolicy, ParsedDockerRequest } from "./docker-route-policy.ts";
+import type { DockerRequest, DockerRoutePolicy } from "./docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
 /**
@@ -76,7 +76,7 @@ export function forwardFields(
 /** Reviews a parsed request's query parameters and any JSON body; `null` when every field is allowed. */
 export function reviewRequestFields(
   policy: DockerRoutePolicy,
-  request: ParsedDockerRequest,
+  request: DockerRequest,
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): Deny | null {

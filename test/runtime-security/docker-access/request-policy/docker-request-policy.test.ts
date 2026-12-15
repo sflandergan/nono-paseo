@@ -10,6 +10,7 @@ import {
 import {
   allow,
   deny,
+  isDeny,
   type DockerPolicyDecision,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import {
@@ -18,8 +19,8 @@ import {
   unrestricted,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy-combinators.ts";
 import type {
+  DockerRequest,
   DockerRoutePolicy,
-  ParsedDockerRequest,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import {
@@ -46,7 +47,7 @@ interface RequestOptions {
 
 interface PipelineResult {
   readonly decision: DockerPolicyDecision;
-  readonly parsed: ParsedDockerRequest | null;
+  readonly request: DockerRequest | null;
   readonly bodyBefore: Record<string, unknown> | null;
 }
 
@@ -58,15 +59,19 @@ function runPipeline(
 ): PipelineResult {
   const policy = createDockerRequestPolicy(policies);
   const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if ("outcome" in matched) return { decision: matched, parsed: null, bodyBefore: null };
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) return { decision: matched, request: null, bodyBefore: null };
+  const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(request.query ?? ""),
     bodyText: request.bodyText ?? null,
     daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
   });
-  if ("outcome" in parsed) return { decision: parsed, parsed: null, bodyBefore: null };
-  const bodyBefore = parsed.body === null ? null : structuredClone(parsed.body);
-  return { decision: policy.judgeDockerRequest(parsed, agent, resolved), parsed, bodyBefore };
+  if (isDeny(dockerRequest)) return { decision: dockerRequest, request: null, bodyBefore: null };
+  const bodyBefore = dockerRequest.body === null ? null : structuredClone(dockerRequest.body);
+  return {
+    decision: policy.judgeDockerRequest(dockerRequest, agent, resolved),
+    request: dockerRequest,
+    bodyBefore,
+  };
 }
 
 function decide(
@@ -270,7 +275,15 @@ test("[pipeline] a field policy's forward replaces the value in a new body and l
     path: "/v1.56/fake",
     body: { Value: "forwarded" },
   });
-  assert.deepEqual(result.parsed?.body, result.bodyBefore);
+  assert.deepEqual(result.request?.body, result.bodyBefore);
+});
+
+test("[pipeline] isDeny is true for a denial and false for an allow and a Docker request", () => {
+  assert.equal(isDeny(decide({ method: "POST", path: "/swarm/init" }, [fakePolicy()])), true);
+  assert.equal(isDeny(decide({ path: "/_ping" }, [fakePolicy()])), false);
+  const result = runPipeline([fakePolicy()], { path: "/_ping" });
+  assert.ok(result.request !== null);
+  assert.equal(isDeny(result.request), false);
 });
 
 test("[pipeline] an object named in the path is forwarded by its full ID and a volume keeps its name", () => {

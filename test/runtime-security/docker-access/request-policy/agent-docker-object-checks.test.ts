@@ -48,7 +48,7 @@ test("a container belonging to the agent is allowed", () => {
 test("a container belonging to another agent is denied", () => {
   const denial = denyUnlessAgentContainer(container("other-db"), snapshot(), resolvedObjects());
   assert.deepEqual(denial, {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'container "other-db" does not belong to this agent',
   });
@@ -57,7 +57,7 @@ test("a container belonging to another agent is denied", () => {
 test("a container the daemon does not know is denied as not the agent's", () => {
   const denial = denyUnlessAgentContainer(container("missing"), snapshot(), resolvedObjects());
   assert.deepEqual(denial, {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'container "missing" does not belong to this agent',
   });
@@ -70,7 +70,7 @@ test("a network belonging to the agent is allowed", () => {
 test("a network belonging to another agent is denied", () => {
   const denial = denyUnlessAgentNetwork(network("other-net"), snapshot(), resolvedObjects());
   assert.deepEqual(denial, {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'network "other-net" does not belong to this agent',
   });
@@ -93,14 +93,14 @@ test("the shared bridge and none networks are allowed where sharing is reviewed"
 
 test("the host network and another agent's network are denied where sharing is reviewed", () => {
   assert.deepEqual(denyUnlessAgentOrSharedNetwork(network("host"), snapshot(), resolvedObjects()), {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'network "host" does not belong to this agent',
   });
   assert.deepEqual(
     denyUnlessAgentOrSharedNetwork(network("other-net"), snapshot(), resolvedObjects()),
     {
-      outcome: "deny",
+      decision: "deny",
       status: "forbidden",
       reason: 'network "other-net" does not belong to this agent',
     },
@@ -109,7 +109,7 @@ test("the host network and another agent's network are denied where sharing is r
 
 test("the shared networks are not accepted by the strict network check", () => {
   assert.deepEqual(denyUnlessAgentNetwork(network("bridge"), snapshot(), resolvedObjects()), {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'network "bridge" does not belong to this agent',
   });
@@ -118,12 +118,12 @@ test("the shared networks are not accepted by the strict network check", () => {
 test("a volume belonging to the agent is allowed and any other volume is denied", () => {
   assert.equal(denyUnlessAgentVolume("agent-data", snapshot()), null);
   assert.deepEqual(denyUnlessAgentVolume("other-data", snapshot()), {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'volume "other-data" does not belong to this agent',
   });
   assert.deepEqual(denyUnlessAgentVolume("not a volume name", snapshot()), {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: 'volume "not a volume name" does not belong to this agent',
   });
@@ -136,7 +136,7 @@ test("an exec instance running in the agent's container is allowed", () => {
 test("an exec instance running in another agent's container is denied", () => {
   const denial = denyUnlessExecInAgentContainer(OTHER_EXEC_ID, snapshot(), resolvedObjects());
   assert.deepEqual(denial, {
-    outcome: "deny",
+    decision: "deny",
     status: "forbidden",
     reason: `exec instance ${OTHER_EXEC_ID} runs in a container that does not belong to this agent`,
   });
@@ -145,7 +145,7 @@ test("an exec instance running in another agent's container is denied", () => {
 test("an exec instance the daemon does not know is reported as not found", () => {
   const denial = denyUnlessExecInAgentContainer(UNKNOWN_EXEC_ID, snapshot(), resolvedObjects());
   assert.deepEqual(denial, {
-    outcome: "deny",
+    decision: "deny",
     status: "not-found",
     reason: `no such exec instance: ${UNKNOWN_EXEC_ID}`,
   });

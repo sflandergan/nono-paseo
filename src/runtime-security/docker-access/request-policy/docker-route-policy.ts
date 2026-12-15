@@ -48,7 +48,7 @@ export interface DaemonResponseHandling {
 
 /** The request and daemon answers a route's response handling may inspect. */
 export interface DaemonResponseContext {
-  readonly request: ParsedDockerRequest;
+  readonly request: DockerRequest;
   readonly dockerObjects: ResolvedDockerObjects;
   readonly daemonApiVersion: DockerApiVersion;
   /** The volume names the proxy reserved for this request. */
@@ -97,7 +97,7 @@ export interface DockerRouteMatch {
 }
 
 /** A request after the first policy stage: matched route, forward version, query, body, and references. */
-export interface ParsedDockerRequest {
+export interface DockerRequest {
   readonly routeMatch: DockerRouteMatch;
   /** The API version the request is forwarded at. */
   readonly forwardVersion: DockerApiVersion;

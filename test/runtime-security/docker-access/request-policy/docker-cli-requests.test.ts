@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerPolicyDecision } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
+import {
+  isDeny,
+  type DockerPolicyDecision,
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import { dockerRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policies.ts";
 import {
@@ -118,14 +121,16 @@ const DOCKER_CLI_REQUESTS: readonly ClientRequest[] = [
 function decideClientRequest(clientRequest: ClientRequest): DockerPolicyDecision {
   const url = new URL(clientRequest.path, "http://docker");
   const matched = policy.matchDockerRoute(clientRequest.method, url.pathname);
-  if ("outcome" in matched) assert.fail(JSON.stringify(matched));
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
+  const request = policy.readDockerRequest(matched, {
     query: url.searchParams,
     bodyText: clientRequest.body,
     daemonApiVersion: testApiVersion("1.56"),
   });
-  if ("outcome" in parsed) assert.fail(JSON.stringify(parsed));
-  return completeAnonymousVolumes(policy.judgeDockerRequest(parsed, snapshot(), resolvedObjects()));
+  if (isDeny(request)) assert.fail(JSON.stringify(request));
+  return completeAnonymousVolumes(
+    policy.judgeDockerRequest(request, snapshot(), resolvedObjects()),
+  );
 }
 
 for (const clientRequest of DOCKER_CLI_REQUESTS) {
@@ -145,7 +150,7 @@ for (const clientRequest of DOCKER_CLI_REQUESTS) {
 
 /** Reserves the anonymous volume names exactly as the Docker daemon proxy does. */
 function completeAnonymousVolumes(decision: DockerPolicyDecision): DockerPolicyDecision {
-  if (decision.outcome !== "allow") return decision;
+  if (decision.decision !== "allow") return decision;
   const body = decision.request.body;
   if (body === null || typeof body === "string") return decision;
   let index = 0;

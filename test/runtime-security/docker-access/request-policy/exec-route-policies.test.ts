@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerPolicyDecision } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
+import {
+  isDeny,
+  type DockerPolicyDecision,
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { execRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/exec-route-policies.ts";
@@ -33,13 +36,15 @@ function decide(
   resolved: ResolvedDockerObjects = resolvedObjects(),
 ): DockerPolicyDecision {
   const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if ("outcome" in matched) return matched;
-  const parsed = policy.readDockerRequest(matched, {
+  if (isDeny(matched)) return matched;
+  const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(request.query ?? ""),
     bodyText: request.bodyText ?? null,
     daemonApiVersion: testApiVersion("1.56"),
   });
-  return "outcome" in parsed ? parsed : policy.judgeDockerRequest(parsed, snapshot(), resolved);
+  return isDeny(dockerRequest)
+    ? dockerRequest
+    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
 }
 
 function forwardedQuery(query: string): string {

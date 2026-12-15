@@ -19,6 +19,8 @@ import {
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
 
+/** The nono executable lookup, profile check, and automatic official pack pull before a launch. */
+
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const usableProfileDescription = JSON.stringify({
   name: "opencode",
@@ -197,11 +199,11 @@ function buildPullScriptLines(
     options.pullSleepMilliseconds === undefined
       ? []
       : [`    sleep ${options.pullSleepMilliseconds / 1000}`];
-  const outcome =
+  const resultLines =
     options.pullResult === "fail"
       ? [`    printf '%s' '${pullError}' >&2; exit 1`]
       : [`    : > '${marker}'; exit 0`];
-  return [...sleep, ...outcome];
+  return [...sleep, ...resultLines];
 }
 
 async function readInvocations(path: string): Promise<string[][]> {

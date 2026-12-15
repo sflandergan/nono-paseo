@@ -2,6 +2,7 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { describeError } from "../../error-description.ts";
 import { collectBody } from "../docker-daemon-client.ts";
+import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import {
   matchDockerRoute,
   MAX_STRICT_JSON_BODY_BYTES,
@@ -39,7 +40,7 @@ export async function relayUpgradeRequest(
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", "http://docker");
   const matched = matchDockerRoute(method, url.pathname);
-  if ("outcome" in matched) return writeRawReplyForError(socket, deniedReply(matched));
+  if (isDeny(matched)) return writeRawReplyForError(socket, deniedReply(matched));
   if (matched.policy.upgrade !== true) {
     return writeRawReplyForError(socket, upgradeNotAllowedReply(matched));
   }
@@ -49,13 +50,13 @@ export async function relayUpgradeRequest(
     return;
   }
   if ("kind" in body) return writeRawReplyForError(socket, body);
-  const outcome = await decideRequest(matched, url.searchParams, body.text, context);
+  const forwardOrError = await decideRequest(matched, url.searchParams, body.text, context);
   if (clientHasLeft(socket)) {
     socket.destroy();
     return;
   }
-  if (outcome.kind === "error") return writeRawReplyForError(socket, outcome);
-  joinUpgradedStreams(req, socket, body.early, outcome, context);
+  if (forwardOrError.kind === "error") return writeRawReplyForError(socket, forwardOrError);
+  joinUpgradedStreams(req, socket, body.early, forwardOrError, context);
 }
 
 /** Reports a failed upgrade stream and closes the client socket. */

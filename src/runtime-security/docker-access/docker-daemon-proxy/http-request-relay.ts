@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import { collectBody, DaemonReplyTooLargeError, parseJsonOrNull } from "../docker-daemon-client.ts";
+import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import { matchDockerRoute } from "../request-policy/docker-request-policy.ts";
 import type {
   AgentDockerObjectChange,
@@ -39,17 +40,19 @@ export async function relayHttpRequest(
   const method = req.method ?? "GET";
   const url = new URL(req.url ?? "/", "http://docker");
   const matched = matchDockerRoute(method, url.pathname);
-  if ("outcome" in matched) {
+  if (isDeny(matched)) {
     req.resume();
     return sendErrorReply(res, deniedReply(matched));
   }
   const bodyKind = matched.policy.requestBody.kind;
   const body = await readRequestBody(req, bodyKind);
   if (body.oversized) return sendErrorReply(res, oversizedBodyReply());
-  const outcome = await decideRequest(matched, url.searchParams, body.text, context);
-  if (outcome.kind === "forward") return forwardRequest(req, res, outcome, bodyKind, context);
+  const forwardOrError = await decideRequest(matched, url.searchParams, body.text, context);
+  if (forwardOrError.kind === "forward") {
+    return forwardRequest(req, res, forwardOrError, bodyKind, context);
+  }
   if (bodyKind === "stream") req.resume();
-  sendErrorReply(res, outcome);
+  sendErrorReply(res, forwardOrError);
 }
 
 /** Sends the failure reply for a request whose relay failed; destroys the response after headers. */
