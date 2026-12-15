@@ -3,7 +3,7 @@ import { parseContainerId } from "../../docker-object-id.ts";
 import type { ContainerReference } from "../../docker-object-reference.ts";
 import { isJsonObject } from "../../strict-json.ts";
 import { denyUnlessAgentContainer } from "../agent-docker-object-checks.ts";
-import { unrestricted } from "../docker-field-policies.ts";
+import { unrestricted } from "../docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import { allow, deny, type DockerPolicyDecision } from "../docker-policy-decision.ts";
 import type {

@@ -1,4 +1,10 @@
-import { listOf, mustBeEmpty, nestedFields, text, unrestricted } from "./docker-field-policies.ts";
+import {
+  listOf,
+  mustBeEmpty,
+  nestedFields,
+  text,
+  unrestricted,
+} from "./docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
 import { agentContainerReference } from "./docker-object-field-policies.ts";
 

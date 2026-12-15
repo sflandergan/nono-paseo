@@ -1,4 +1,4 @@
-import { nestedFields, text, unrestricted } from "../../docker-field-policies.ts";
+import { nestedFields, text, unrestricted } from "../../docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "../../docker-field-policy.ts";
 import { clientLabels } from "../../owner-label.ts";
 import { hostConfigFields } from "./host-config-fields.ts";

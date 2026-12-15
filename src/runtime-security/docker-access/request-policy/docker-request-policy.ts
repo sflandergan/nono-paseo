@@ -9,7 +9,7 @@ import { isJsonObject, parseStrictJson } from "../strict-json.ts";
 import { parseVolumeName } from "../volume-name.ts";
 import { parseDockerApiPath } from "./docker-api-path.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
-import { collectFieldReferences, forwardFields, reviewFields } from "./docker-field-policies.ts";
+import { collectFieldReferences, forwardFields, reviewFields } from "./request-fields.ts";
 import {
   allow,
   deny,

@@ -1,7 +1,7 @@
 import type { AgentDockerObjectsSnapshot } from "../../../agent-docker-objects.ts";
 import { parseContainerId } from "../../../docker-object-id.ts";
 import { isJsonObject } from "../../../strict-json.ts";
-import { unrestricted } from "../../docker-field-policies.ts";
+import { unrestricted } from "../../docker-field-policy-combinators.ts";
 import { deny, type DockerPolicyDecision } from "../../docker-policy-decision.ts";
 import type {
   AgentDockerObjectChange,

@@ -1,4 +1,4 @@
-import { mustBeEmpty, unrestricted } from "./docker-field-policies.ts";
+import { mustBeEmpty, unrestricted } from "./docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
 
 /**

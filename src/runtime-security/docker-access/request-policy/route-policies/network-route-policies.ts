@@ -13,7 +13,7 @@ import {
   oneOf,
   text,
   unrestricted,
-} from "../docker-field-policies.ts";
+} from "../docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import {
   isDefaultDockerBridgeNetwork,

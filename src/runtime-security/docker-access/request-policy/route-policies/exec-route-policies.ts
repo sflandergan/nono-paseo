@@ -5,7 +5,7 @@ import {
   denyUnlessAgentContainer,
   denyUnlessExecInAgentContainer,
 } from "../agent-docker-object-checks.ts";
-import { mustBeEmpty, unrestricted } from "../docker-field-policies.ts";
+import { mustBeEmpty, unrestricted } from "../docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import { allow, type DockerPolicyDecision } from "../docker-policy-decision.ts";
 import type {

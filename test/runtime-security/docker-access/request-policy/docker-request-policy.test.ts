@@ -16,7 +16,7 @@ import {
   objectKeyedBy,
   text,
   unrestricted,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policies.ts";
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy-combinators.ts";
 import type {
   DockerRoutePolicy,
   ParsedDockerRequest,
