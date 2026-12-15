@@ -58,7 +58,7 @@ export async function scenarioDockerAccess(
   const names: AgentDockerNames = {
     container: uniqueName("nono-paseo-agent"),
     network: uniqueName("nono-paseo-net"),
-    volume: uniqueName("nono-paseo-data"),
+    volume: uniqueName("test-data"),
   };
   let archived = false;
   try {
