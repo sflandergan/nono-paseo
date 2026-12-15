@@ -40,32 +40,14 @@ export async function resolveDockerObjectReferences(
   const networks = new Map<NetworkReference, NetworkIdentity | null>();
   const execInstances = new Map<ExecId, ExecInstanceIdentity | null>();
   const volumes = new Map<VolumeName, boolean>();
-  for (const reference of new Set(references.containers)) {
-    const result = await daemon.requestJson(
-      "GET",
-      `/containers/${encodeURIComponent(reference)}/json`,
-    );
-    if (!result.reachable) return result;
-    containers.set(
-      reference,
-      result.status === 200 ? parseContainerId(stringField(result.json, "Id")) : null,
-    );
-  }
-  for (const reference of new Set(references.networks)) {
-    const result = await daemon.requestJson("GET", `/networks/${encodeURIComponent(reference)}`);
-    if (!result.reachable) return result;
-    networks.set(reference, result.status === 200 ? networkIdentity(result.json) : null);
-  }
-  for (const execId of new Set(references.execInstances)) {
-    const result = await daemon.requestJson("GET", `/exec/${encodeURIComponent(execId)}/json`);
-    if (!result.reachable) return result;
-    execInstances.set(execId, result.status === 200 ? execInstanceIdentity(result.json) : null);
-  }
-  for (const name of new Set(references.volumeNames)) {
-    const result = await daemon.requestJson("GET", `/volumes/${encodeURIComponent(name)}`);
-    if (!result.reachable) return result;
-    volumes.set(name, result.status === 200);
-  }
+  const containerFailure = await resolveContainers(daemon, references.containers, containers);
+  if (containerFailure !== null) return { reachable: false, reason: containerFailure };
+  const networkFailure = await resolveNetworks(daemon, references.networks, networks);
+  if (networkFailure !== null) return { reachable: false, reason: networkFailure };
+  const execFailure = await resolveExecInstances(daemon, references.execInstances, execInstances);
+  if (execFailure !== null) return { reachable: false, reason: execFailure };
+  const volumeFailure = await resolveVolumes(daemon, references.volumeNames, volumes);
+  if (volumeFailure !== null) return { reachable: false, reason: volumeFailure };
   return {
     reachable: true,
     resolved: {
@@ -75,6 +57,64 @@ export async function resolveDockerObjectReferences(
       volumeExists: (name) => volumes.get(name) ?? false,
     },
   };
+}
+
+async function resolveContainers(
+  daemon: DockerDaemonClient,
+  references: readonly ContainerReference[],
+  resolved: Map<ContainerReference, ContainerId | null>,
+): Promise<string | null> {
+  for (const reference of new Set(references)) {
+    const result = await daemon.requestJson(
+      "GET",
+      `/containers/${encodeURIComponent(reference)}/json`,
+    );
+    if (!result.reachable) return result.reason;
+    resolved.set(
+      reference,
+      result.status === 200 ? parseContainerId(stringField(result.json, "Id")) : null,
+    );
+  }
+  return null;
+}
+
+async function resolveNetworks(
+  daemon: DockerDaemonClient,
+  references: readonly NetworkReference[],
+  resolved: Map<NetworkReference, NetworkIdentity | null>,
+): Promise<string | null> {
+  for (const reference of new Set(references)) {
+    const result = await daemon.requestJson("GET", `/networks/${encodeURIComponent(reference)}`);
+    if (!result.reachable) return result.reason;
+    resolved.set(reference, result.status === 200 ? networkIdentity(result.json) : null);
+  }
+  return null;
+}
+
+async function resolveExecInstances(
+  daemon: DockerDaemonClient,
+  execIds: readonly ExecId[],
+  resolved: Map<ExecId, ExecInstanceIdentity | null>,
+): Promise<string | null> {
+  for (const execId of new Set(execIds)) {
+    const result = await daemon.requestJson("GET", `/exec/${encodeURIComponent(execId)}/json`);
+    if (!result.reachable) return result.reason;
+    resolved.set(execId, result.status === 200 ? execInstanceIdentity(result.json) : null);
+  }
+  return null;
+}
+
+async function resolveVolumes(
+  daemon: DockerDaemonClient,
+  names: readonly VolumeName[],
+  resolved: Map<VolumeName, boolean>,
+): Promise<string | null> {
+  for (const name of new Set(names)) {
+    const result = await daemon.requestJson("GET", `/volumes/${encodeURIComponent(name)}`);
+    if (!result.reachable) return result.reason;
+    resolved.set(name, result.status === 200);
+  }
+  return null;
 }
 
 /** An exec instance's ID and its container's ID, both full; `null` when either does not parse. */

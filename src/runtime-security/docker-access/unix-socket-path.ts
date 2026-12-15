@@ -1,5 +1,9 @@
 import { isAbsolute } from "node:path";
 
+/**
+ * The validated unix socket path value object used for Docker daemon and proxy sockets.
+ */
+
 declare const unixSocketPathBrand: unique symbol;
 
 /**

@@ -6,10 +6,10 @@ import {
   type DockerApiVersion,
 } from "../docker-api-version.ts";
 import { isJsonObject, parseStrictJson } from "../strict-json.ts";
-import { parseVolumeName } from "../volume-name.ts";
 import { parseDockerApiPath } from "./docker-api-path.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
-import { collectFieldReferences, forwardFields, reviewFields } from "./request-fields.ts";
+import { forwardPath } from "./docker-forward-path.ts";
+import { collectFieldReferences, forwardFields, reviewRequestFields } from "./request-fields.ts";
 import {
   allow,
   deny,
@@ -19,21 +19,17 @@ import {
 } from "./docker-policy-decision.ts";
 import {
   mergeDockerObjectReferences,
-  noDockerObjectReferences,
   type DockerObjectReferences,
 } from "./docker-object-references.ts";
 import { dockerRoutePolicies } from "./docker-route-policies.ts";
+import { dockerObjectReferencesInPath, matchDockerRoutePath } from "./docker-route-path.ts";
 import {
-  dockerRoutePathsOverlap,
-  matchDockerRoutePath,
-  type TargetDockerObject,
-} from "./docker-route-path.ts";
-import type {
-  DockerRequestBody,
-  DockerRouteMatch,
-  DockerRoutePolicy,
-  ParsedDockerRequest,
-  ReviewedDockerRequest,
+  assertNoOverlappingRoutePolicies,
+  type DockerRequestBody,
+  type DockerRouteMatch,
+  type DockerRoutePolicy,
+  type ParsedDockerRequest,
+  type ReviewedDockerRequest,
 } from "./docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
@@ -138,7 +134,7 @@ function readRequestIn(
   if ("outcome" in parsedBody) return parsedBody;
   const body = parsedBody.body;
   const references = mergeDockerObjectReferences([
-    pathReferences(matched.target),
+    dockerObjectReferencesInPath(matched.target),
     collectFieldReferences(matched.policy.queryParameters, request.query),
     ...(body !== null && matched.policy.requestBody.kind === "json"
       ? [collectFieldReferences(matched.policy.requestBody.fields, body)]
@@ -163,24 +159,8 @@ function judgeRequestIn(
 ): DockerPolicyDecision {
   const unknown = firstUnknownReference(request.references, dockerObjects);
   if (unknown !== null) return deny(unknown, "not-found");
-  const queryDenial = reviewFields(
-    policy.queryParameters,
-    request.query,
-    "query",
-    agent,
-    dockerObjects,
-  );
-  if (queryDenial !== null) return queryDenial;
-  if (request.body !== null && policy.requestBody.kind === "json") {
-    const bodyDenial = reviewFields(
-      policy.requestBody.fields,
-      request.body,
-      policy.route.name,
-      agent,
-      dockerObjects,
-    );
-    if (bodyDenial !== null) return bodyDenial;
-  }
+  const fieldDenial = reviewRequestFields(policy, request, agent, dockerObjects);
+  if (fieldDenial !== null) return fieldDenial;
   const query = forwardFields(policy.queryParameters, request.query, dockerObjects);
   const body =
     request.body !== null && policy.requestBody.kind === "json"
@@ -216,25 +196,6 @@ function parseRequestBody(
     : deny("request body must be a JSON object", "malformed");
 }
 
-function pathReferences(target: TargetDockerObject | null): DockerObjectReferences {
-  switch (target?.kind) {
-    case "container":
-      return { ...noDockerObjectReferences, containers: [target.reference] };
-    case "network":
-      return { ...noDockerObjectReferences, networks: [target.reference] };
-    case "exec":
-      return { ...noDockerObjectReferences, execInstances: [target.execId] };
-    case "volume": {
-      const name = parseVolumeName(target.name);
-      return name === null
-        ? noDockerObjectReferences
-        : { ...noDockerObjectReferences, volumeNames: [name] };
-    }
-    default:
-      return noDockerObjectReferences;
-  }
-}
-
 function firstUnreviewedQueryParameter(
   fields: DockerFieldPolicies,
   query: URLSearchParams,
@@ -261,67 +222,4 @@ function firstUnknownReference(
     (execId) => dockerObjects.execInstance(execId) === null,
   );
   return execInstance === undefined ? null : `no such exec instance: ${execInstance}`;
-}
-
-function forwardPath(
-  matched: DockerRouteMatch,
-  version: DockerApiVersion,
-  dockerObjects: ResolvedDockerObjects,
-): string {
-  const segments = matched.segments.map((segment, index) =>
-    index === matched.targetIndex && matched.target !== null
-      ? forwardedObjectSegment(matched.target, dockerObjects)
-      : segment,
-  );
-  return `/v${version}/${segments.map(encodeURIComponent).join("/")}`;
-}
-
-/** The full ID of a container or network, or the unchanged name of a volume or exec instance. */
-function forwardedObjectSegment(
-  target: TargetDockerObject,
-  dockerObjects: ResolvedDockerObjects,
-): string {
-  switch (target.kind) {
-    case "container": {
-      const id = dockerObjects.containerId(target.reference);
-      if (id === null) {
-        throw new Error(
-          `The container reference "${target.reference}" was not resolved before it was used.`,
-        );
-      }
-      return id;
-    }
-    case "network": {
-      const network = dockerObjects.network(target.reference);
-      if (network === null) {
-        throw new Error(
-          `The network reference "${target.reference}" was not resolved before it was used.`,
-        );
-      }
-      return network.id;
-    }
-    case "volume":
-      return target.name;
-    case "exec":
-      return target.execId;
-  }
-}
-
-function assertNoOverlappingRoutePolicies(policies: readonly DockerRoutePolicy[]): void {
-  for (let leftIndex = 0; leftIndex < policies.length; leftIndex += 1) {
-    for (let rightIndex = leftIndex + 1; rightIndex < policies.length; rightIndex += 1) {
-      const left = policies[leftIndex];
-      const right = policies[rightIndex];
-      if (!methodsOverlap(left.route.methods, right.route.methods)) continue;
-      if (dockerRoutePathsOverlap(left.route.path, right.route.path)) {
-        throw new Error(
-          `The Docker route policies "${left.route.name}" and "${right.route.name}" can match the same request.`,
-        );
-      }
-    }
-  }
-}
-
-function methodsOverlap(left: readonly string[], right: readonly string[]): boolean {
-  return left.some((method) => right.includes(method));
 }

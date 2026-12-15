@@ -8,8 +8,10 @@ import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-versi
 import { describeError } from "../error-description.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
-const DAEMON_REQUEST_TIMEOUT_MS = 15_000;
-const DAEMON_RESPONSE_LIMIT_BYTES = 16 * 1_048_576;
+/**
+ * The client for the host Docker daemon's unix socket: JSON lookups, API version discovery, and
+ * request forwarding.
+ */
 
 /** One answer from the daemon; HTTP error statuses are answers, not failures. */
 export type DockerDaemonAnswer =
@@ -57,6 +59,9 @@ export interface DockerDaemonClient {
   forward(forward: DockerDaemonForward): ClientRequest;
 }
 
+const DAEMON_REQUEST_TIMEOUT_MS = 15_000;
+const DAEMON_RESPONSE_LIMIT_BYTES = 16 * 1_048_576;
+
 /** Binds a daemon client to the daemon's socket path. */
 export function createDockerDaemonClient(socketPath: UnixSocketPath): DockerDaemonClient {
   return {
@@ -78,6 +83,29 @@ export function createDockerDaemonClient(socketPath: UnixSocketPath): DockerDaem
         headers: forward.headers,
       }),
   };
+}
+
+/** Reads a whole daemon response body as UTF-8; rejects when it exceeds `limit` bytes. */
+export async function collectBody(stream: AsyncIterable<unknown>, limit: number): Promise<string> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of stream) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
+    total += buffer.length;
+    if (total > limit) throw new Error(`message body exceeds ${limit} bytes`);
+    chunks.push(buffer);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** Parses daemon output; `null` for an empty or non-JSON body. */
+export function parseJsonOrNull(text: string): unknown {
+  if (text === "") return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
 }
 
 function requestJson(
@@ -110,27 +138,4 @@ function requestJson(
     req.on("error", (error) => resolve({ reachable: false, reason: error.message }));
     req.end(body ?? undefined);
   });
-}
-
-/** Reads a whole daemon response body as UTF-8; rejects when it exceeds `limit` bytes. */
-export async function collectBody(stream: AsyncIterable<unknown>, limit: number): Promise<string> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of stream) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
-    total += buffer.length;
-    if (total > limit) throw new Error(`message body exceeds ${limit} bytes`);
-    chunks.push(buffer);
-  }
-  return Buffer.concat(chunks).toString("utf8");
-}
-
-/** Parses daemon output; `null` for an empty or non-JSON body. */
-export function parseJsonOrNull(text: string): unknown {
-  if (text === "") return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null;
-  }
 }

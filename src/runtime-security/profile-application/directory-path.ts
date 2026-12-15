@@ -2,6 +2,11 @@ import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
 import { describeError } from "../error-description.ts";
 
+/**
+ * The validated canonical directory path value object, its directory roles, and directory
+ * containment checks.
+ */
+
 declare const directoryPathBrand: unique symbol;
 
 /**

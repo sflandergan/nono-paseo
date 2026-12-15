@@ -1,3 +1,8 @@
+/**
+ * The validated references a Docker client uses to name containers and networks, and the
+ * splitting of raw reference lists.
+ */
+
 declare const containerReferenceBrand: unique symbol;
 declare const networkReferenceBrand: unique symbol;
 

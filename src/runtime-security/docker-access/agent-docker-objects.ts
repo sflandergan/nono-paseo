@@ -3,6 +3,10 @@ import { agentPathKeyFor, type AgentPathKey } from "./agent-path-key.ts";
 import type { ContainerId, NetworkId } from "./docker-object-id.ts";
 import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "./volume-name.ts";
 
+/**
+ * Models one agent's Docker objects and saves their state after every change.
+ */
+
 /** A container, network, or volume belonging to one agent. */
 export type AgentDockerObject =
   | { readonly kind: "container"; readonly id: ContainerId }
@@ -56,15 +60,6 @@ export interface AgentDockerObjects {
   reserveAnonymousVolumeName(): VolumeName;
 }
 
-interface MutableObjects {
-  readonly agentId: AgentId;
-  readonly pathKey: AgentPathKey;
-  readonly containers: Set<ContainerId>;
-  readonly networks: Set<NetworkId>;
-  readonly volumes: Set<VolumeName>;
-  anonymousVolumeCount: number;
-}
-
 /**
  * Creates one agent's Docker objects from a saved state. `save` receives the full state after
  * every change and after every anonymous volume name reservation; the save queue never rejects,
@@ -96,6 +91,15 @@ export function createAgentDockerObjects(
       return name;
     },
   };
+}
+
+interface MutableObjects {
+  readonly agentId: AgentId;
+  readonly pathKey: AgentPathKey;
+  readonly containers: Set<ContainerId>;
+  readonly networks: Set<NetworkId>;
+  readonly volumes: Set<VolumeName>;
+  anonymousVolumeCount: number;
 }
 
 function mutableObjects(state: AgentDockerObjectsState): MutableObjects {

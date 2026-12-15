@@ -1,3 +1,7 @@
+/**
+ * The validated Docker object identifiers that name containers, networks, and exec instances.
+ */
+
 declare const containerIdBrand: unique symbol;
 declare const networkIdBrand: unique symbol;
 declare const execIdBrand: unique symbol;

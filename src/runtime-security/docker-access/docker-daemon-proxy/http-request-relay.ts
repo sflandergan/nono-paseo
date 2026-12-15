@@ -2,10 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import { collectBody, parseJsonOrNull } from "../docker-daemon-client.ts";
-import {
-  MAX_STRICT_JSON_BODY_BYTES,
-  matchDockerRoute,
-} from "../request-policy/docker-request-policy.ts";
+import { matchDockerRoute } from "../request-policy/docker-request-policy.ts";
 import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
@@ -18,6 +15,7 @@ import {
   type DockerProxyContext,
   type ForwardedDockerRequest,
 } from "./docker-request-decision.ts";
+import { BUFFERED_RESPONSE_LIMIT_BYTES, readStrictJsonBodyBytes } from "./proxy-body.ts";
 import { daemonReplyHeaders, forwardRequestHeaders } from "./proxy-headers.ts";
 import {
   deniedReply,
@@ -30,9 +28,6 @@ import {
  * Relays one plain HTTP Docker request through the request policy and the daemon: reads the body
  * by its route's kind, forwards an allowed request, and relays or shapes the daemon's reply.
  */
-
-/** The largest daemon reply body the proxy buffers to shape or record; larger replies fail. */
-export const BUFFERED_RESPONSE_LIMIT_BYTES = 32 * 1_048_576;
 
 /** Relays one plain HTTP Docker request through the request policy and the daemon. */
 export async function relayHttpRequest(
@@ -66,18 +61,6 @@ export function failRequest(
   context.logger.warn(`nono-paseo: Docker daemon proxy request failed: ${reason}`);
   if (res.headersSent) res.destroy();
   else sendErrorReply(res, unreachableReply(context.daemon.socketPath, context.logger, reason));
-}
-
-/** Reads a strict-JSON request body as bytes; `null` when it exceeds the limit (the rest is drained). */
-export async function readStrictJsonBodyBytes(req: IncomingMessage): Promise<Buffer | null> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buffer = chunk as Buffer;
-    total += buffer.length;
-    if (total <= MAX_STRICT_JSON_BODY_BYTES) chunks.push(buffer);
-  }
-  return total > MAX_STRICT_JSON_BODY_BYTES ? null : Buffer.concat(chunks);
 }
 
 /** Reads a request body by its route's kind; `null` text means no JSON body will be forwarded. */

@@ -4,13 +4,13 @@ import type { DockerApiVersion } from "../docker-api-version.ts";
 import type { VolumeName } from "../volume-name.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
 import type { DockerObjectReferences } from "./docker-object-references.ts";
-import type { TargetDockerObject } from "./docker-route-path.ts";
+import { dockerRoutePathsOverlap, type TargetDockerObject } from "./docker-route-path.ts";
 import type { DockerPolicyDecision, DockerRequestToForward } from "./docker-policy-decision.ts";
 import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
 /**
- * The shape of a Docker route policy and of a request as it moves through the policy pipeline:
- * matched, parsed, then reviewed and ready to forward.
+ * The shape of a Docker route policy and of a request as it moves through the policy pipeline, and
+ * the check that no two route policies can match the same request.
  */
 
 /** A reviewed Docker API endpoint: its name, methods, and path template. */
@@ -118,4 +118,27 @@ export interface ReviewedDockerRequest {
   /** The reviewed query, with every value passed through its field policy's `forward`. */
   readonly query: URLSearchParams;
   readonly forward: DockerRequestToForward;
+}
+
+/**
+ * Throws when two Docker route policies could match the same request, because a request must never
+ * have two possible rules.
+ */
+export function assertNoOverlappingRoutePolicies(policies: readonly DockerRoutePolicy[]): void {
+  for (let leftIndex = 0; leftIndex < policies.length; leftIndex += 1) {
+    for (let rightIndex = leftIndex + 1; rightIndex < policies.length; rightIndex += 1) {
+      const left = policies[leftIndex];
+      const right = policies[rightIndex];
+      if (!methodsOverlap(left.route.methods, right.route.methods)) continue;
+      if (dockerRoutePathsOverlap(left.route.path, right.route.path)) {
+        throw new Error(
+          `The Docker route policies "${left.route.name}" and "${right.route.name}" can match the same request.`,
+        );
+      }
+    }
+  }
+}
+
+function methodsOverlap(left: readonly string[], right: readonly string[]): boolean {
+  return left.some((method) => right.includes(method));
 }

@@ -5,9 +5,10 @@ import { createDockerAccess } from "./runtime-security/docker-access/docker-acce
 import type { DockerAccessLogger } from "./runtime-security/docker-access/docker-access-logger.ts";
 import { applyProfile } from "./runtime-security/profile-application/apply-profile.ts";
 
-const consoleLogger: DockerAccessLogger = {
-  warn: (message) => console.warn(message),
-};
+/**
+ * The Paseo plugin server entrypoint: routes openings of a supported provider through nono and
+ * Docker access, and returns the cleanup that unregisters both hooks and shuts Docker access down.
+ */
 
 /**
  * Paseo server contribution that routes openings of a supported provider through nono and gives
@@ -16,6 +17,9 @@ const consoleLogger: DockerAccessLogger = {
  * listener, and waits for the plugin-start clean-up; agent Docker objects are kept.
  */
 const contribution: PluginServerContribution = (server) => {
+  const consoleLogger: DockerAccessLogger = {
+    warn: (message) => console.warn(message),
+  };
   const dockerAccess = createDockerAccess({ logger: consoleLogger });
   const removeHooks = [
     server.addHook("agent.open.before", async ({ request }, context) => {

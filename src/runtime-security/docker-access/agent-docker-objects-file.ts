@@ -13,8 +13,10 @@ import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
 import { describeError } from "../error-description.ts";
 import { parseVolumeName } from "./volume-name.ts";
 
-const DIRECTORY_MODE = 0o700;
-const FILE_MODE = 0o600;
+/**
+ * Reads, caches, lists, and deletes the files that keep each agent's Docker objects under the
+ * Paseo home.
+ */
 
 /** Reads, caches, lists, and deletes the file that keeps each agent's Docker objects. */
 export interface AgentDockerObjectsFiles {
@@ -28,6 +30,9 @@ export interface AgentDockerObjectsFiles {
   /** Deletes the file that keeps the agent's Docker objects and forgets the cached instance. */
   delete(agentId: AgentId): Promise<void>;
 }
+
+const DIRECTORY_MODE = 0o700;
+const FILE_MODE = 0o600;
 
 /**
  * Creates access to the files that keep agents' Docker objects under

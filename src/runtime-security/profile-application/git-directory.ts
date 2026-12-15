@@ -7,11 +7,10 @@ import {
   resolveDirectoryPath,
 } from "./directory-path.ts";
 
-/** Files that discovery reads or checks inside a worktree directory or a git directory. */
-type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
-
-/** Folders that discovery checks inside a git directory or git common directory. */
-type GitFolderName = "objects" | "refs" | "worktrees";
+/**
+ * Discovers the git directory and git common directory that a linked worktree needs read-only
+ * access to.
+ */
 
 /**
  * Resolves the git directories a linked worktree needs read-only access to.
@@ -36,6 +35,12 @@ export async function resolveGitReadDirectories(
     return [];
   }
 }
+
+/** Files that discovery reads or checks inside a worktree directory or a git directory. */
+type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
+
+/** Folders that discovery checks inside a git directory or git common directory. */
+type GitFolderName = "objects" | "refs" | "worktrees";
 
 async function discoverGitReadDirectories(
   worktreeDirectory: DirectoryPath,

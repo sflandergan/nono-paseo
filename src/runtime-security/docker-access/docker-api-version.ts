@@ -1,3 +1,8 @@
+/**
+ * Parses, compares, and bounds Docker API versions used by the Docker request policy and daemon
+ * client.
+ */
+
 declare const dockerApiVersionBrand: unique symbol;
 
 /**
@@ -10,13 +15,6 @@ export type DockerApiVersion = string & { readonly [dockerApiVersionBrand]: "Doc
 
 const DOCKER_API_VERSION_PATTERN = /^\d+\.\d+$/;
 
-/** Returns a `major.minor` Docker API version, or `null` for anything else. */
-export function parseDockerApiVersion(value: unknown): DockerApiVersion | null {
-  return typeof value === "string" && DOCKER_API_VERSION_PATTERN.test(value)
-    ? (value as DockerApiVersion)
-    : null;
-}
-
 const reviewedDockerApiVersion = parseDockerApiVersion("1.56");
 if (reviewedDockerApiVersion === null) {
   throw new Error("The reviewed Docker API version must have the major.minor form.");
@@ -28,6 +26,13 @@ if (reviewedDockerApiVersion === null) {
  * policy has never seen, so requests that ask for them are refused.
  */
 export const REVIEWED_DOCKER_API_VERSION: DockerApiVersion = reviewedDockerApiVersion;
+
+/** Returns a `major.minor` Docker API version, or `null` for anything else. */
+export function parseDockerApiVersion(value: unknown): DockerApiVersion | null {
+  return typeof value === "string" && DOCKER_API_VERSION_PATTERN.test(value)
+    ? (value as DockerApiVersion)
+    : null;
+}
 
 /**
  * Compares two Docker API versions numerically by major and minor number.

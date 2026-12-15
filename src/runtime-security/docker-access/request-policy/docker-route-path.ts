@@ -5,10 +5,16 @@ import {
   type ContainerReference,
   type NetworkReference,
 } from "../docker-object-reference.ts";
+import { parseVolumeName } from "../volume-name.ts";
+import {
+  noDockerObjectReferences,
+  type DockerObjectReferences,
+} from "./docker-object-references.ts";
 
 /**
  * Matches a request's decoded path segments to a Docker route's path, naming the target Docker
- * object, and detects two Docker route paths that could match the same request.
+ * object and the Docker object references it uses, and detects two Docker route paths that could
+ * match the same request.
  */
 
 /**
@@ -107,6 +113,31 @@ export function targetExecId(routeMatch: { readonly target: TargetDockerObject |
     throw new Error("An exec route's path must name an exec instance.");
   }
   return target.execId;
+}
+
+/**
+ * The Docker object references a matched path's target names; empty when the path names no target
+ * or a volume name that does not parse.
+ */
+export function dockerObjectReferencesInPath(
+  target: TargetDockerObject | null,
+): DockerObjectReferences {
+  switch (target?.kind) {
+    case "container":
+      return { ...noDockerObjectReferences, containers: [target.reference] };
+    case "network":
+      return { ...noDockerObjectReferences, networks: [target.reference] };
+    case "exec":
+      return { ...noDockerObjectReferences, execInstances: [target.execId] };
+    case "volume": {
+      const name = parseVolumeName(target.name);
+      return name === null
+        ? noDockerObjectReferences
+        : { ...noDockerObjectReferences, volumeNames: [name] };
+    }
+    default:
+      return noDockerObjectReferences;
+  }
 }
 
 /**

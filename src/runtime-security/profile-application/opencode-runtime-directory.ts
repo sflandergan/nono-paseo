@@ -3,6 +3,10 @@ import { describeError } from "../error-description.ts";
 import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 
+/**
+ * Resolves the canonical OpenCode runtime directory beneath the Paseo home directory.
+ */
+
 const OPENCODE_RUNTIME_PATH_SEGMENTS = ["runtime", "opencode"] as const;
 
 /**

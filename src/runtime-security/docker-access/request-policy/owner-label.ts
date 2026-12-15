@@ -11,9 +11,6 @@ import { deny } from "./docker-policy-decision.ts";
 /** The label that marks a container, network, or volume with the agent that created it. */
 export const OWNER_LABEL = "nono-paseo.agent";
 
-/** Labels beginning with this prefix are reserved so the owner label cannot be spoofed. */
-const RESERVED_LABEL_PREFIX = "nono-paseo.";
-
 /** Client labels; the `nono-paseo.` namespace is reserved so the owner label cannot be spoofed. */
 export const clientLabels: DockerFieldPolicy = {
   review: (value, field) => {
@@ -40,3 +37,6 @@ export function withOwnerLabel(
   const labels = isJsonObject(body["Labels"]) ? body["Labels"] : {};
   return { ...body, Labels: { ...labels, [OWNER_LABEL]: agentId } };
 }
+
+/** Labels beginning with this prefix are reserved so the owner label cannot be spoofed. */
+const RESERVED_LABEL_PREFIX = "nono-paseo.";

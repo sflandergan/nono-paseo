@@ -14,7 +14,7 @@ import {
   type DockerProxyContext,
   type ForwardedDockerRequest,
 } from "./docker-request-decision.ts";
-import { BUFFERED_RESPONSE_LIMIT_BYTES, readStrictJsonBodyBytes } from "./http-request-relay.ts";
+import { BUFFERED_RESPONSE_LIMIT_BYTES, readStrictJsonBodyBytes } from "./proxy-body.ts";
 import { forwardRequestHeaders, rawResponseHead } from "./proxy-headers.ts";
 import {
   deniedReply,

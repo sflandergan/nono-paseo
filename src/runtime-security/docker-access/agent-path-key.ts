@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import type { AgentId } from "../agent-id.ts";
 
+/**
+ * Derives the stable, file-name-safe key that names one agent's Docker access artifacts.
+ */
+
 declare const agentPathKeyBrand: unique symbol;
 
 /**

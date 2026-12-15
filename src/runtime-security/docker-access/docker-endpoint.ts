@@ -3,6 +3,16 @@ import { isAbsolute } from "node:path";
 import { describeError } from "../error-description.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 
+/**
+ * Resolves the host Docker daemon's unix socket endpoint from `DOCKER_HOST` and checks that it
+ * exists.
+ */
+
+/** Where the upstream daemon socket is, or why Docker access is unavailable. */
+export type DockerEndpoint =
+  | { readonly available: true; readonly socketPath: UnixSocketPath }
+  | { readonly available: false; readonly reason: string };
+
 /** The Docker daemon's standard socket, used when `DOCKER_HOST` is unset or empty. */
 export const DEFAULT_DOCKER_SOCKET_PATH: UnixSocketPath = unixSocketPath(
   "/var/run/docker.sock",
@@ -10,11 +20,6 @@ export const DEFAULT_DOCKER_SOCKET_PATH: UnixSocketPath = unixSocketPath(
 );
 
 const UNIX_SCHEME = "unix://";
-
-/** Where the upstream daemon socket is, or why Docker access is unavailable. */
-export type DockerEndpoint =
-  | { readonly available: true; readonly socketPath: UnixSocketPath }
-  | { readonly available: false; readonly reason: string };
 
 /**
  * Reads the daemon socket path from `DOCKER_HOST` without touching the filesystem.

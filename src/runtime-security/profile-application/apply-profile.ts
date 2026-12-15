@@ -7,6 +7,11 @@ import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
 
+/**
+ * Applies the nono OpenCode profile to an agent opening: workspace scope, OpenCode runtime and
+ * git grants, and the optional Docker daemon proxy socket grant.
+ */
+
 /** Optional additions an opening of a supported provider may carry. */
 export interface ApplyProfileOptions {
   /**

@@ -5,12 +5,10 @@ import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import type { DirectoryPath } from "./directory-path.ts";
 
-const OPENCODE_PACK = "nolabs-ai/opencode";
-const NONO_EXECUTABLE = "nono";
-const HOOK_BUDGET_MS = 30_000;
-const PROFILE_CHECK_TIMEOUT_MS = 20_000;
-const PACK_PULL_TIMEOUT_MS = 20_000;
-const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+/**
+ * Builds the nono launch command for an OpenCode agent: locates nono, ensures its official
+ * OpenCode profile, and assembles the sandboxed arguments.
+ */
 
 /** The validated directories that bound a nono launch. */
 export interface BuildNonoLaunchCommandInput {
@@ -37,18 +35,12 @@ export interface BuildNonoLaunchCommandOptions {
   readonly signal?: AbortSignal;
 }
 
-interface NonoOutput {
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-type ProfileInspection =
-  | { readonly status: "usable" }
-  | { readonly status: "missing" }
-  | { readonly status: "unusable"; readonly error: Error };
-
-/** One pull in progress, shared by concurrent openings of a supported provider. */
-let packPull: Promise<void> | undefined;
+const OPENCODE_PACK = "nolabs-ai/opencode";
+const NONO_EXECUTABLE = "nono";
+const HOOK_BUDGET_MS = 30_000;
+const PROFILE_CHECK_TIMEOUT_MS = 20_000;
+const PACK_PULL_TIMEOUT_MS = 20_000;
+const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
@@ -71,6 +63,19 @@ export async function buildNonoLaunchCommand(
   await ensureOpenCodePack(executable, options.signal, deadline);
   return buildNonoArguments(executable, input);
 }
+
+interface NonoOutput {
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+type ProfileInspection =
+  | { readonly status: "usable" }
+  | { readonly status: "missing" }
+  | { readonly status: "unusable"; readonly error: Error };
+
+/** One pull in progress, shared by concurrent openings of a supported provider. */
+let packPull: Promise<void> | undefined;
 
 function buildNonoArguments(
   executable: string,

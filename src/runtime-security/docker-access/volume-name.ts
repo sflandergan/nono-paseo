@@ -1,3 +1,8 @@
+/**
+ * The validated Docker volume name value object and the reserved prefix of generated anonymous
+ * volume names.
+ */
+
 declare const volumeNameBrand: unique symbol;
 
 /**

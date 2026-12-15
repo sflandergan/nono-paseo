@@ -1,3 +1,7 @@
+/**
+ * The Paseo agent identity value object, created only by its validating constructor.
+ */
+
 declare const agentIdBrand: unique symbol;
 
 /**

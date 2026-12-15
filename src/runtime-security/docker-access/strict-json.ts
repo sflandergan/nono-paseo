@@ -39,19 +39,6 @@ export function isJsonObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-interface ObjectFrame {
-  readonly kind: "object";
-  readonly keys: Set<string>;
-  expectingKey: boolean;
-}
-
-interface ArrayFrame {
-  readonly kind: "array";
-}
-
-type Frame = ObjectFrame | ArrayFrame;
-type StringOutcome = "key" | "value" | "repeated" | "abandon";
-
 /** Counts unquoted `{` and `[` so the depth check runs before the parser can overflow the stack. */
 function exceedsMaxDepth(text: string): boolean {
   let depth = 0;
@@ -155,3 +142,16 @@ function repeatedField(): Error {
 function malformed(): Error {
   return new Error("malformed JSON body");
 }
+
+interface ObjectFrame {
+  readonly kind: "object";
+  readonly keys: Set<string>;
+  expectingKey: boolean;
+}
+
+interface ArrayFrame {
+  readonly kind: "array";
+}
+
+type Frame = ObjectFrame | ArrayFrame;
+type StringOutcome = "key" | "value" | "repeated" | "abandon";
