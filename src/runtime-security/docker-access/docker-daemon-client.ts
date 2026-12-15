@@ -59,6 +59,20 @@ export interface DockerDaemonClient {
   forward(forward: DockerDaemonForward): ClientRequest;
 }
 
+/**
+ * A daemon reply body that exceeded the byte limit its reader buffers; carries that limit in
+ * bytes.
+ */
+export class DaemonReplyTooLargeError extends Error {
+  readonly limitBytes: number;
+
+  constructor(limitBytes: number) {
+    super(`message body exceeds ${limitBytes} bytes`);
+    this.name = "DaemonReplyTooLargeError";
+    this.limitBytes = limitBytes;
+  }
+}
+
 const DAEMON_REQUEST_TIMEOUT_MS = 15_000;
 const DAEMON_RESPONSE_LIMIT_BYTES = 16 * 1_048_576;
 
@@ -92,7 +106,7 @@ export async function collectBody(stream: AsyncIterable<unknown>, limit: number)
   for await (const chunk of stream) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
     total += buffer.length;
-    if (total > limit) throw new Error(`message body exceeds ${limit} bytes`);
+    if (total > limit) throw new DaemonReplyTooLargeError(limit);
     chunks.push(buffer);
   }
   return Buffer.concat(chunks).toString("utf8");

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import { collectBody, parseJsonOrNull } from "../docker-daemon-client.ts";
+import { collectBody, DaemonReplyTooLargeError, parseJsonOrNull } from "../docker-daemon-client.ts";
 import { matchDockerRoute } from "../request-policy/docker-request-policy.ts";
 import type {
   AgentDockerObjectChange,
@@ -20,6 +20,7 @@ import { daemonReplyHeaders, forwardRequestHeaders } from "./proxy-headers.ts";
 import {
   deniedReply,
   oversizedBodyReply,
+  oversizedDaemonReplyReply,
   sendErrorReply,
   unreachableReply,
 } from "./proxy-error-reply.ts";
@@ -60,7 +61,9 @@ export function failRequest(
   const reason = describeError(error);
   context.logger.warn(`nono-paseo: Docker daemon proxy request failed: ${reason}`);
   if (res.headersSent) res.destroy();
-  else sendErrorReply(res, unreachableReply(context.daemon.socketPath, context.logger, reason));
+  else if (error instanceof DaemonReplyTooLargeError) {
+    sendErrorReply(res, oversizedDaemonReplyReply(error.limitBytes));
+  } else sendErrorReply(res, unreachableReply(context.daemon.socketPath, context.logger, reason));
 }
 
 /** Reads a request body by its route's kind; `null` text means no JSON body will be forwarded. */

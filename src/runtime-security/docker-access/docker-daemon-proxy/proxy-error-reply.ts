@@ -5,8 +5,8 @@ import type { Deny } from "../request-policy/docker-policy-decision.ts";
 import type { UnixSocketPath } from "../unix-socket-path.ts";
 
 /**
- * The Docker daemon proxy's own error replies: deny, daemon-unreachable, and oversized-body
- * answers, and their plain HTTP and raw-socket writers.
+ * The Docker daemon proxy's own error replies: deny, daemon-unreachable, oversized request body,
+ * and oversized daemon reply answers, and their plain HTTP and raw-socket writers.
  */
 
 /** An error reply the Docker daemon proxy sends without the daemon. */
@@ -17,6 +17,7 @@ export interface ProxyErrorReply {
 }
 
 const DENIED_REPLY_STATUS = { forbidden: 403, malformed: 400, "not-found": 404 } as const;
+const BYTES_PER_MIB = 1_048_576;
 
 /** The proxy's error reply for a denied request, carrying the denial's HTTP status and reason. */
 export function deniedReply(deny: Deny): ProxyErrorReply {
@@ -44,6 +45,15 @@ export function oversizedBodyReply(): ProxyErrorReply {
     kind: "error",
     status: 400,
     message: "nono-paseo: request body exceeds the 1 MiB strict-JSON body limit",
+  };
+}
+
+/** The 502 error reply for a buffered daemon reply over the proxy's size limit. */
+export function oversizedDaemonReplyReply(limitBytes: number): ProxyErrorReply {
+  return {
+    kind: "error",
+    status: 502,
+    message: `nono-paseo: Docker daemon reply exceeds the ${limitBytes / BYTES_PER_MIB} MiB limit`,
   };
 }
 

@@ -292,6 +292,14 @@ test("an oversized request body is rejected before it reaches the daemon", async
   assert.deepEqual(fixture.daemon.forwarded, []);
 });
 
+test("a buffered daemon reply over the 32 MiB limit is rejected as too large, not as unreachable", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.volumeListPaddingBytes = 33 * 1_048_576;
+  const reply = await send(fixture, "GET", "/v1.56/volumes");
+  assert.equal(reply.status, 502);
+  assert.equal(messageOf(reply), "nono-paseo: Docker daemon reply exceeds the 32 MiB limit");
+});
+
 test("a request naming a container the daemon does not know is answered with not found", async (t) => {
   const fixture = await startFixture(t);
   const reply = await send(fixture, "GET", "/v1.56/containers/missing/json");

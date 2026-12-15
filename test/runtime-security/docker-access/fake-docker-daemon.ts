@@ -62,6 +62,8 @@ export interface FakeDockerDaemon {
   } | null;
   /** The status a volume remove answers with. */
   volumeRemoveStatus: number;
+  /** Extra bytes padding the `GET /volumes` reply body. */
+  volumeListPaddingBytes: number;
   addContainer(name: string, id: string): void;
   hasContainer(id: string): boolean;
   /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
@@ -122,6 +124,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     createStatus: 201,
     createReply: null,
     volumeRemoveStatus: 204,
+    volumeListPaddingBytes: 0,
     addContainer: (name, id) => {
       containers.set(name, { id, name });
       containers.set(id, { id, name });
@@ -239,6 +242,14 @@ function answer(
         : reply(res, 404, { message: "network not found" });
     case "DELETE networks/:ref":
       return reply(res, 204, "");
+    case "GET volumes":
+      return reply(
+        res,
+        200,
+        daemon.volumeListPaddingBytes === 0
+          ? { Volumes: [] }
+          : { Volumes: [], Warning: "x".repeat(daemon.volumeListPaddingBytes) },
+      );
     case "POST volumes/:ref":
       return reference === "create"
         ? createVolume(volumes, res, body)
