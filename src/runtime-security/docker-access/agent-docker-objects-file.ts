@@ -45,10 +45,14 @@ export function agentDockerObjectsFiles(
       let loading = loadsInProgress.get(agentId);
       if (loading === undefined) {
         const path = fileOf(agentId);
-        loading = readState(directory, path, agentId, logger).then((state) =>
+        const loadingForAgent = readState(directory, path, agentId, logger).then((state) =>
           createAgentDockerObjects(state, saveQueue(path, logger)),
         );
+        loading = loadingForAgent;
         loadsInProgress.set(agentId, loading);
+        void loadingForAgent.catch(() => {
+          if (loadsInProgress.get(agentId) === loadingForAgent) loadsInProgress.delete(agentId);
+        });
       }
       return loading;
     },
@@ -90,7 +94,16 @@ async function listAgentIds(
   const agentIds: AgentId[] = [];
   for (const entry of await readdir(directory)) {
     if (!entry.endsWith(".json")) continue;
-    const state = parseState(await readFile(join(directory, entry), "utf8").catch(() => ""));
+    let text: string;
+    try {
+      text = await readFile(join(directory, entry), "utf8");
+    } catch (error) {
+      logger.warn(
+        `nono-paseo: the file that keeps an agent's Docker objects ${entry} could not be read (${describeError(error)}); skipping it`,
+      );
+      continue;
+    }
+    const state = parseState(text);
     if (state === null) {
       logger.warn(
         `nono-paseo: the file that keeps an agent's Docker objects ${entry} is unreadable; skipping it`,

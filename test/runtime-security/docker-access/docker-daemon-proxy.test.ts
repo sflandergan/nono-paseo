@@ -290,10 +290,32 @@ test("an unreachable Docker daemon is reported with its socket path", async (t) 
   await fixture.daemon.close();
   const reply = await send(fixture, "GET", "/_ping");
   assert.equal(reply.status, 502);
-  assert.equal(
-    messageOf(reply),
-    `nono-paseo: Docker daemon unreachable at ${fixture.daemon.socketPath}`,
+  const message = messageOf(reply);
+  assert.ok(
+    message.startsWith(`nono-paseo: Docker daemon unreachable at ${fixture.daemon.socketPath} (`),
   );
+  assert.ok(message.endsWith(")"));
+});
+
+test("an unreachable daemon is reported with its reason", async (t) => {
+  const directory = await temporaryDirectory(t, "d-unreach-");
+  const missingSocketPath = unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket");
+  const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+    agentIdFrom("agent-1"),
+  );
+  const proxy = await startDockerDaemonProxy({
+    socketPath: proxySocketPathIn(directory),
+    daemon: createDockerDaemonClient(missingSocketPath),
+    objects: resources,
+    logger: { warn: () => undefined },
+  });
+  t.after(() => proxy.close());
+  const reply = await send({ proxy }, "GET", "/_ping");
+  assert.equal(reply.status, 502);
+  const message = messageOf(reply);
+  assert.ok(message.startsWith(`nono-paseo: Docker daemon unreachable at ${missingSocketPath} (`));
+  assert.match(message, /ENOENT|ECONNREFUSED/);
 });
 
 test("the advertised API version never exceeds the reviewed version and only the legacy builder is offered", async (t) => {

@@ -21,6 +21,11 @@ export type DockerDaemonAnswer =
     }
   | { readonly reachable: false; readonly reason: string };
 
+/** The daemon's newest API version from `GET /_ping`, or why it could not be read. */
+export type DockerApiVersionLookup =
+  | { readonly version: DockerApiVersion; readonly reason: null }
+  | { readonly version: null; readonly reason: string };
+
 /** One request the Docker daemon proxy forwards on behalf of a sandboxed Docker client. */
 export interface DockerDaemonForward {
   readonly method: string;
@@ -40,8 +45,11 @@ export interface DockerDaemonClient {
   readonly socketPath: UnixSocketPath;
   /** Sends one JSON request to the daemon over its unix socket. Never rejects. */
   requestJson(method: string, path: string, body?: string | null): Promise<DockerDaemonAnswer>;
-  /** The newest API version the daemon supports, from `GET /_ping`, or `null` when it cannot be read. */
-  newestApiVersion(): Promise<DockerApiVersion | null>;
+  /**
+   * The newest API version the daemon supports, from `GET /_ping`; `version` is `null` with the
+   * reason when it cannot be read.
+   */
+  newestApiVersion(): Promise<DockerApiVersionLookup>;
   /**
    * Creates a request to the daemon; the caller ends it with the body or pipes a stream body.
    * Forwarded responses may be held or streamed, so no response timeout is applied.
@@ -56,7 +64,11 @@ export function createDockerDaemonClient(socketPath: UnixSocketPath): DockerDaem
     requestJson: (method, path, body = null) => requestJson(socketPath, method, path, body),
     newestApiVersion: async () => {
       const answer = await requestJson(socketPath, "GET", "/_ping");
-      return parseDockerApiVersion(answer.reachable ? answer.headers["api-version"] : undefined);
+      if (!answer.reachable) return { version: null, reason: answer.reason };
+      const version = parseDockerApiVersion(answer.headers["api-version"]);
+      return version === null
+        ? { version: null, reason: "the /_ping reply carried no valid Api-Version header" }
+        : { version, reason: null };
     },
     forward: (forward) =>
       httpRequest({

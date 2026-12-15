@@ -232,6 +232,35 @@ test("deleting the file removes it and the agent from the listing", async () => 
   }
 });
 
+test("a load that failed is retried on the next call", async () => {
+  const fixture = await createFileFixture();
+  try {
+    await mkdir(join(fixture.paseoHome, "nono-paseo", "docker"), { recursive: true });
+    await writeFile(fixture.directory, "not a directory", "utf8");
+    const files = filesOf(fixture);
+    await assert.rejects(files.load(AGENT_ID));
+    await rm(fixture.directory, { force: true });
+    const objects = await files.load(AGENT_ID);
+    assert.deepEqual([objects.containers(), objects.networks(), objects.volumes()], [[], [], []]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("the listing reports why a file could not be read", async () => {
+  const fixture = await createFileFixture();
+  try {
+    await (await filesOf(fixture).load(AGENT_ID)).add({ kind: "volume", name: VOLUME_NAME });
+    const unreadableAgent = agentIdFrom("agent-unreadable");
+    await mkdir(join(fixture.directory, `${agentPathKeyFor(unreadableAgent)}.json`));
+    assert.deepEqual(await filesOf(fixture).agentsWithFiles(), [AGENT_ID]);
+    assert.equal(fixture.warnings.length, 1);
+    assert.match(fixture.warnings[0] ?? "", /EISDIR|EPERM|EACCES/);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("the listing skips an unreadable file and reports it", async () => {
   const fixture = await createFileFixture();
   try {

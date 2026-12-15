@@ -15,7 +15,12 @@ import type { Duplex } from "node:stream";
 import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import type { DockerApiVersion } from "./docker-api-version.ts";
-import { collectBody, parseJsonOrNull, type DockerDaemonClient } from "./docker-daemon-client.ts";
+import {
+  collectBody,
+  parseJsonOrNull,
+  type DockerApiVersionLookup,
+  type DockerDaemonClient,
+} from "./docker-daemon-client.ts";
 import { resolveDockerObjectReferences } from "./docker-object-resolution.ts";
 import type {
   Allow,
@@ -140,9 +145,13 @@ function proxyContext(options: DockerDaemonProxyOptions): DockerProxyContext {
 }
 
 /** Reads the daemon's API version once; a failed lookup is retried by the next request. */
-async function daemonApiVersionOf(context: DockerProxyContext): Promise<DockerApiVersion | null> {
-  context.knownApiVersion ??= await context.daemon.newestApiVersion();
-  return context.knownApiVersion;
+async function daemonApiVersionOf(context: DockerProxyContext): Promise<DockerApiVersionLookup> {
+  if (context.knownApiVersion !== null) {
+    return { version: context.knownApiVersion, reason: null };
+  }
+  const lookup = await context.daemon.newestApiVersion();
+  if (lookup.version !== null) context.knownApiVersion = lookup.version;
+  return lookup;
 }
 
 /** Reads the daemon version, then reads, resolves, and judges the request. */
@@ -152,12 +161,13 @@ async function decideIncoming(
   bodyText: string | null,
   context: DockerProxyContext,
 ): Promise<ProxyOutcome> {
-  const daemonApiVersion = await daemonApiVersionOf(context);
-  if (daemonApiVersion === null) return unreachable(context);
+  const versionLookup = await daemonApiVersionOf(context);
+  if (versionLookup.version === null) return unreachable(context, versionLookup.reason);
+  const daemonApiVersion = versionLookup.version;
   const parsed = readDockerRequest(matched, { query, bodyText, daemonApiVersion });
   if ("outcome" in parsed) return refusal(parsed);
   const resolution = await resolveDockerObjectReferences(context.daemon, parsed.references);
-  if (!resolution.reachable) return unreachable(context);
+  if (!resolution.reachable) return unreachable(context, resolution.reason);
   const judged = judgeDockerRequest(parsed, context.objects.snapshot(), resolution.resolved);
   if (judged.outcome !== "allow") return refusal(judged);
   const completed = reserveAnonymousVolumeNames(judged, context.objects);
@@ -608,12 +618,10 @@ function refusal(denial: Deny): ProxyRefusal {
   };
 }
 
-function unreachable(context: DockerProxyContext): ProxyRefusal {
-  return {
-    kind: "refusal",
-    status: 502,
-    message: `nono-paseo: Docker daemon unreachable at ${context.daemon.socketPath}`,
-  };
+function unreachable(context: DockerProxyContext, reason: string): ProxyRefusal {
+  const message = `nono-paseo: Docker daemon unreachable at ${context.daemon.socketPath} (${reason})`;
+  context.logger.warn(message);
+  return { kind: "refusal", status: 502, message };
 }
 
 function sendRefusal(res: ServerResponse, proxyRefusal: ProxyRefusal): void {
@@ -626,9 +634,10 @@ function sendRefusal(res: ServerResponse, proxyRefusal: ProxyRefusal): void {
 }
 
 function failRequest(res: ServerResponse, context: DockerProxyContext, error: unknown): void {
-  context.logger.warn(`nono-paseo: Docker daemon proxy request failed: ${describeError(error)}`);
+  const reason = describeError(error);
+  context.logger.warn(`nono-paseo: Docker daemon proxy request failed: ${reason}`);
   if (res.headersSent) res.destroy();
-  else sendRefusal(res, unreachable(context));
+  else sendRefusal(res, unreachable(context, reason));
 }
 
 function failUpgrade(socket: Duplex, context: DockerProxyContext, error: unknown): void {
