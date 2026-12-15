@@ -95,9 +95,9 @@ function bindEntry(): DockerFieldPolicy {
 
 function mountEntry(): DockerFieldPolicy {
   return {
-    review: (value, field, agent, daemon) => {
+    review: (value, field, agent, dockerObjects) => {
       if (!isJsonObject(value)) return deny(`${field} entries must be objects`, "forbidden");
-      const denial = reviewFields(mountFields, value, "mount", agent, daemon);
+      const denial = reviewFields(mountFields, value, "mount", agent, dockerObjects);
       if (denial !== null) return denial;
       const source = value["Source"];
       const hasSource = typeof source === "string" && source !== "";

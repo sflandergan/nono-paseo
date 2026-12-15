@@ -25,8 +25,8 @@ import { allow, type DockerPolicyDecision } from "../docker-policy-decision.ts";
 import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
+  DockerRouteMatch,
   DockerRoutePolicy,
-  MatchedRoute,
   ReviewedDockerRequest,
 } from "../docker-route-policy.ts";
 import { networkEndpointFields } from "../network-endpoint-fields.ts";
@@ -133,9 +133,13 @@ function decideNetworkCreate(
 function decideNetworkInspect(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentOrSharedNetwork(networkReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentOrSharedNetwork(
+    networkReferenceInPath(request),
+    agent,
+    dockerObjects,
+  );
   return denial ?? allow(request.forward);
 }
 
@@ -143,9 +147,9 @@ function decideNetworkInspect(
 function decideNetworkRemove(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentNetwork(networkReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentNetwork(networkReferenceInPath(request), agent, dockerObjects);
   return denial ?? allow(request.forward);
 }
 
@@ -153,9 +157,13 @@ function decideNetworkRemove(
 function decideNetworkConnect(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentOrSharedNetwork(networkReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentOrSharedNetwork(
+    networkReferenceInPath(request),
+    agent,
+    dockerObjects,
+  );
   return denial ?? allow(request.forward);
 }
 
@@ -163,9 +171,13 @@ function decideNetworkConnect(
 function decideNetworkDisconnect(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentOrSharedNetwork(networkReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentOrSharedNetwork(
+    networkReferenceInPath(request),
+    agent,
+    dockerObjects,
+  );
   return denial ?? allow(request.forward);
 }
 
@@ -201,7 +213,7 @@ function networkRemoveChanges(
   _daemonBody: unknown,
   context: DaemonResponseContext,
 ): readonly AgentDockerObjectChange[] {
-  const network = context.resolved.network(networkReferenceInPath(context.request));
+  const network = context.dockerObjects.network(networkReferenceInPath(context.request));
   return network === null
     ? []
     : [{ change: "removed", object: { kind: "network", id: network.id } }];
@@ -211,8 +223,10 @@ function networkRemoveChanges(
  * The network reference in the request path. Throws when a network route matched a path that names
  * no network, which the route policy's path template rules out.
  */
-function networkReferenceInPath(request: { readonly matched: MatchedRoute }): NetworkReference {
-  const object = request.matched.objectInPath;
+function networkReferenceInPath(request: {
+  readonly routeMatch: DockerRouteMatch;
+}): NetworkReference {
+  const object = request.routeMatch.target;
   if (object?.kind !== "network") {
     throw new Error("A network route's path must name a network.");
   }

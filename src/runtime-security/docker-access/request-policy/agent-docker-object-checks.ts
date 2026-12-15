@@ -15,9 +15,9 @@ import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 export function denyUnlessAgentContainer(
   reference: ContainerReference,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
-  const id = daemon.containerId(reference);
+  const id = dockerObjects.containerId(reference);
   return id !== null && agent.containers.has(id)
     ? null
     : deny(`container "${reference}" does not belong to this agent`, "forbidden");
@@ -27,9 +27,9 @@ export function denyUnlessAgentContainer(
 export function denyUnlessAgentNetwork(
   reference: NetworkReference,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
-  const network = daemon.network(reference);
+  const network = dockerObjects.network(reference);
   return network !== null && agent.networks.has(network.id)
     ? null
     : deny(`network "${reference}" does not belong to this agent`, "forbidden");
@@ -39,9 +39,9 @@ export function denyUnlessAgentNetwork(
 export function denyUnlessAgentOrSharedNetwork(
   reference: NetworkReference,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
-  const network = daemon.network(reference);
+  const network = dockerObjects.network(reference);
   const allowed =
     network !== null && (agent.networks.has(network.id) || isSharedNetwork(network.name));
   return allowed ? null : deny(`network "${reference}" does not belong to this agent`, "forbidden");
@@ -62,9 +62,9 @@ export function denyUnlessAgentVolume(
 export function denyUnlessExecInAgentContainer(
   execId: ExecId,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
-  const execInstance = daemon.execInstance(execId);
+  const execInstance = dockerObjects.execInstance(execId);
   if (execInstance === null) return deny(`no such exec instance: ${execId}`, "not-found");
   return agent.containers.has(execInstance.containerId)
     ? null

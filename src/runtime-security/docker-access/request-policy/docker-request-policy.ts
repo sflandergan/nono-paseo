@@ -7,14 +7,9 @@ import {
 } from "../docker-api-version.ts";
 import { isJsonObject, parseStrictJson } from "../strict-json.ts";
 import { parseVolumeName } from "../volume-name.ts";
+import { parseDockerApiPath } from "./docker-api-path.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
 import { collectFieldReferences, forwardFields, reviewFields } from "./docker-field-policies.ts";
-import {
-  matchPathTemplate,
-  pathTemplatesOverlap,
-  splitDockerPath,
-  type DockerObjectInPath,
-} from "./docker-path.ts";
 import {
   allow,
   deny,
@@ -28,10 +23,15 @@ import {
   type DockerObjectReferences,
 } from "./docker-object-references.ts";
 import { dockerRoutePolicies } from "./docker-route-policies.ts";
+import {
+  dockerRoutePathsOverlap,
+  matchDockerRoutePath,
+  type TargetDockerObject,
+} from "./docker-route-path.ts";
 import type {
   DockerRequestBody,
+  DockerRouteMatch,
   DockerRoutePolicy,
-  MatchedRoute,
   ParsedDockerRequest,
   ReviewedDockerRequest,
 } from "./docker-route-policy.ts";
@@ -56,9 +56,9 @@ const defaultRequestPolicy = createDockerRequestPolicy(dockerRoutePolicies);
  * match one request, because a request must never have two possible rules.
  */
 export function createDockerRequestPolicy(policies: readonly DockerRoutePolicy[]): {
-  readonly matchDockerRoute: (method: string, pathname: string) => MatchedRoute | Deny;
+  readonly matchDockerRoute: (method: string, pathname: string) => DockerRouteMatch | Deny;
   readonly readDockerRequest: (
-    matched: MatchedRoute,
+    matched: DockerRouteMatch,
     request: {
       readonly query: URLSearchParams;
       readonly bodyText: string | null;
@@ -66,17 +66,17 @@ export function createDockerRequestPolicy(policies: readonly DockerRoutePolicy[]
     },
   ) => ParsedDockerRequest | Deny;
   readonly judgeDockerRequest: (
-    parsed: ParsedDockerRequest,
+    request: ParsedDockerRequest,
     agent: AgentDockerObjectsSnapshot,
-    resolved: ResolvedDockerObjects,
+    dockerObjects: ResolvedDockerObjects,
   ) => DockerPolicyDecision;
 } {
   assertNoOverlappingRoutePolicies(policies);
   return {
     matchDockerRoute: (method, pathname) => matchRouteIn(policies, method, pathname),
     readDockerRequest: (matched, request) => readRequestIn(matched, request),
-    judgeDockerRequest: (parsed, agent, resolved) =>
-      judgeRequestIn(parsed.matched.policy, parsed, agent, resolved),
+    judgeDockerRequest: (request, agent, dockerObjects) =>
+      judgeRequestIn(request.routeMatch.policy, request, agent, dockerObjects),
   };
 }
 
@@ -93,9 +93,9 @@ function matchRouteIn(
   policies: readonly DockerRoutePolicy[],
   method: string,
   pathname: string,
-): MatchedRoute | Deny {
-  const path = splitDockerPath(pathname);
-  if ("denial" in path) return deny(path.denial, "forbidden");
+): DockerRouteMatch | Deny {
+  const path = parseDockerApiPath(pathname);
+  if ("reason" in path) return deny(path.reason, "forbidden");
   if (
     path.version !== null &&
     compareDockerApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0
@@ -107,15 +107,15 @@ function matchRouteIn(
   }
   for (const policy of policies) {
     if (!policy.route.methods.includes(method)) continue;
-    const match = matchPathTemplate(policy.route.path, path.segments);
+    const match = matchDockerRoutePath(policy.route.path, path.segments);
     if (match.outcome === "none") continue;
-    if (match.outcome === "denial") return deny(match.denial, "malformed");
+    if (match.outcome === "malformed") return deny(match.reason, "malformed");
     return {
       policy,
       version: path.version,
       segments: path.segments,
-      objectIndex: match.objectIndex,
-      objectInPath: match.objectInPath,
+      targetIndex: match.targetIndex,
+      target: match.target,
     };
   }
   return deny(
@@ -125,7 +125,7 @@ function matchRouteIn(
 }
 
 function readRequestIn(
-  matched: MatchedRoute,
+  matched: DockerRouteMatch,
   request: {
     readonly query: URLSearchParams;
     readonly bodyText: string | null;
@@ -138,14 +138,14 @@ function readRequestIn(
   if ("outcome" in parsedBody) return parsedBody;
   const body = parsedBody.body;
   const references = mergeDockerObjectReferences([
-    pathReferences(matched.objectInPath),
+    pathReferences(matched.target),
     collectFieldReferences(matched.policy.queryParameters, request.query),
     ...(body !== null && matched.policy.requestBody.kind === "json"
       ? [collectFieldReferences(matched.policy.requestBody.fields, body)]
       : []),
   ]);
   return {
-    matched,
+    routeMatch: matched,
     forwardVersion:
       matched.version ??
       olderDockerApiVersion(REVIEWED_DOCKER_API_VERSION, request.daemonApiVersion),
@@ -157,36 +157,44 @@ function readRequestIn(
 
 function judgeRequestIn(
   policy: DockerRoutePolicy,
-  parsed: ParsedDockerRequest,
+  request: ParsedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  resolved: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const unknown = firstUnknownReference(parsed.references, resolved);
+  const unknown = firstUnknownReference(request.references, dockerObjects);
   if (unknown !== null) return deny(unknown, "not-found");
-  const queryDenial = reviewFields(policy.queryParameters, parsed.query, "query", agent, resolved);
+  const queryDenial = reviewFields(
+    policy.queryParameters,
+    request.query,
+    "query",
+    agent,
+    dockerObjects,
+  );
   if (queryDenial !== null) return queryDenial;
-  if (parsed.body !== null && policy.requestBody.kind === "json") {
+  if (request.body !== null && policy.requestBody.kind === "json") {
     const bodyDenial = reviewFields(
       policy.requestBody.fields,
-      parsed.body,
+      request.body,
       policy.route.name,
       agent,
-      resolved,
+      dockerObjects,
     );
     if (bodyDenial !== null) return bodyDenial;
   }
-  const query = forwardFields(policy.queryParameters, parsed.query, resolved);
+  const query = forwardFields(policy.queryParameters, request.query, dockerObjects);
   const body =
-    parsed.body !== null && policy.requestBody.kind === "json"
-      ? forwardFields(policy.requestBody.fields, parsed.body, resolved)
+    request.body !== null && policy.requestBody.kind === "json"
+      ? forwardFields(policy.requestBody.fields, request.body, dockerObjects)
       : null;
   const forward: DockerRequestToForward = {
-    path: forwardPath(parsed.matched, parsed.forwardVersion, resolved),
+    path: forwardPath(request.routeMatch, request.forwardVersion, dockerObjects),
     query,
     body: body === null ? null : JSON.stringify(body),
   };
-  const reviewed: ReviewedDockerRequest = { matched: parsed.matched, body, query, forward };
-  return policy.decide === undefined ? allow(forward) : policy.decide(reviewed, agent, resolved);
+  const reviewed: ReviewedDockerRequest = { routeMatch: request.routeMatch, body, query, forward };
+  return policy.decide === undefined
+    ? allow(forward)
+    : policy.decide(reviewed, agent, dockerObjects);
 }
 
 function parseRequestBody(
@@ -208,16 +216,16 @@ function parseRequestBody(
     : deny("request body must be a JSON object", "malformed");
 }
 
-function pathReferences(object: DockerObjectInPath | null): DockerObjectReferences {
-  switch (object?.kind) {
+function pathReferences(target: TargetDockerObject | null): DockerObjectReferences {
+  switch (target?.kind) {
     case "container":
-      return { ...noDockerObjectReferences, containers: [object.reference] };
+      return { ...noDockerObjectReferences, containers: [target.reference] };
     case "network":
-      return { ...noDockerObjectReferences, networks: [object.reference] };
+      return { ...noDockerObjectReferences, networks: [target.reference] };
     case "exec":
-      return { ...noDockerObjectReferences, execInstances: [object.execId] };
+      return { ...noDockerObjectReferences, execInstances: [target.execId] };
     case "volume": {
-      const name = parseVolumeName(object.name);
+      const name = parseVolumeName(target.name);
       return name === null
         ? noDockerObjectReferences
         : { ...noDockerObjectReferences, volumeNames: [name] };
@@ -239,28 +247,30 @@ function firstUnreviewedQueryParameter(
 
 function firstUnknownReference(
   references: DockerObjectReferences,
-  resolved: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): string | null {
   const container = references.containers.find(
-    (reference) => resolved.containerId(reference) === null,
+    (reference) => dockerObjects.containerId(reference) === null,
   );
   if (container !== undefined) return `no such container: ${container}`;
-  const network = references.networks.find((reference) => resolved.network(reference) === null);
+  const network = references.networks.find(
+    (reference) => dockerObjects.network(reference) === null,
+  );
   if (network !== undefined) return `no such network: ${network}`;
   const execInstance = references.execInstances.find(
-    (execId) => resolved.execInstance(execId) === null,
+    (execId) => dockerObjects.execInstance(execId) === null,
   );
   return execInstance === undefined ? null : `no such exec instance: ${execInstance}`;
 }
 
 function forwardPath(
-  matched: MatchedRoute,
+  matched: DockerRouteMatch,
   version: DockerApiVersion,
-  resolved: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): string {
   const segments = matched.segments.map((segment, index) =>
-    index === matched.objectIndex && matched.objectInPath !== null
-      ? forwardedObjectSegment(matched.objectInPath, resolved)
+    index === matched.targetIndex && matched.target !== null
+      ? forwardedObjectSegment(matched.target, dockerObjects)
       : segment,
   );
   return `/v${version}/${segments.map(encodeURIComponent).join("/")}`;
@@ -268,32 +278,32 @@ function forwardPath(
 
 /** The full ID of a container or network, or the unchanged name of a volume or exec instance. */
 function forwardedObjectSegment(
-  object: DockerObjectInPath,
-  resolved: ResolvedDockerObjects,
+  target: TargetDockerObject,
+  dockerObjects: ResolvedDockerObjects,
 ): string {
-  switch (object.kind) {
+  switch (target.kind) {
     case "container": {
-      const id = resolved.containerId(object.reference);
+      const id = dockerObjects.containerId(target.reference);
       if (id === null) {
         throw new Error(
-          `The container reference "${object.reference}" was not resolved before it was used.`,
+          `The container reference "${target.reference}" was not resolved before it was used.`,
         );
       }
       return id;
     }
     case "network": {
-      const network = resolved.network(object.reference);
+      const network = dockerObjects.network(target.reference);
       if (network === null) {
         throw new Error(
-          `The network reference "${object.reference}" was not resolved before it was used.`,
+          `The network reference "${target.reference}" was not resolved before it was used.`,
         );
       }
       return network.id;
     }
     case "volume":
-      return object.name;
+      return target.name;
     case "exec":
-      return object.execId;
+      return target.execId;
   }
 }
 
@@ -303,7 +313,7 @@ function assertNoOverlappingRoutePolicies(policies: readonly DockerRoutePolicy[]
       const left = policies[leftIndex];
       const right = policies[rightIndex];
       if (!methodsOverlap(left.route.methods, right.route.methods)) continue;
-      if (pathTemplatesOverlap(left.route.path, right.route.path)) {
+      if (dockerRoutePathsOverlap(left.route.path, right.route.path)) {
         throw new Error(
           `The Docker route policies "${left.route.name}" and "${right.route.name}" can match the same request.`,
         );

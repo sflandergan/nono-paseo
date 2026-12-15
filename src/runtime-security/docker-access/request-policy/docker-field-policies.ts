@@ -47,13 +47,13 @@ export function nestedFields(fields: DockerFieldPolicies): DockerFieldPolicy {
   return {
     references: (value) =>
       isJsonObject(value) ? collectFieldReferences(fields, value) : noDockerObjectReferences,
-    review: (value, field, agent, daemon) => {
+    review: (value, field, agent, dockerObjects) => {
       if (isAbsent(value)) return null;
       if (!isJsonObject(value)) return deny(`${field} must be an object`, "forbidden");
-      return reviewFields(fields, value, field, agent, daemon);
+      return reviewFields(fields, value, field, agent, dockerObjects);
     },
-    forward: (value, daemon) =>
-      isJsonObject(value) ? forwardFields(fields, value, daemon) : value,
+    forward: (value, dockerObjects) =>
+      isJsonObject(value) ? forwardFields(fields, value, dockerObjects) : value,
   };
 }
 
@@ -66,17 +66,19 @@ export function listOf(policy: DockerFieldPolicy): DockerFieldPolicy {
             value.map((entry) => policy.references?.(entry) ?? noDockerObjectReferences),
           )
         : noDockerObjectReferences,
-    review: (value, field, agent, daemon) => {
+    review: (value, field, agent, dockerObjects) => {
       if (isAbsent(value)) return null;
       if (!Array.isArray(value)) return deny(`${field} must be a list`, "forbidden");
       for (const entry of value) {
-        const denial = policy.review(entry, field, agent, daemon);
+        const denial = policy.review(entry, field, agent, dockerObjects);
         if (denial !== null) return denial;
       }
       return null;
     },
-    forward: (value, daemon) =>
-      Array.isArray(value) ? value.map((entry) => policy.forward?.(entry, daemon) ?? entry) : value,
+    forward: (value, dockerObjects) =>
+      Array.isArray(value)
+        ? value.map((entry) => policy.forward?.(entry, dockerObjects) ?? entry)
+        : value,
   };
 }
 
@@ -95,23 +97,23 @@ export function objectKeyedBy(
         ),
       ]);
     },
-    review: (value, field, agent, daemon) => {
+    review: (value, field, agent, dockerObjects) => {
       if (isAbsent(value)) return null;
       if (!isJsonObject(value)) return deny(`${field} must be an object`, "forbidden");
       for (const [key, entry] of Object.entries(value)) {
-        const keyDenial = keyPolicy.review(key, field, agent, daemon);
+        const keyDenial = keyPolicy.review(key, field, agent, dockerObjects);
         if (keyDenial !== null) return keyDenial;
-        const valueDenial = valuePolicy.review(entry, key, agent, daemon);
+        const valueDenial = valuePolicy.review(entry, key, agent, dockerObjects);
         if (valueDenial !== null) return valueDenial;
       }
       return null;
     },
-    forward: (value, daemon) => {
+    forward: (value, dockerObjects) => {
       if (!isJsonObject(value)) return value;
       const forwarded = Object.create(null) as Record<string, unknown>;
       for (const [key, entry] of Object.entries(value)) {
-        const forwardedKey = keyPolicy.forward?.(key, daemon) ?? key;
-        forwarded[String(forwardedKey)] = valuePolicy.forward?.(entry, daemon) ?? entry;
+        const forwardedKey = keyPolicy.forward?.(key, dockerObjects) ?? key;
+        forwarded[String(forwardedKey)] = valuePolicy.forward?.(entry, dockerObjects) ?? entry;
       }
       return forwarded;
     },
@@ -149,45 +151,45 @@ export function reviewFields(
   value: URLSearchParams | Readonly<Record<string, unknown>>,
   label: string,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
   return value instanceof URLSearchParams
-    ? reviewQueryFields(fields, value, agent, daemon)
-    : reviewBodyFields(fields, value, label, agent, daemon);
+    ? reviewQueryFields(fields, value, agent, dockerObjects)
+    : reviewBodyFields(fields, value, label, agent, dockerObjects);
 }
 
 /** Applies every listed field policy's `forward` and returns new field values; never mutates input. */
 export function forwardFields(
   fields: DockerFieldPolicies,
   value: URLSearchParams,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): URLSearchParams;
 export function forwardFields(
   fields: DockerFieldPolicies,
   value: Readonly<Record<string, unknown>>,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Record<string, unknown>;
 export function forwardFields(
   fields: DockerFieldPolicies,
   value: URLSearchParams | Readonly<Record<string, unknown>>,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): URLSearchParams | Record<string, unknown> {
   return value instanceof URLSearchParams
-    ? forwardQueryFields(fields, value, daemon)
-    : forwardBodyFields(fields, value, daemon);
+    ? forwardQueryFields(fields, value, dockerObjects)
+    : forwardBodyFields(fields, value, dockerObjects);
 }
 
 function reviewQueryFields(
   fields: DockerFieldPolicies,
   query: URLSearchParams,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
   for (const [name, entry] of query.entries()) {
     const policy = fieldPolicy(fields, name);
     if (policy === undefined)
       return deny(`unreviewed parameter "${name}" is not allowed`, "forbidden");
-    const denial = policy.review(entry, name, agent, daemon);
+    const denial = policy.review(entry, name, agent, dockerObjects);
     if (denial !== null) return denial;
   }
   return null;
@@ -198,12 +200,12 @@ function reviewBodyFields(
   object: Readonly<Record<string, unknown>>,
   label: string,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
   for (const field of Object.keys(object)) {
     const policy = fieldPolicy(fields, field);
     if (policy === undefined) return deny(unreviewedFieldReason(field, fields, label), "forbidden");
-    const denial = policy.review(object[field], field, agent, daemon);
+    const denial = policy.review(object[field], field, agent, dockerObjects);
     if (denial !== null) return denial;
   }
   return null;
@@ -212,11 +214,11 @@ function reviewBodyFields(
 function forwardQueryFields(
   fields: DockerFieldPolicies,
   query: URLSearchParams,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): URLSearchParams {
   const forwarded = new URLSearchParams();
   for (const [name, entry] of query.entries()) {
-    const value = fieldPolicy(fields, name)?.forward?.(entry, daemon) ?? entry;
+    const value = fieldPolicy(fields, name)?.forward?.(entry, dockerObjects) ?? entry;
     if (typeof value !== "string") {
       throw new Error(`The field policy for query parameter "${name}" must forward a string.`);
     }
@@ -228,11 +230,11 @@ function forwardQueryFields(
 function forwardBodyFields(
   fields: DockerFieldPolicies,
   object: Readonly<Record<string, unknown>>,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Record<string, unknown> {
   const forwarded = Object.create(null) as Record<string, unknown>;
   for (const [field, entry] of Object.entries(object)) {
-    forwarded[field] = fieldPolicy(fields, field)?.forward?.(entry, daemon) ?? entry;
+    forwarded[field] = fieldPolicy(fields, field)?.forward?.(entry, dockerObjects) ?? entry;
   }
   return forwarded;
 }

@@ -1,4 +1,3 @@
-import { parseDockerApiVersion, type DockerApiVersion } from "../docker-api-version.ts";
 import { parseExecId, type ExecId } from "../docker-object-id.ts";
 import {
   containerReference,
@@ -8,64 +7,47 @@ import {
 } from "../docker-object-reference.ts";
 
 /**
- * Splitting a Docker request path into its API version and decoded segments, and matching decoded
- * segments to a reviewed route's path template.
+ * Matches a request's decoded path segments to a Docker route's path, naming the target Docker
+ * object, and detects two Docker route paths that could match the same request.
  */
 
-/** The object a matched path names, as the client wrote it; the proxy resolves it per request. */
-export type DockerObjectInPath =
+/**
+ * The target Docker object a matched path names, as the client wrote it; the proxy resolves it per
+ * request.
+ */
+export type TargetDockerObject =
   | { readonly kind: "container"; readonly reference: ContainerReference }
   | { readonly kind: "network"; readonly reference: NetworkReference }
   | { readonly kind: "volume"; readonly name: string }
   | { readonly kind: "exec"; readonly execId: ExecId };
 
-/** A request path split into its optional API version and decoded segments, or the denial reason. */
-export type DockerApiPath =
-  | { readonly version: DockerApiVersion | null; readonly segments: readonly string[] }
-  | { readonly denial: string };
-
-/** A template matched to segments, the malformed object it names, or no match at all. */
-export type DockerPathMatch =
+/** A route path matched to segments, the malformed target it names, or no match at all. */
+export type DockerRoutePathMatch =
   | {
       readonly outcome: "match";
-      readonly objectIndex: number | null;
-      readonly objectInPath: DockerObjectInPath | null;
+      readonly targetIndex: number | null;
+      readonly target: TargetDockerObject | null;
     }
-  | { readonly outcome: "denial"; readonly denial: string }
+  | { readonly outcome: "malformed"; readonly reason: string }
   | { readonly outcome: "none" };
 
 const IMAGE_PLACEHOLDER = "{image...}";
 
 /**
- * Splits a request path into its optional `/vX.Y` version and percent-decoded segments. A segment
- * that decodes to `/`, `\`, NUL, `.`, or `..` is refused, so an encoded separator can never make the
- * daemon see a different route than the policy checked.
+ * Matches a Docker route's path to decoded segments. `{container}`, `{network}`, `{volume}`, and
+ * `{exec}` match one segment and become the target Docker object; `{image...}` matches one or more
+ * segments and never names a target Docker object.
  */
-export function splitDockerPath(pathname: string): DockerApiPath {
-  const versionMatch = /^\/v(\d+\.\d+)(?=\/|$)/.exec(pathname);
-  const rest = versionMatch === null ? pathname : pathname.slice(versionMatch[0].length);
-  const segments: string[] = [];
-  for (const raw of rest.split("/")) {
-    if (raw === "") continue;
-    const decoded = decodeSegment(raw);
-    if (decoded === null) return { denial: `path segment "${raw}" is not allowed` };
-    segments.push(decoded);
-  }
-  return { version: parseDockerApiVersion(versionMatch?.[1]), segments };
-}
-
-/**
- * Matches a path template to decoded segments. `{container}`, `{network}`, `{volume}`, and `{exec}`
- * match one segment and become the object named in the path; `{image...}` matches one or more
- * segments and never names an object.
- */
-export function matchPathTemplate(template: string, segments: readonly string[]): DockerPathMatch {
+export function matchDockerRoutePath(
+  template: string,
+  segments: readonly string[],
+): DockerRoutePathMatch {
   const tokens = template.split("/").filter((token) => token !== "");
   const imageIndex = tokens.indexOf(IMAGE_PLACEHOLDER);
   if (imageIndex !== -1) return matchImageTemplate(tokens, segments, imageIndex);
   if (tokens.length !== segments.length) return { outcome: "none" };
-  let objectIndex: number | null = null;
-  let objectInPath: DockerObjectInPath | null = null;
+  let targetIndex: number | null = null;
+  let target: TargetDockerObject | null = null;
   for (const [index, token] of tokens.entries()) {
     const segment = segments[index] ?? "";
     const parsed = parseObjectPlaceholder(token, segment);
@@ -73,19 +55,19 @@ export function matchPathTemplate(template: string, segments: readonly string[])
       if (token !== segment) return { outcome: "none" };
       continue;
     }
-    if ("denial" in parsed) return { outcome: "denial", denial: parsed.denial };
-    objectIndex = index;
-    objectInPath = parsed.object;
+    if ("reason" in parsed) return { outcome: "malformed", reason: parsed.reason };
+    targetIndex = index;
+    target = parsed.target;
   }
-  return { outcome: "match", objectIndex, objectInPath };
+  return { outcome: "match", targetIndex, target };
 }
 
 /**
- * True when some decoded path could match both templates. Every placeholder is a wildcard and
- * `{image...}` additionally matches one or more segments, so two routes with overlapping templates
+ * True when some decoded path could match both Docker route paths. Every placeholder is a wildcard
+ * and `{image...}` additionally matches one or more segments, so two routes with overlapping paths
  * would leave one request with an ambiguous policy.
  */
-export function pathTemplatesOverlap(left: string, right: string): boolean {
+export function dockerRoutePathsOverlap(left: string, right: string): boolean {
   const leftTokens = templateTokens(left);
   const rightTokens = templateTokens(right);
   const leftStar = leftTokens.indexOf(IMAGE_PLACEHOLDER);
@@ -101,31 +83,34 @@ export function pathTemplatesOverlap(left: string, right: string): boolean {
   return twoStarTemplatesOverlap(leftTokens, rightTokens, leftStar, rightStar);
 }
 
-/** A placeholder's parsed object, the denial of a malformed value, or `null` for a literal token. */
+/**
+ * A placeholder's parsed target Docker object, the reason a malformed value is refused, or `null`
+ * for a literal token.
+ */
 function parseObjectPlaceholder(
   token: string,
   value: string,
-): { readonly object: DockerObjectInPath } | { readonly denial: string } | null {
+): { readonly target: TargetDockerObject } | { readonly reason: string } | null {
   switch (token) {
     case "{container}": {
       const reference = containerReference(value);
       return reference === null
-        ? { denial: `container reference "${value}" is malformed` }
-        : { object: { kind: "container", reference } };
+        ? { reason: `container reference "${value}" is malformed` }
+        : { target: { kind: "container", reference } };
     }
     case "{network}": {
       const reference = networkReference(value);
       return reference === null
-        ? { denial: `network reference "${value}" is malformed` }
-        : { object: { kind: "network", reference } };
+        ? { reason: `network reference "${value}" is malformed` }
+        : { target: { kind: "network", reference } };
     }
     case "{volume}":
-      return { object: { kind: "volume", name: value } };
+      return { target: { kind: "volume", name: value } };
     case "{exec}": {
       const execId = parseExecId(value);
       return execId === null
-        ? { denial: `exec ID "${value}" is malformed` }
-        : { object: { kind: "exec", execId } };
+        ? { reason: `exec ID "${value}" is malformed` }
+        : { target: { kind: "exec", execId } };
     }
     default:
       return null;
@@ -137,14 +122,14 @@ function matchImageTemplate(
   tokens: readonly string[],
   segments: readonly string[],
   imageIndex: number,
-): DockerPathMatch {
+): DockerRoutePathMatch {
   const prefix = tokens.slice(0, imageIndex);
   const suffix = tokens.slice(imageIndex + 1);
   if (segments.length < prefix.length + suffix.length + 1) return { outcome: "none" };
   const head = segments.slice(0, prefix.length);
   const tail = segments.slice(segments.length - suffix.length);
   return sameSegments(head, prefix) && sameSegments(tail, suffix)
-    ? { outcome: "match", objectIndex: null, objectInPath: null }
+    ? { outcome: "match", targetIndex: null, target: null }
     : { outcome: "none" };
 }
 
@@ -200,14 +185,4 @@ function twoStarTemplatesOverlap(
     }
   }
   return true;
-}
-
-function decodeSegment(raw: string): string | null {
-  let decoded: string;
-  try {
-    decoded = decodeURIComponent(raw);
-  } catch {
-    return null;
-  }
-  return decoded === "." || decoded === ".." || /[/\\\0]/.test(decoded) ? null : decoded;
 }

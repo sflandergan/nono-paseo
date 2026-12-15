@@ -129,7 +129,7 @@ function changes(
   assert.ok(handler !== undefined);
   const context: DaemonResponseContext = {
     request,
-    resolved: resolvedObjects(),
+    dockerObjects: resolvedObjects(),
     daemonApiVersion: testApiVersion("1.56"),
     reservedVolumeNames: reservedVolumeNames.map(requiredVolumeName),
   };

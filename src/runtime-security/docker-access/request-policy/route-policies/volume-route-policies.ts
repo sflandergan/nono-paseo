@@ -13,8 +13,8 @@ import { allow, deny, type DockerPolicyDecision } from "../docker-policy-decisio
 import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
+  DockerRouteMatch,
   DockerRoutePolicy,
-  MatchedRoute,
   ReviewedDockerRequest,
 } from "../docker-route-policy.ts";
 import { clientLabels, withOwnerLabel } from "../owner-label.ts";
@@ -30,7 +30,7 @@ const unusedVolumeName: DockerFieldPolicy = {
       ? noDockerObjectReferences
       : { ...noDockerObjectReferences, volumeNames: [name] };
   },
-  review: (value, field, agent, daemon) => {
+  review: (value, field, agent, dockerObjects) => {
     if (typeof value !== "string") return deny(`${field} must be a string`, "forbidden");
     const name = parseVolumeName(value);
     if (name === null) return deny(`volume name "${value}" is not valid`, "malformed");
@@ -40,7 +40,7 @@ const unusedVolumeName: DockerFieldPolicy = {
         "forbidden",
       );
     }
-    return daemon.volumeExists(name) && !agent.volumes.has(name)
+    return dockerObjects.volumeExists(name) && !agent.volumes.has(name)
       ? deny(`volume "${name}" already exists`, "forbidden")
       : null;
   },
@@ -126,8 +126,8 @@ function volumeRemoveChanges(
 }
 
 /** The volume name in the request path, or `""` when the path names no volume. */
-function volumeNameInPath(request: { readonly matched: MatchedRoute }): string {
-  const object = request.matched.objectInPath;
+function volumeNameInPath(request: { readonly routeMatch: DockerRouteMatch }): string {
+  const object = request.routeMatch.target;
   return object?.kind === "volume" ? object.name : "";
 }
 

@@ -30,12 +30,12 @@ export function agentContainerReference(
         ? noDockerObjectReferences
         : { ...noDockerObjectReferences, containers: [reference] };
     },
-    review: (value, field, agent, daemon) => {
+    review: (value, field, agent, dockerObjects) => {
       if (typeof value !== "string") return deny(`${field} must be a string`, "forbidden");
       const source = sourceOf(value);
       const reference = containerReference(source);
       if (reference === null) return deny(`no such container: ${source}`, "not-found");
-      const id = daemon.containerId(reference);
+      const id = dockerObjects.containerId(reference);
       if (id === null) return deny(`no such container: ${source}`, "not-found");
       return agent.containers.has(id)
         ? null
@@ -44,11 +44,11 @@ export function agentContainerReference(
             "forbidden",
           );
     },
-    forward: (value, daemon) => {
+    forward: (value, dockerObjects) => {
       if (typeof value !== "string") return value;
       const source = sourceOf(value);
       const reference = containerReference(source);
-      const id = reference === null ? null : daemon.containerId(reference);
+      const id = reference === null ? null : dockerObjects.containerId(reference);
       if (id === null) return value;
       // Docker would otherwise alias a link by the long ID, so a link without a suffix keeps the
       // name the client wrote as its alias.

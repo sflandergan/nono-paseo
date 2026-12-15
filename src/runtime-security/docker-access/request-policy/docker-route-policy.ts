@@ -3,8 +3,8 @@ import type { AgentDockerObject, AgentDockerObjectsSnapshot } from "../agent-doc
 import type { DockerApiVersion } from "../docker-api-version.ts";
 import type { VolumeName } from "../volume-name.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
-import type { DockerObjectInPath } from "./docker-path.ts";
 import type { DockerObjectReferences } from "./docker-object-references.ts";
+import type { TargetDockerObject } from "./docker-route-path.ts";
 import type { DockerPolicyDecision, DockerRequestToForward } from "./docker-policy-decision.ts";
 import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
@@ -49,7 +49,7 @@ export interface DaemonResponseHandling {
 /** The request and daemon answers a route's response handling may inspect. */
 export interface DaemonResponseContext {
   readonly request: ParsedDockerRequest;
-  readonly resolved: ResolvedDockerObjects;
+  readonly dockerObjects: ResolvedDockerObjects;
   readonly daemonApiVersion: DockerApiVersion;
   /** The volume names the proxy reserved for this request. */
   readonly reservedVolumeNames: readonly VolumeName[];
@@ -76,26 +76,29 @@ export interface DockerRoutePolicy {
   readonly decide?: (
     request: ReviewedDockerRequest,
     agent: AgentDockerObjectsSnapshot,
-    daemon: ResolvedDockerObjects,
+    dockerObjects: ResolvedDockerObjects,
   ) => DockerPolicyDecision;
   /** Omitted: pipe the daemon's reply unchanged. */
   readonly daemonResponse?: DaemonResponseHandling;
 }
 
-/** A request matched to a route policy: the version it asked for and the object its path names. */
-export interface MatchedRoute {
+/**
+ * A request matched to a route policy: the version it asked for and the target Docker object its
+ * path names.
+ */
+export interface DockerRouteMatch {
   readonly policy: DockerRoutePolicy;
   readonly version: DockerApiVersion | null;
   /** Decoded path segments, without the API version. */
   readonly segments: readonly string[];
-  /** The segment index of the object named in the path, or `null` when the path names none. */
-  readonly objectIndex: number | null;
-  readonly objectInPath: DockerObjectInPath | null;
+  /** The segment index of the path's target Docker object, or `null` when the path names none. */
+  readonly targetIndex: number | null;
+  readonly target: TargetDockerObject | null;
 }
 
 /** A request after the first policy stage: matched route, forward version, query, body, and references. */
 export interface ParsedDockerRequest {
-  readonly matched: MatchedRoute;
+  readonly routeMatch: DockerRouteMatch;
   /** The API version the request is forwarded at. */
   readonly forwardVersion: DockerApiVersion;
   readonly query: URLSearchParams;
@@ -109,7 +112,7 @@ export interface ParsedDockerRequest {
  * route policy's `decide` and the source of the request the proxy forwards.
  */
 export interface ReviewedDockerRequest {
-  readonly matched: MatchedRoute;
+  readonly routeMatch: DockerRouteMatch;
   /** The reviewed body, or `null` when the route has none. */
   readonly body: Record<string, unknown> | null;
   /** The reviewed query, with every value passed through its field policy's `forward`. */

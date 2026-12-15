@@ -9,8 +9,8 @@ import { mustBeEmpty, unrestricted } from "../docker-field-policies.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import { allow, type DockerPolicyDecision } from "../docker-policy-decision.ts";
 import type {
+  DockerRouteMatch,
   DockerRoutePolicy,
-  MatchedRoute,
   ReviewedDockerRequest,
 } from "../docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../resolved-docker-objects.ts";
@@ -71,9 +71,9 @@ export const execRoutePolicies: readonly DockerRoutePolicy[] = [
 function decideExecCreate(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, dockerObjects);
   return denial ?? allow(request.forward);
 }
 
@@ -81,9 +81,9 @@ function decideExecCreate(
 function decideExecOperation(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessExecInAgentContainer(execIdInPath(request), agent, daemon);
+  const denial = denyUnlessExecInAgentContainer(execIdInPath(request), agent, dockerObjects);
   return denial ?? allow(request.forward);
 }
 
@@ -91,8 +91,10 @@ function decideExecOperation(
  * The container reference in an exec create's path. Throws when the route matched a path that
  * names no container, which the route policy's path template rules out.
  */
-function containerReferenceInPath(request: { readonly matched: MatchedRoute }): ContainerReference {
-  const object = request.matched.objectInPath;
+function containerReferenceInPath(request: {
+  readonly routeMatch: DockerRouteMatch;
+}): ContainerReference {
+  const object = request.routeMatch.target;
   if (object?.kind !== "container") {
     throw new Error("An exec create's path must name a container.");
   }
@@ -103,8 +105,8 @@ function containerReferenceInPath(request: { readonly matched: MatchedRoute }): 
  * The exec instance ID in an exec route's path. Throws when the route matched a path that names no
  * exec instance, which the route policy's path template rules out.
  */
-function execIdInPath(request: { readonly matched: MatchedRoute }): ExecId {
-  const object = request.matched.objectInPath;
+function execIdInPath(request: { readonly routeMatch: DockerRouteMatch }): ExecId {
+  const object = request.routeMatch.target;
   if (object?.kind !== "exec") {
     throw new Error("An exec route's path must name an exec instance.");
   }

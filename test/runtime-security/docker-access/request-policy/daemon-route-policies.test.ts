@@ -65,7 +65,7 @@ function responseContext(
   request: ParsedDockerRequest,
   daemonApiVersion: DockerApiVersion,
 ): DaemonResponseContext {
-  return { request, resolved: resolvedObjects(), daemonApiVersion, reservedVolumeNames: [] };
+  return { request, dockerObjects: resolvedObjects(), daemonApiVersion, reservedVolumeNames: [] };
 }
 
 function eventQuery(requestQuery: string, filters: unknown): string {

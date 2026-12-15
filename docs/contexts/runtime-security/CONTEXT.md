@@ -87,6 +87,11 @@ _Avoid_: Field rule, check
 **Request field**:
 A named value in a Docker request: a URL query parameter or a JSON body field.
 
+**Target Docker object**:
+The container, network, volume, or exec instance a Docker route acts on, as the client named it in
+the request path.
+_Avoid_: Object in path, path object
+
 **Docker object reference**:
 What a Docker client uses to name a container or network: its name, a short ID, or its full ID.
 A name can point to a different object after the one it named is removed.

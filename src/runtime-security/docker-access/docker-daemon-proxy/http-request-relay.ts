@@ -146,7 +146,7 @@ async function relayDaemonReply(
   context: DockerProxyContext,
 ): Promise<void> {
   const status = daemonResponse.statusCode ?? 502;
-  const handling = inFlight.request.matched.policy.daemonResponse;
+  const handling = inFlight.request.routeMatch.policy.daemonResponse;
   const responseContext = daemonResponseContext(inFlight);
   const headers = daemonReplyHeaders(daemonResponse.headers, handling, responseContext);
   if (handling?.body === undefined && handling?.changes === undefined) {
@@ -172,7 +172,7 @@ async function relayDaemonReply(
 function daemonResponseContext(inFlight: ForwardedDockerRequest): DaemonResponseContext {
   return {
     request: inFlight.request,
-    resolved: inFlight.resolved,
+    dockerObjects: inFlight.resolved,
     daemonApiVersion: inFlight.daemonApiVersion,
     reservedVolumeNames: inFlight.reservedVolumeNames,
   };
@@ -192,7 +192,7 @@ async function collectReplyBody(
   try {
     return await collectBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
   } catch (error: unknown) {
-    const changes = inFlight.request.matched.policy.daemonResponse?.changes;
+    const changes = inFlight.request.routeMatch.policy.daemonResponse?.changes;
     if (status >= 200 && status < 300 && changes !== undefined) {
       await applyObjectChanges(changes(null, daemonResponseContext(inFlight)), context.objects);
       warnReplyNotRecorded(
@@ -214,7 +214,7 @@ async function recordReplyChanges(
   inFlight: ForwardedDockerRequest,
   context: DockerProxyContext,
 ): Promise<void> {
-  const changes = inFlight.request.matched.policy.daemonResponse?.changes;
+  const changes = inFlight.request.routeMatch.policy.daemonResponse?.changes;
   if (status < 200 || status >= 300 || changes === undefined) return;
   if (json === null && text !== "") {
     warnReplyNotRecorded(inFlight, context, status, "its reply was not JSON");
@@ -230,7 +230,7 @@ function warnReplyNotRecorded(
   unreadableReply: string,
 ): void {
   context.logger.warn(
-    `nono-paseo: ${inFlight.request.matched.policy.route.name} succeeded (status ${status}) but ${unreadableReply}; an object it created may not be recorded`,
+    `nono-paseo: ${inFlight.request.routeMatch.policy.route.name} succeeded (status ${status}) but ${unreadableReply}; an object it created may not be recorded`,
   );
 }
 

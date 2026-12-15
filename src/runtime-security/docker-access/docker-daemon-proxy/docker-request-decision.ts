@@ -5,7 +5,10 @@ import type { DockerApiVersionLookup, DockerDaemonClient } from "../docker-daemo
 import { resolveDockerObjectReferences } from "../docker-object-resolution.ts";
 import type { Allow, DockerRequestToForward } from "../request-policy/docker-policy-decision.ts";
 import { judgeDockerRequest, readDockerRequest } from "../request-policy/docker-request-policy.ts";
-import type { MatchedRoute, ParsedDockerRequest } from "../request-policy/docker-route-policy.ts";
+import type {
+  DockerRouteMatch,
+  ParsedDockerRequest,
+} from "../request-policy/docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../request-policy/resolved-docker-objects.ts";
 import type { VolumeName } from "../volume-name.ts";
 import { deniedReply, unreachableReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
@@ -41,7 +44,7 @@ export interface ForwardedDockerRequest {
  * returned with its anonymous volume names reserved, and anything else is the proxy's error reply.
  */
 export async function decideRequest(
-  matched: MatchedRoute,
+  matched: DockerRouteMatch,
   query: URLSearchParams,
   bodyText: string | null,
   context: DockerProxyContext,

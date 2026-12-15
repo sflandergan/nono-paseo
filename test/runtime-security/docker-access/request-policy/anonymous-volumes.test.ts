@@ -5,7 +5,7 @@ import type {
   BodyNeedingVolumeNames,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import type {
-  MatchedRoute,
+  DockerRouteMatch,
   ReviewedDockerRequest,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import { allowWithAnonymousVolumes } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/container-create/anonymous-volumes.ts";
@@ -17,7 +17,7 @@ import { fakePolicy } from "./request-policy-test-support.ts";
 
 /** Counting and assigning the generated anonymous volumes of a reviewed container create body. */
 
-const MATCHED: MatchedRoute = {
+const MATCHED: DockerRouteMatch = {
   policy: fakePolicy({
     name: "container-create",
     methods: ["POST"],
@@ -25,8 +25,8 @@ const MATCHED: MatchedRoute = {
   }),
   version: null,
   segments: ["containers", "create"],
-  objectIndex: null,
-  objectInPath: null,
+  targetIndex: null,
+  target: null,
 };
 
 const FORWARD = {
@@ -37,7 +37,7 @@ const FORWARD = {
 
 function reviewedRequest(body: Record<string, unknown>): ReviewedDockerRequest {
   return {
-    matched: MATCHED,
+    routeMatch: MATCHED,
     body,
     query: new URLSearchParams("name=work"),
     forward: { ...FORWARD, query: new URLSearchParams(FORWARD.query) },

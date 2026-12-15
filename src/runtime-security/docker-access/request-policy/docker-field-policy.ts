@@ -17,10 +17,10 @@ export interface DockerFieldPolicy {
     value: unknown,
     field: string,
     agent: AgentDockerObjectsSnapshot,
-    daemon: ResolvedDockerObjects,
+    dockerObjects: ResolvedDockerObjects,
   ) => Deny | null;
   /** The value the daemon receives; tolerates any JSON shape and returns it unchanged. */
-  readonly forward?: (value: unknown, daemon: ResolvedDockerObjects) => unknown;
+  readonly forward?: (value: unknown, dockerObjects: ResolvedDockerObjects) => unknown;
 }
 
 /** The reviewed request fields of one object, keyed by the Docker API's exact field name. */

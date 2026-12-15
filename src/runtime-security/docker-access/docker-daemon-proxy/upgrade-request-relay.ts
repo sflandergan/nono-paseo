@@ -6,7 +6,7 @@ import {
   matchDockerRoute,
   MAX_STRICT_JSON_BODY_BYTES,
 } from "../request-policy/docker-request-policy.ts";
-import type { MatchedRoute } from "../request-policy/docker-route-policy.ts";
+import type { DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
 import {
   decideRequest,
   forwardTarget,
@@ -59,7 +59,7 @@ function writeRawReplyForError(socket: Duplex, reply: ProxyErrorReply): void {
   writeRawErrorReply(socket, reply.status, JSON.stringify({ message: reply.message }));
 }
 
-function upgradeNotAllowedReply(matched: MatchedRoute): ProxyErrorReply {
+function upgradeNotAllowedReply(matched: DockerRouteMatch): ProxyErrorReply {
   return {
     kind: "error",
     status: 403,
@@ -79,7 +79,7 @@ interface UpgradeBody {
 async function readUpgradeRequestBody(
   req: IncomingMessage,
   head: Buffer,
-  matched: MatchedRoute,
+  matched: DockerRouteMatch,
 ): Promise<UpgradeBody | ProxyErrorReply> {
   if (matched.policy.requestBody.kind !== "json") return { text: null, early: head };
   const body = await readUpgradeBody(req, head);

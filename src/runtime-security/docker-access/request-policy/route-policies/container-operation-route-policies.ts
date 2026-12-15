@@ -10,8 +10,8 @@ import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
   DockerRequestBody,
+  DockerRouteMatch,
   DockerRoutePolicy,
-  MatchedRoute,
   ReviewedDockerRequest,
 } from "../docker-route-policy.ts";
 import { resourceLimitFields } from "../resource-limit-fields.ts";
@@ -125,9 +125,9 @@ function containerOperationPolicy(
 function decideContainerOperation(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, dockerObjects);
   return denial ?? allow(request.forward);
 }
 
@@ -135,9 +135,9 @@ function decideContainerOperation(
 function decideContainerUpdate(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, daemon);
+  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, dockerObjects);
   if (denial !== null) return denial;
   return request.body === null
     ? deny("a container update needs a JSON body", "malformed")
@@ -149,7 +149,7 @@ function containerRemoveChanges(
   _daemonBody: unknown,
   context: DaemonResponseContext,
 ): readonly AgentDockerObjectChange[] {
-  const id = context.resolved.containerId(containerReferenceInPath(context.request));
+  const id = context.dockerObjects.containerId(containerReferenceInPath(context.request));
   return id === null ? [] : [{ change: "removed", object: { kind: "container", id } }];
 }
 
@@ -165,8 +165,10 @@ function filterContainerList(daemonBody: unknown, agent: AgentDockerObjectsSnaps
  * The container reference in the request path. Throws when a container route matched a path that
  * names no container, which the route policy's path template rules out.
  */
-function containerReferenceInPath(request: { readonly matched: MatchedRoute }): ContainerReference {
-  const object = request.matched.objectInPath;
+function containerReferenceInPath(request: {
+  readonly routeMatch: DockerRouteMatch;
+}): ContainerReference {
+  const object = request.routeMatch.target;
   if (object?.kind !== "container") {
     throw new Error("A container route's path must name a container.");
   }

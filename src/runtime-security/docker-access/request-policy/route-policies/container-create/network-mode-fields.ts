@@ -35,7 +35,7 @@ export const networkMode: DockerFieldPolicy = {
       ? noDockerObjectReferences
       : { ...noDockerObjectReferences, networks: [reference] };
   },
-  review: (value, field, agent, daemon) => {
+  review: (value, field, agent, dockerObjects) => {
     if (value === undefined || value === null) return null;
     if (typeof value !== "string") return deny(`${field} must be a string`, "forbidden");
     if (
@@ -53,18 +53,18 @@ export const networkMode: DockerFieldPolicy = {
         value,
         "NetworkMode shares the namespace of a container that does not belong to this agent",
         agent,
-        daemon,
+        dockerObjects,
       );
     }
     return reviewNetworkReference(
       value,
       `NetworkMode names network "${value}", which does not belong to this agent`,
       agent,
-      daemon,
+      dockerObjects,
     );
   },
-  forward: (value, daemon) =>
-    forwardContainerMode(value, daemon) ?? forwardNetworkMode(value, daemon),
+  forward: (value, dockerObjects) =>
+    forwardContainerMode(value, dockerObjects) ?? forwardNetworkMode(value, dockerObjects),
 };
 
 /** The endpoint map of `NetworkingConfig`, keyed by network name and forwarded by network ID. */
@@ -85,7 +85,7 @@ export function containerNamespaceMode(allowedModes: readonly string[]): DockerF
         ? noDockerObjectReferences
         : { ...noDockerObjectReferences, containers: [reference] };
     },
-    review: (value, field, agent, daemon) => {
+    review: (value, field, agent, dockerObjects) => {
       if (value === undefined || value === null) return null;
       if (typeof value !== "string") return deny(`${field} must be a string`, "forbidden");
       if (allowedModes.includes(value)) return null;
@@ -94,12 +94,12 @@ export function containerNamespaceMode(allowedModes: readonly string[]): DockerF
           value,
           `${field} shares the namespace of a container that does not belong to this agent`,
           agent,
-          daemon,
+          dockerObjects,
         );
       }
       return deny(`${field} value "${value}" is not allowed for sandboxed containers`, "forbidden");
     },
-    forward: (value, daemon) => forwardContainerMode(value, daemon),
+    forward: (value, dockerObjects) => forwardContainerMode(value, dockerObjects),
   };
 }
 
@@ -115,7 +115,7 @@ function endpointNetworkKey(): DockerFieldPolicy {
         ? noDockerObjectReferences
         : { ...noDockerObjectReferences, networks: [reference] };
     },
-    review: (value, _field, agent, daemon) => {
+    review: (value, _field, agent, dockerObjects) => {
       if (typeof value !== "string") return deny("network name must be a string", "forbidden");
       if (
         isDaemonDefaultNetworkMode(value) ||
@@ -129,13 +129,13 @@ function endpointNetworkKey(): DockerFieldPolicy {
       }
       const reference = networkReference(value);
       if (reference === null) return deny(`no such network: ${value}`, "not-found");
-      const network = daemon.network(reference);
+      const network = dockerObjects.network(reference);
       if (network === null) return deny(`no such network: ${value}`, "not-found");
       return agent.networks.has(network.id)
         ? null
         : deny(`network "${value}" does not belong to this agent`, "forbidden");
     },
-    forward: (value, daemon) => forwardNetworkMode(value, daemon),
+    forward: (value, dockerObjects) => forwardNetworkMode(value, dockerObjects),
   };
 }
 
@@ -147,12 +147,12 @@ function reviewContainerMode(
   mode: string,
   notAgentReason: string,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
   const source = mode.slice(CONTAINER_MODE_PREFIX.length);
   const reference = parseContainerMode(mode);
   if (reference === null) return deny(`no such container: ${source}`, "not-found");
-  const id = daemon.containerId(reference);
+  const id = dockerObjects.containerId(reference);
   if (id === null) return deny(`no such container: ${source}`, "not-found");
   return agent.containers.has(id) ? null : deny(notAgentReason, "forbidden");
 }
@@ -162,28 +162,28 @@ function reviewNetworkReference(
   value: string,
   notAgentReason: string,
   agent: AgentDockerObjectsSnapshot,
-  daemon: ResolvedDockerObjects,
+  dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
   const reference = networkReference(value);
   if (reference === null) return deny(`no such network: ${value}`, "not-found");
-  const network = daemon.network(reference);
+  const network = dockerObjects.network(reference);
   if (network === null) return deny(`no such network: ${value}`, "not-found");
   return agent.networks.has(network.id) ? null : deny(notAgentReason, "forbidden");
 }
 
 /** The forwarded `container:<full ID>` mode, or `null` when the value is not a container mode. */
-function forwardContainerMode(value: unknown, daemon: ResolvedDockerObjects): string | null {
+function forwardContainerMode(value: unknown, dockerObjects: ResolvedDockerObjects): string | null {
   if (typeof value !== "string" || !value.startsWith(CONTAINER_MODE_PREFIX)) return null;
   const reference = parseContainerMode(value);
-  const id = reference === null ? null : daemon.containerId(reference);
+  const id = reference === null ? null : dockerObjects.containerId(reference);
   return id === null ? value : `${CONTAINER_MODE_PREFIX}${id}`;
 }
 
 /** The network's full ID, or the value unchanged when it names no resolved network. */
-function forwardNetworkMode(value: unknown, daemon: ResolvedDockerObjects): unknown {
+function forwardNetworkMode(value: unknown, dockerObjects: ResolvedDockerObjects): unknown {
   if (typeof value !== "string" || isPredefinedNetworkName(value)) return value;
   const reference = networkReference(value);
-  const network = reference === null ? null : daemon.network(reference);
+  const network = reference === null ? null : dockerObjects.network(reference);
   return network === null ? value : network.id;
 }
 

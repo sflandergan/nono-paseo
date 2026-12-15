@@ -32,7 +32,7 @@ const imageBuildNetworkMode: DockerFieldPolicy = {
       ? noDockerObjectReferences
       : { ...noDockerObjectReferences, networks: [reference] };
   },
-  review: (value, field, agent, daemon) => {
+  review: (value, field, agent, dockerObjects) => {
     if (typeof value !== "string") return deny(`${field} must be a string`, "forbidden");
     if (isUnresolvedBuildNetworkMode(value)) return null;
     if (isHostNetwork(value) || value.startsWith(CONTAINER_MODE_PREFIX)) {
@@ -40,16 +40,16 @@ const imageBuildNetworkMode: DockerFieldPolicy = {
     }
     const reference = networkReference(value);
     if (reference === null) return deny(`no such network: ${value}`, "not-found");
-    const network = daemon.network(reference);
+    const network = dockerObjects.network(reference);
     if (network === null) return deny(`no such network: ${value}`, "not-found");
     return agent.networks.has(network.id)
       ? null
       : deny(`network "${value}" does not belong to this agent`, "forbidden");
   },
-  forward: (value, daemon) => {
+  forward: (value, dockerObjects) => {
     if (typeof value !== "string") return value;
     const reference = buildNetworkReference(value);
-    return reference === null ? value : (daemon.network(reference)?.id ?? value);
+    return reference === null ? value : (dockerObjects.network(reference)?.id ?? value);
   },
 };
 
