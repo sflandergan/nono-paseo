@@ -9,6 +9,7 @@ import test, { type TestContext } from "node:test";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import { agentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
 import {
   createDockerDaemonClient,
   type DockerDaemonClient,
@@ -25,7 +26,10 @@ import {
   unixSocketPath,
   type UnixSocketPath,
 } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
-import { parseVolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
+import {
+  parseVolumeName,
+  type VolumeName,
+} from "../../../src/runtime-security/docker-access/volume-name.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 
@@ -83,7 +87,7 @@ async function startFixture(t: TestContext): Promise<ProxyFixture> {
 }
 
 function send(
-  fixture: ProxyFixture,
+  fixture: Pick<ProxyFixture, "proxy">,
   method: string,
   path: string,
   body?: string,
@@ -105,7 +109,7 @@ function send(
             status: res.statusCode ?? 0,
             headers: res.headers,
             text,
-            json: text === "" ? null : (JSON.parse(text) as unknown),
+            json: parseReplyJson(text),
           });
         });
       },
@@ -113,6 +117,20 @@ function send(
     req.on("error", reject);
     req.end(body);
   });
+}
+
+function parseReplyJson(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+function anonymousVolumeNameFor(agentId: string): VolumeName {
+  const name = parseVolumeName(`nono-paseo-${agentPathKeyFor(agentIdFrom(agentId))}-anon-1`);
+  assert.ok(name !== null);
+  return name;
 }
 
 function messageOf(reply: ProxyReply): string {
@@ -333,6 +351,36 @@ test("a container create the daemon rejects adds nothing", async (t) => {
   );
   assert.equal(reply.status, 500);
   assert.deepEqual([fixture.resources.containers(), fixture.resources.volumes()], [[], []]);
+});
+
+test("a container create whose successful reply is not JSON still records its anonymous volumes", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.createReply = { status: 201, body: "created" };
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/create?name=web",
+    '{"Image":"alpine","HostConfig":{"Binds":["/data"]}}',
+  );
+  assert.equal(reply.status, 201, reply.text);
+  assert.deepEqual(fixture.resources.volumes(), [anonymousVolumeNameFor("agent-1")]);
+});
+
+test("a container create whose successful reply breaks off still records its anonymous volumes", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.createReply = {
+    status: 201,
+    body: `{"Id":"${"a".repeat(64)}"}`,
+    breaksOff: true,
+  };
+  const reply = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/create?name=web",
+    '{"Image":"alpine","HostConfig":{"Binds":["/data"]}}',
+  );
+  assert.equal(reply.status, 502, reply.text);
+  assert.deepEqual(fixture.resources.volumes(), [anonymousVolumeNameFor("agent-1")]);
 });
 
 test("[volume-create] a volume the daemon already has is refused and never created", async (t) => {

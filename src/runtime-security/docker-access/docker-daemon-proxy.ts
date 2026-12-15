@@ -304,11 +304,9 @@ async function relayResponse(
     daemonResponse.pipe(res);
     return;
   }
-  const text = await collectBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+  const text = await collectReplyBody(daemonResponse, status, inFlight, context);
   const json = parseJsonOrNull(text);
-  if (status >= 200 && status < 300) {
-    await applyObjectChanges(handling?.changes?.(json, responseContext) ?? [], context.objects);
-  }
+  await recordReplyChanges(status, text, json, inFlight, context);
   const shaped =
     handling?.body === undefined
       ? json
@@ -325,6 +323,62 @@ function daemonResponseContext(inFlight: InFlightRequest): DaemonResponseContext
     daemonApiVersion: inFlight.daemonApiVersion,
     reservedVolumeNames: inFlight.reservedVolumeNames,
   };
+}
+
+/**
+ * Collects a buffered reply. When a 2xx reply on a route with object changes cannot be read, it
+ * records every change that does not need the reply before leaving a warning and reporting the
+ * failure.
+ */
+async function collectReplyBody(
+  daemonResponse: IncomingMessage,
+  status: number,
+  inFlight: InFlightRequest,
+  context: DockerProxyContext,
+): Promise<string> {
+  try {
+    return await collectBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+  } catch (error: unknown) {
+    const changes = inFlight.request.matched.policy.daemonResponse?.changes;
+    if (status >= 200 && status < 300 && changes !== undefined) {
+      await applyObjectChanges(changes(null, daemonResponseContext(inFlight)), context.objects);
+      warnReplyNotRecorded(
+        inFlight,
+        context,
+        status,
+        `its reply could not be read (${describeError(error)})`,
+      );
+    }
+    throw error;
+  }
+}
+
+/** Applies a 2xx reply's object changes, warning when a non-empty reply was not JSON. */
+async function recordReplyChanges(
+  status: number,
+  text: string,
+  json: unknown,
+  inFlight: InFlightRequest,
+  context: DockerProxyContext,
+): Promise<void> {
+  const changes = inFlight.request.matched.policy.daemonResponse?.changes;
+  if (status < 200 || status >= 300 || changes === undefined) return;
+  if (json === null && text !== "") {
+    warnReplyNotRecorded(inFlight, context, status, "its reply was not JSON");
+  }
+  await applyObjectChanges(changes(json, daemonResponseContext(inFlight)), context.objects);
+}
+
+/** Logs that a successful reply could not record every object change it may have made. */
+function warnReplyNotRecorded(
+  inFlight: InFlightRequest,
+  context: DockerProxyContext,
+  status: number,
+  unreadableReply: string,
+): void {
+  context.logger.warn(
+    `nono-paseo: ${inFlight.request.matched.policy.route.name} succeeded (status ${status}) but ${unreadableReply}; an object it created may not be recorded`,
+  );
 }
 
 /** Applies every object change in order; each change is saved before the next one starts. */

@@ -40,6 +40,13 @@ export interface FakeDockerDaemon {
   apiVersion: string;
   /** The status a container create answers with. */
   createStatus: number;
+  /** Overrides a successful container create reply; `null` answers with the created container's JSON. */
+  createReply: {
+    readonly status: number;
+    readonly body: string;
+    /** Sends the headers and part of the body, then destroys the socket. */
+    readonly breaksOff?: boolean;
+  } | null;
   /** The status a volume remove answers with. */
   volumeRemoveStatus: number;
   addContainer(name: string, id: string): void;
@@ -86,6 +93,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     apiVersion: "1.56",
     createStatus: 201,
+    createReply: null,
     volumeRemoveStatus: 204,
     addContainer: (name, id) => {
       containers.set(name, { id, name });
@@ -231,7 +239,26 @@ function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse
     return reply(res, daemon.createStatus, { message: "create failed" });
   const id = randomBytes(32).toString("hex");
   daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
+  if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
   reply(res, 201, { Id: id, Warnings: [] });
+}
+
+function replyCreateOverride(
+  override: NonNullable<FakeDockerDaemon["createReply"]>,
+  res: ServerResponse,
+): void {
+  const body = Buffer.from(override.body, "utf8");
+  res.writeHead(override.status, {
+    "Content-Type": "application/json",
+    "Content-Length": String(body.length),
+  });
+  if (override.breaksOff !== true) {
+    res.end(body);
+    return;
+  }
+  res.write(body.subarray(0, Math.max(1, Math.floor(body.length / 2))), () =>
+    res.socket?.destroy(),
+  );
 }
 
 /** Creates a volume from the reviewed create body; Docker names an unnamed volume itself. */
