@@ -5,4 +5,4 @@
   bootstraps the official pack with `nono pull` when it is missing.
 - [Docker access](docker-access.md) — mediates the Docker use of supported-provider agents through
   a per-agent filtering proxy on a plugin-owned socket, restricting it to the agent's own Docker
-  resources with no host bind mounts, privileged containers, or BuildKit.
+  objects with no host bind mounts, privileged containers, or BuildKit.

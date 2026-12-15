@@ -191,9 +191,9 @@ such a plugin, disable one of the two and reopen the agent.
 
 ## Verification
 
-For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm build`, and
-`pnpm test:integration` in that order. See [Testing and Verification](docs/TESTING.md) for the gate
-and test layout.
+For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`,
+and `pnpm test:integration` in that order. See [Testing and Verification](docs/TESTING.md) for the
+gate and test layout.
 
 ## Issues
 
