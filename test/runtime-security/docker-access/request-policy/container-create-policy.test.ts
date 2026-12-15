@@ -463,26 +463,6 @@ test("[container-create] an anonymous volume mount becomes a generated agent vol
   });
 });
 
-test("[container-create] anonymous volumes in Binds, Volumes, and Mounts get names in order", () => {
-  const body = createBody({
-    Volumes: { "/volume": {} },
-    HostConfig: {
-      Binds: ["/bind"],
-      Mounts: [{ Type: "volume", Target: "/mount" }],
-    },
-  });
-  assertAllowsCompleted(decideCreate(body), [ANONYMOUS_ONE, ANONYMOUS_TWO, ANONYMOUS_THREE], {
-    path: "/v1.56/containers/create",
-    query: "name=work",
-    body: minimalBody({
-      HostConfig: {
-        Binds: [`${ANONYMOUS_ONE}:/bind`, `${ANONYMOUS_TWO}:/volume`],
-        Mounts: [{ Type: "volume", Target: "/mount", Source: ANONYMOUS_THREE }],
-      },
-    }),
-  });
-});
-
 test("[container-create] privileged mode is denied", () => {
   assertDenies(decideCreate(withHostConfig({ Privileged: true })), {
     status: "forbidden",

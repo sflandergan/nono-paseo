@@ -56,7 +56,11 @@ test("a container belonging to another agent is denied", () => {
 
 test("a container the daemon does not know is denied as not the agent's", () => {
   const denial = denyUnlessAgentContainer(container("missing"), snapshot(), resolvedObjects());
-  assert.equal(denial?.reason, 'container "missing" does not belong to this agent');
+  assert.deepEqual(denial, {
+    outcome: "deny",
+    status: "forbidden",
+    reason: 'container "missing" does not belong to this agent',
+  });
 });
 
 test("a network belonging to the agent is allowed", () => {
@@ -88,21 +92,27 @@ test("the shared bridge and none networks are allowed where sharing is reviewed"
 });
 
 test("the host network and another agent's network are denied where sharing is reviewed", () => {
-  assert.equal(
-    denyUnlessAgentOrSharedNetwork(network("host"), snapshot(), resolvedObjects())?.reason,
-    'network "host" does not belong to this agent',
-  );
-  assert.equal(
-    denyUnlessAgentOrSharedNetwork(network("other-net"), snapshot(), resolvedObjects())?.reason,
-    'network "other-net" does not belong to this agent',
+  assert.deepEqual(denyUnlessAgentOrSharedNetwork(network("host"), snapshot(), resolvedObjects()), {
+    outcome: "deny",
+    status: "forbidden",
+    reason: 'network "host" does not belong to this agent',
+  });
+  assert.deepEqual(
+    denyUnlessAgentOrSharedNetwork(network("other-net"), snapshot(), resolvedObjects()),
+    {
+      outcome: "deny",
+      status: "forbidden",
+      reason: 'network "other-net" does not belong to this agent',
+    },
   );
 });
 
 test("the shared networks are not accepted by the strict network check", () => {
-  assert.equal(
-    denyUnlessAgentNetwork(network("bridge"), snapshot(), resolvedObjects())?.reason,
-    'network "bridge" does not belong to this agent',
-  );
+  assert.deepEqual(denyUnlessAgentNetwork(network("bridge"), snapshot(), resolvedObjects()), {
+    outcome: "deny",
+    status: "forbidden",
+    reason: 'network "bridge" does not belong to this agent',
+  });
 });
 
 test("a volume belonging to the agent is allowed and any other volume is denied", () => {
@@ -112,10 +122,11 @@ test("a volume belonging to the agent is allowed and any other volume is denied"
     status: "forbidden",
     reason: 'volume "other-data" does not belong to this agent',
   });
-  assert.equal(
-    denyUnlessAgentVolume("not a volume name", snapshot())?.reason,
-    'volume "not a volume name" does not belong to this agent',
-  );
+  assert.deepEqual(denyUnlessAgentVolume("not a volume name", snapshot()), {
+    outcome: "deny",
+    status: "forbidden",
+    reason: 'volume "not a volume name" does not belong to this agent',
+  });
 });
 
 test("an exec instance running in the agent's container is allowed", () => {

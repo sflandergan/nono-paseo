@@ -373,7 +373,8 @@ test("[container-list] the agent's rows are whole and other rows keep only the v
     path: "/containers/json",
     query: "all=1&limit=10&size=1&filters=%7B%7D",
   });
-  const filtered = body("container-list", [AGENT_ROW, OTHER_ROW], request) as readonly unknown[];
+  const daemonBody = structuredClone([AGENT_ROW, OTHER_ROW]);
+  const filtered = body("container-list", daemonBody, request) as readonly unknown[];
   assert.deepEqual(filtered[0], AGENT_ROW);
   assert.deepEqual(Object.keys(filtered[0] as object), Object.keys(AGENT_ROW));
   assert.deepEqual(filtered[1], {
@@ -392,6 +393,7 @@ test("[container-list] the agent's rows are whole and other rows keep only the v
     "Status",
     "Ports",
   ]);
+  assert.deepEqual(daemonBody, [AGENT_ROW, OTHER_ROW]);
 });
 
 test("[container-list] an other row keeps only the visible fields it has", () => {

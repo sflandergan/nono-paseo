@@ -376,7 +376,9 @@ test("[network-inspect] an unreviewed parameter is denied forbidden", () => {
 
 test("[network-list] keeps the agent's networks and the predefined networks with only the agent's containers", () => {
   const request = parse({ path: "/networks" });
-  assert.deepEqual(body("network-list", NETWORK_LIST_ROWS, request), LISTED_NETWORK_ROWS);
+  const daemonBody = structuredClone(NETWORK_LIST_ROWS);
+  assert.deepEqual(body("network-list", daemonBody, request), LISTED_NETWORK_ROWS);
+  assert.deepEqual(daemonBody, NETWORK_LIST_ROWS);
 });
 
 test("[network-list] leaves a body that is not a list unchanged", () => {

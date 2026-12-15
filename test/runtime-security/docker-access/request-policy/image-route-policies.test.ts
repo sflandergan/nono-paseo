@@ -74,7 +74,7 @@ test("[registry-login] malformed JSON is denied malformed", () => {
   });
 });
 
-test("[registry-login] a denial never contains the password value", () => {
+test("[registry-login] an unreviewed field is refused without echoing the password", () => {
   const denied = assertDenies(
     decide({
       method: "POST",
@@ -87,6 +87,21 @@ test("[registry-login] a denial never contains the password value", () => {
     },
   );
   assert.ok(!denied.reason.includes("hunter2"));
+});
+
+test("[registry-login] a denial never contains the password value", () => {
+  const denied = assertDenies(
+    decide({
+      method: "POST",
+      path: "/auth",
+      bodyText: '{"username":"robot","password":5}',
+    }),
+    {
+      status: "forbidden",
+      reason: "password must be a string",
+    },
+  );
+  assert.ok(!denied.reason.includes("5"));
 });
 
 test("[registry-login] a query parameter is denied", () => {

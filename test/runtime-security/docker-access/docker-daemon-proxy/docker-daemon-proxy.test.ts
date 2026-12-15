@@ -197,7 +197,7 @@ test("a refused container create never reaches the Docker daemon", async (t) => 
     '{"Image":"alpine","HostConfig":{"Privileged":true}}',
   );
   assert.equal(reply.status, 403);
-  assert.match(messageOf(reply), /^nono-paseo: Privileged must be empty/);
+  assert.equal(messageOf(reply), "nono-paseo: Privileged must be empty for sandboxed agents");
   assert.deepEqual(fixture.daemon.forwarded, []);
 });
 
@@ -267,14 +267,21 @@ test("every request on one connection is checked", async (t) => {
 
 test("a malformed request body is rejected before it reaches the daemon", async (t) => {
   const fixture = await startFixture(t);
-  assert.equal((await send(fixture, "POST", "/v1.56/containers/create", '{"Image":')).status, 400);
+  const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":');
+  assert.equal(reply.status, 400);
+  assert.equal(messageOf(reply), "nono-paseo: malformed JSON request body");
   assert.deepEqual(fixture.daemon.forwarded, []);
 });
 
 test("an oversized request body is rejected before it reaches the daemon", async (t) => {
   const fixture = await startFixture(t);
   const body = JSON.stringify({ Image: "alpine", Env: [`X=${"x".repeat(1_100_000)}`] });
-  assert.equal((await send(fixture, "POST", "/v1.56/containers/create", body)).status, 400);
+  const reply = await send(fixture, "POST", "/v1.56/containers/create", body);
+  assert.equal(reply.status, 400);
+  assert.equal(
+    messageOf(reply),
+    "nono-paseo: request body exceeds the 1 MiB strict-JSON body limit",
+  );
   assert.deepEqual(fixture.daemon.forwarded, []);
 });
 
