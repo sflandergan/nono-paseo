@@ -10,6 +10,11 @@ import {
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 
+/**
+ * In-process stand-in for the host Docker daemon on a unix socket, serving the Docker access tests
+ * with forwarded requests, held replies, and upgrades.
+ */
+
 /** A request that reached the daemon on a versioned path, as the proxy forwards it. */
 export interface ForwardedRequest {
   readonly method: string;
@@ -34,6 +39,8 @@ export interface FakeDockerDaemon {
   readonly closedUpgrades: number;
   /** Container-wait responses whose headers are sent while their bodies are held. */
   readonly heldWaits: Array<() => void>;
+  /** How many held container-wait responses closed before their body was sent. */
+  readonly closedHeldWaits: number;
   /** Sends the body of every held container-wait response. */
   releaseWaits(): void;
   /** Makes `GET /exec/{id}/json` answers wait for `releaseExecLookups()`. */
@@ -80,10 +87,15 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const volumes = new Set<string>();
   const upgraded = new Set<Duplex>();
   let closedUpgrades = 0;
+  let closedHeldWaits = 0;
   const heldWaits: Array<() => void> = [];
   const heldExecLookups: Array<() => void> = [];
   const server = createServer((req, res) => {
-    void readText(req).then((body) => answer(daemon, containers, execs, volumes, req, res, body));
+    void readText(req).then((body) =>
+      answer(daemon, containers, execs, volumes, req, res, body, () => {
+        closedHeldWaits += 1;
+      }),
+    );
   });
   const daemon: FakeDockerDaemon = {
     socketPath: join(directory, "docker.sock"),
@@ -95,6 +107,9 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       return closedUpgrades;
     },
     heldWaits,
+    get closedHeldWaits() {
+      return closedHeldWaits;
+    },
     releaseWaits: () => {
       for (const release of heldWaits.splice(0)) release();
     },
@@ -163,6 +178,7 @@ function answer(
   req: IncomingMessage,
   res: ServerResponse,
   body: string,
+  onWaitClosed: () => void,
 ): void {
   const url = new URL(req.url ?? "/", "http://docker");
   const versioned = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname);
@@ -216,7 +232,7 @@ function answer(
       return;
     }
     case "POST containers/:ref/wait":
-      return holdContainerWait(daemon, res);
+      return holdContainerWait(daemon, res, onWaitClosed);
     case "GET networks/:ref":
       return reference === "bridge" || reference === BRIDGE_NETWORK.Id
         ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} })
@@ -244,9 +260,16 @@ function answer(
   }
 }
 
-function holdContainerWait(daemon: FakeDockerDaemon, res: ServerResponse): void {
+function holdContainerWait(
+  daemon: FakeDockerDaemon,
+  res: ServerResponse,
+  onWaitClosed: () => void,
+): void {
   res.writeHead(200, { "Content-Type": "application/json" });
   res.flushHeaders();
+  res.once("close", () => {
+    if (!res.writableFinished) onWaitClosed();
+  });
   daemon.heldWaits.push(() => res.end(JSON.stringify({ StatusCode: 0 })));
 }
 

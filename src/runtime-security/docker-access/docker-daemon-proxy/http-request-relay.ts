@@ -106,11 +106,21 @@ function forwardRequest(
       streamBody: bodyKind === "stream",
     }),
   });
-  daemonRequest.on("error", (error) => failRequest(res, context, error));
+  let clientLeft = false;
+  const failUnlessClientLeft = (error: unknown): void => {
+    if (clientLeft || res.destroyed || res.writableEnded) return;
+    failRequest(res, context, error);
+  };
+  // Piping unpipes on a closed response but leaves its daemon request open, so a client that
+  // leaves before the reply finishes ends the daemon request (and any piped reply) explicitly.
+  res.on("close", () => {
+    if (res.writableFinished) return;
+    clientLeft = true;
+    daemonRequest.destroy();
+  });
+  daemonRequest.on("error", failUnlessClientLeft);
   daemonRequest.on("response", (daemonResponse) => {
-    relayDaemonReply(daemonResponse, res, inFlight, context).catch((error: unknown) =>
-      failRequest(res, context, error),
-    );
+    relayDaemonReply(daemonResponse, res, inFlight, context).catch(failUnlessClientLeft);
   });
   if (body !== null) daemonRequest.end(body);
   else if (bodyKind === "stream") req.pipe(daemonRequest);

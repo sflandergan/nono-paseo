@@ -33,6 +33,11 @@ import {
 import { resolveDirectoryPath } from "../../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "../fake-docker-daemon.ts";
 
+/**
+ * Tests for the Docker daemon proxy: request mediation, upgrade streams, connection lifetimes,
+ * and socket setup against an in-process fake Docker daemon.
+ */
+
 const OTHER_CONTAINER_ID = "d".repeat(64);
 const UPGRADE_HEADERS = "Connection: Upgrade\r\nUpgrade: tcp\r\n";
 
@@ -40,6 +45,7 @@ interface ProxyFixture {
   readonly daemon: FakeDockerDaemon;
   readonly proxy: DockerDaemonProxy;
   readonly resources: AgentDockerObjects;
+  readonly warnings: string[];
 }
 
 interface ProxyReply {
@@ -73,17 +79,18 @@ async function startFixture(t: TestContext): Promise<ProxyFixture> {
   const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
     agentIdFrom("agent-1"),
   );
+  const warnings: string[] = [];
   const proxy = await startDockerDaemonProxy({
     socketPath: proxySocketPathIn(directory),
     daemon: daemonClientFor(daemon),
     objects: resources,
-    logger: { warn: () => undefined },
+    logger: { warn: (message) => warnings.push(message) },
   });
   t.after(async () => {
     await proxy.close();
     await daemon.close();
   });
-  return { daemon, proxy, resources };
+  return { daemon, proxy, resources, warnings };
 }
 
 function send(
@@ -480,13 +487,14 @@ test("an exec instance created before the plugin restarted can still be started"
     const resources = await agentDockerObjectsFiles(paseoHome, {
       warn: () => undefined,
     }).getOrCreate(agentIdFrom("agent-1"));
+    const warnings: string[] = [];
     const proxy = await startDockerDaemonProxy({
       socketPath,
       daemon: daemonClientFor(daemon),
       objects: resources,
-      logger: { warn: () => undefined },
+      logger: { warn: (message) => warnings.push(message) },
     });
-    return { daemon, proxy, resources };
+    return { daemon, proxy, resources, warnings };
   };
   const first = await startProxy();
   await createAgentContainer(first, "web");
@@ -753,6 +761,37 @@ test("a wait reply's headers reach the client before the daemon sends its body",
   fixture.daemon.releaseWaits();
   await ended;
   assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString("utf8")), { StatusCode: 0 });
+});
+
+test("a client that leaves a held wait reply closes the daemon request", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const socket = await openRawConnection(fixture);
+  t.after(() => socket.destroy());
+  socket.write(rawRequest("POST", "/v1.56/containers/web/wait"));
+  await withTimeout(
+    textUntil(socket, (text) => text.includes("\r\n\r\n")),
+    2_000,
+    "the wait response headers",
+  );
+  socket.destroy();
+  const deadline = Date.now() + 2_000;
+  await withTimeout(
+    (async () => {
+      while (fixture.daemon.closedHeldWaits === 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      assert.equal(
+        fixture.daemon.closedHeldWaits,
+        1,
+        "the daemon's held wait response did not close",
+      );
+    })(),
+    2_000,
+    "the daemon's held wait response to close",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepEqual(fixture.warnings, []);
 });
 
 test("a stream into another container is refused before anything is piped", async (t) => {
