@@ -1,0 +1,246 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { describeError } from "../../error-description.ts";
+import type { AgentDockerObjects } from "../agent-docker-objects.ts";
+import { collectBody, parseJsonOrNull } from "../docker-daemon-client.ts";
+import {
+  MAX_STRICT_JSON_BODY_BYTES,
+  matchDockerRoute,
+} from "../request-policy/docker-request-policy.ts";
+import type {
+  AgentDockerObjectChange,
+  DaemonResponseContext,
+  DockerRequestBody,
+} from "../request-policy/docker-route-policy.ts";
+import {
+  decideRequest,
+  forwardTarget,
+  forwardedBodyText,
+  type DockerProxyContext,
+  type ForwardedDockerRequest,
+} from "./docker-request-decision.ts";
+import { daemonReplyHeaders, forwardRequestHeaders } from "./proxy-headers.ts";
+import {
+  deniedReply,
+  oversizedBodyReply,
+  sendErrorReply,
+  unreachableReply,
+} from "./proxy-error-reply.ts";
+
+/**
+ * Relays one plain HTTP Docker request through the request policy and the daemon: reads the body
+ * by its route's kind, forwards an allowed request, and relays or shapes the daemon's reply.
+ */
+
+/** The largest daemon reply body the proxy buffers to shape or record; larger replies fail. */
+export const BUFFERED_RESPONSE_LIMIT_BYTES = 32 * 1_048_576;
+
+/** Relays one plain HTTP Docker request through the request policy and the daemon. */
+export async function relayHttpRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  context: DockerProxyContext,
+): Promise<void> {
+  const method = req.method ?? "GET";
+  const url = new URL(req.url ?? "/", "http://docker");
+  const matched = matchDockerRoute(method, url.pathname);
+  if ("outcome" in matched) {
+    req.resume();
+    return sendErrorReply(res, deniedReply(matched));
+  }
+  const bodyKind = matched.policy.requestBody.kind;
+  const body = await readRequestBody(req, bodyKind);
+  if (body.oversized) return sendErrorReply(res, oversizedBodyReply());
+  const outcome = await decideRequest(matched, url.searchParams, body.text, context);
+  if (outcome.kind === "forward") return forwardRequest(req, res, outcome, bodyKind, context);
+  if (bodyKind === "stream") req.resume();
+  sendErrorReply(res, outcome);
+}
+
+/** Sends the failure reply for a request whose relay failed; destroys the response after headers. */
+export function failRequest(
+  res: ServerResponse,
+  context: DockerProxyContext,
+  error: unknown,
+): void {
+  const reason = describeError(error);
+  context.logger.warn(`nono-paseo: Docker daemon proxy request failed: ${reason}`);
+  if (res.headersSent) res.destroy();
+  else sendErrorReply(res, unreachableReply(context.daemon.socketPath, context.logger, reason));
+}
+
+/** Reads a strict-JSON request body as bytes; `null` when it exceeds the limit (the rest is drained). */
+export async function readStrictJsonBodyBytes(req: IncomingMessage): Promise<Buffer | null> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = chunk as Buffer;
+    total += buffer.length;
+    if (total <= MAX_STRICT_JSON_BODY_BYTES) chunks.push(buffer);
+  }
+  return total > MAX_STRICT_JSON_BODY_BYTES ? null : Buffer.concat(chunks);
+}
+
+/** Reads a request body by its route's kind; `null` text means no JSON body will be forwarded. */
+async function readRequestBody(
+  req: IncomingMessage,
+  bodyKind: DockerRequestBody["kind"],
+): Promise<{ readonly oversized: boolean; readonly text: string | null }> {
+  if (bodyKind !== "json") {
+    if (bodyKind === "none") req.resume();
+    return { oversized: false, text: null };
+  }
+  const bodyText = await readStrictJsonBody(req);
+  if (bodyText === null) return { oversized: true, text: null };
+  return { oversized: false, text: bodyText === "" ? null : bodyText };
+}
+
+/** Reads a strict-JSON request body; `null` when it exceeds the limit (the rest is drained, not kept). */
+async function readStrictJsonBody(req: IncomingMessage): Promise<string | null> {
+  const body = await readStrictJsonBodyBytes(req);
+  return body === null ? null : body.toString("utf8");
+}
+
+/**
+ * Sends an allowed request to the daemon.
+ *
+ * The body is re-serialised from what the Docker request policy checked, so the daemon receives
+ * exactly the request the policy allowed. A stream body is piped instead: build contexts and
+ * archives are not JSON and the policy does not inspect them.
+ */
+function forwardRequest(
+  req: IncomingMessage,
+  res: ServerResponse,
+  inFlight: ForwardedDockerRequest,
+  bodyKind: DockerRequestBody["kind"],
+  context: DockerProxyContext,
+): void {
+  const body = forwardedBodyText(inFlight.allowed.request);
+  const daemonRequest = context.daemon.forward({
+    method: req.method ?? "GET",
+    path: forwardTarget(inFlight.allowed.request),
+    headers: forwardRequestHeaders(req.headers, body, {
+      upgrade: false,
+      streamBody: bodyKind === "stream",
+    }),
+  });
+  daemonRequest.on("error", (error) => failRequest(res, context, error));
+  daemonRequest.on("response", (daemonResponse) => {
+    relayDaemonReply(daemonResponse, res, inFlight, context).catch((error: unknown) =>
+      failRequest(res, context, error),
+    );
+  });
+  if (body !== null) daemonRequest.end(body);
+  else if (bodyKind === "stream") req.pipe(daemonRequest);
+  else daemonRequest.end();
+}
+
+/**
+ * Buffered routes are saved and handled before the reply; others are piped.
+ *
+ * A route is buffered when its `daemonResponse` shapes the body or records object changes.
+ */
+async function relayDaemonReply(
+  daemonResponse: IncomingMessage,
+  res: ServerResponse,
+  inFlight: ForwardedDockerRequest,
+  context: DockerProxyContext,
+): Promise<void> {
+  const status = daemonResponse.statusCode ?? 502;
+  const handling = inFlight.request.matched.policy.daemonResponse;
+  const responseContext = daemonResponseContext(inFlight);
+  const headers = daemonReplyHeaders(daemonResponse.headers, handling, responseContext);
+  if (handling?.body === undefined && handling?.changes === undefined) {
+    res.writeHead(status, headers);
+    // A held response (for example `POST /containers/{id}/wait`) sends its headers long before its
+    // body; without flushing, Node holds them until the first body chunk and the client deadlocks.
+    res.flushHeaders();
+    daemonResponse.pipe(res);
+    return;
+  }
+  const text = await collectReplyBody(daemonResponse, status, inFlight, context);
+  const json = parseJsonOrNull(text);
+  await recordReplyChanges(status, text, json, inFlight, context);
+  const shaped =
+    handling?.body === undefined
+      ? json
+      : handling.body(json, context.objects.snapshot(), responseContext);
+  const body = json === null ? text : JSON.stringify(shaped);
+  res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body, "utf8") });
+  res.end(body);
+}
+
+function daemonResponseContext(inFlight: ForwardedDockerRequest): DaemonResponseContext {
+  return {
+    request: inFlight.request,
+    resolved: inFlight.resolved,
+    daemonApiVersion: inFlight.daemonApiVersion,
+    reservedVolumeNames: inFlight.reservedVolumeNames,
+  };
+}
+
+/**
+ * Collects a buffered reply. When a 2xx reply on a route with object changes cannot be read, it
+ * records every change that does not need the reply before leaving a warning and reporting the
+ * failure.
+ */
+async function collectReplyBody(
+  daemonResponse: IncomingMessage,
+  status: number,
+  inFlight: ForwardedDockerRequest,
+  context: DockerProxyContext,
+): Promise<string> {
+  try {
+    return await collectBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+  } catch (error: unknown) {
+    const changes = inFlight.request.matched.policy.daemonResponse?.changes;
+    if (status >= 200 && status < 300 && changes !== undefined) {
+      await applyObjectChanges(changes(null, daemonResponseContext(inFlight)), context.objects);
+      warnReplyNotRecorded(
+        inFlight,
+        context,
+        status,
+        `its reply could not be read (${describeError(error)})`,
+      );
+    }
+    throw error;
+  }
+}
+
+/** Applies a 2xx reply's object changes, warning when a non-empty reply was not JSON. */
+async function recordReplyChanges(
+  status: number,
+  text: string,
+  json: unknown,
+  inFlight: ForwardedDockerRequest,
+  context: DockerProxyContext,
+): Promise<void> {
+  const changes = inFlight.request.matched.policy.daemonResponse?.changes;
+  if (status < 200 || status >= 300 || changes === undefined) return;
+  if (json === null && text !== "") {
+    warnReplyNotRecorded(inFlight, context, status, "its reply was not JSON");
+  }
+  await applyObjectChanges(changes(json, daemonResponseContext(inFlight)), context.objects);
+}
+
+/** Logs that a successful reply could not record every object change it may have made. */
+function warnReplyNotRecorded(
+  inFlight: ForwardedDockerRequest,
+  context: DockerProxyContext,
+  status: number,
+  unreadableReply: string,
+): void {
+  context.logger.warn(
+    `nono-paseo: ${inFlight.request.matched.policy.route.name} succeeded (status ${status}) but ${unreadableReply}; an object it created may not be recorded`,
+  );
+}
+
+/** Applies every object change in order; each change is saved before the next one starts. */
+async function applyObjectChanges(
+  changes: readonly AgentDockerObjectChange[],
+  objects: AgentDockerObjects,
+): Promise<void> {
+  for (const change of changes) {
+    if (change.change === "created") await objects.add(change.object);
+    else await objects.remove(change.object);
+  }
+}

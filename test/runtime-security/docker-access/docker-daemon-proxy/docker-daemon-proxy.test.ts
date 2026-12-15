@@ -6,32 +6,32 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
-import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
-import { agentDockerObjectsFiles } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
-import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
-import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
+import { agentIdFrom } from "../../../../src/runtime-security/agent-id.ts";
+import { agentDockerObjectsFiles } from "../../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
+import type { AgentDockerObjects } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import { agentPathKeyFor } from "../../../../src/runtime-security/docker-access/agent-path-key.ts";
 import {
   createDockerDaemonClient,
   type DockerDaemonClient,
-} from "../../../src/runtime-security/docker-access/docker-daemon-client.ts";
+} from "../../../../src/runtime-security/docker-access/docker-daemon-client.ts";
 import {
   startDockerDaemonProxy,
   type DockerDaemonProxy,
-} from "../../../src/runtime-security/docker-access/docker-daemon-proxy.ts";
+} from "../../../../src/runtime-security/docker-access/docker-daemon-proxy/docker-daemon-proxy.ts";
 import {
   parseContainerId,
   type ContainerId,
-} from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+} from "../../../../src/runtime-security/docker-access/docker-object-id.ts";
 import {
   unixSocketPath,
   type UnixSocketPath,
-} from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
+} from "../../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import {
   parseVolumeName,
   type VolumeName,
-} from "../../../src/runtime-security/docker-access/volume-name.ts";
-import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
-import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
+} from "../../../../src/runtime-security/docker-access/volume-name.ts";
+import { resolveDirectoryPath } from "../../../../src/runtime-security/profile-application/directory-path.ts";
+import { startFakeDockerDaemon, type FakeDockerDaemon } from "../fake-docker-daemon.ts";
 
 const OTHER_CONTAINER_ID = "d".repeat(64);
 const UPGRADE_HEADERS = "Connection: Upgrade\r\nUpgrade: tcp\r\n";

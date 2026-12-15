@@ -6,7 +6,10 @@ import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { createDockerDaemonClient } from "./docker-daemon-client.ts";
-import { startDockerDaemonProxy, type DockerDaemonProxy } from "./docker-daemon-proxy.ts";
+import {
+  startDockerDaemonProxy,
+  type DockerDaemonProxy,
+} from "./docker-daemon-proxy/docker-daemon-proxy.ts";
 import type { DockerDaemonSocket } from "./docker-daemon-socket.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 
