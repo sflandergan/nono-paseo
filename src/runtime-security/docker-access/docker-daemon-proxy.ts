@@ -190,13 +190,16 @@ function reserveAnonymousVolumeNames(
   if (body === null || typeof body === "string") {
     return { allowed, reservedVolumeNames: [] };
   }
-  const reservedVolumeNames = Array.from({ length: body.volumeCount }, () =>
-    objects.reserveAnonymousVolumeName(),
-  );
+  const reservedVolumeNames: VolumeName[] = [];
+  const completedBody = body.complete(() => {
+    const name = objects.reserveAnonymousVolumeName();
+    reservedVolumeNames.push(name);
+    return name;
+  });
   return {
     allowed: {
       ...allowed,
-      request: { ...allowed.request, body: body.withNames(reservedVolumeNames) },
+      request: { ...allowed.request, body: completedBody },
     },
     reservedVolumeNames,
   };

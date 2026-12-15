@@ -7,10 +7,11 @@ import type { VolumeName } from "../volume-name.ts";
 
 /** A forwarded JSON request body that awaits the generated anonymous volume names the proxy reserves. */
 export interface BodyNeedingVolumeNames {
-  /** How many generated anonymous volume names the proxy reserves before calling `withNames`. */
-  readonly volumeCount: number;
-  /** Builds the forwarded body from the reserved names. Pure: it never changes the reserved data. */
-  withNames(names: readonly VolumeName[]): string;
+  /**
+   * Calls `reserveName` once per anonymous volume in Binds, Volumes, and Mounts order and returns the
+   * completed body text. Never changes the reviewed body.
+   */
+  complete(reserveName: () => VolumeName): string;
 }
 
 /** The request the proxy sends to the daemon after an allow: forward path, query, and body. */

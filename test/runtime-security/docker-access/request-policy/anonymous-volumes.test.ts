@@ -54,6 +54,17 @@ function names(...entries: readonly string[]): readonly VolumeName[] {
   return entries.map(volumeName);
 }
 
+function reserveNames(...entries: readonly string[]): () => VolumeName {
+  const reserved = names(...entries);
+  let next = 0;
+  return () => {
+    const name = reserved[next];
+    next += 1;
+    assert.ok(name !== undefined, "reserved more names than anonymous volumes");
+    return name;
+  };
+}
+
 function completedBody(decision: Allow): BodyNeedingVolumeNames {
   const body = decision.request.body;
   assert.ok(typeof body === "object" && body !== null, "the body awaits volume names");
@@ -102,14 +113,21 @@ test("[container-create] a body without anonymous volumes is forwarded as its te
   assert.deepEqual(body, before);
 });
 
-test("[container-create] anonymous Binds, Volumes, and Mounts are counted and named in order", () => {
+test("[container-create] anonymous Binds, Volumes, and Mounts are named in order", () => {
   const body = anonymousBody();
   const decision = allowWithAnonymousVolumes(reviewedRequest(body), body);
   const needingNames = completedBody(decision);
-  assert.equal(needingNames.volumeCount, 4);
+  const reserved = names("anon-1", "anon-2", "anon-3", "anon-4");
+  let next = 0;
   const completed = JSON.parse(
-    needingNames.withNames(names("anon-1", "anon-2", "anon-3", "anon-4")),
+    needingNames.complete(() => {
+      const name = reserved[next];
+      next += 1;
+      assert.ok(name !== undefined, "reserved more names than anonymous volumes");
+      return name;
+    }),
   );
+  assert.equal(next, reserved.length);
   assert.deepEqual(completed, {
     Image: "alpine:3.20",
     HostConfig: {
@@ -124,12 +142,14 @@ test("[container-create] anonymous Binds, Volumes, and Mounts are counted and na
   });
 });
 
-test("[container-create] withNames is pure: it never changes its input and two calls are independent", () => {
+test("[container-create] complete is pure: it never changes its input and two calls are independent", () => {
   const body = anonymousBody();
   const before = structuredClone(body);
   const needingNames = completedBody(allowWithAnonymousVolumes(reviewedRequest(body), body));
-  const first = needingNames.withNames(names("first-1", "first-2", "first-3", "first-4"));
-  const second = needingNames.withNames(names("second-1", "second-2", "second-3", "second-4"));
+  const first = needingNames.complete(reserveNames("first-1", "first-2", "first-3", "first-4"));
+  const second = needingNames.complete(
+    reserveNames("second-1", "second-2", "second-3", "second-4"),
+  );
   assert.notEqual(first, second);
   assert.deepEqual(body, before);
   assert.deepEqual(JSON.parse(first), {
@@ -159,11 +179,27 @@ test("[container-create] withNames is pure: it never changes its input and two c
   assert.deepEqual(body, before);
 });
 
-test("[container-create] a wrong number of reserved names throws", () => {
+test("[container-create] each anonymous volume reserves one name, in Binds, Volumes, Mounts order", () => {
   const body = anonymousBody();
   const needingNames = completedBody(allowWithAnonymousVolumes(reviewedRequest(body), body));
-  assert.throws(
-    () => needingNames.withNames(names("anon-1", "anon-2", "anon-3")),
-    new Error("The container create needs 4 anonymous volume names, but 3 were reserved."),
+  let reserved = 0;
+  const completed = JSON.parse(
+    needingNames.complete(() => {
+      reserved += 1;
+      return volumeName(`anon-${reserved}`);
+    }),
   );
+  assert.equal(reserved, 4);
+  assert.deepEqual(completed, {
+    Image: "alpine:3.20",
+    HostConfig: {
+      Binds: ["anon-1:/bind", "agent-data:/data", "anon-2:/volume"],
+      Mounts: [
+        { Type: "volume", Target: "/mount", Source: "anon-3" },
+        { Type: "tmpfs", Target: "/scratch" },
+        { Type: "volume", Source: "agent-data", Target: "/named" },
+        { Type: "volume", Source: "anon-4", Target: "/empty" },
+      ],
+    },
+  });
 });

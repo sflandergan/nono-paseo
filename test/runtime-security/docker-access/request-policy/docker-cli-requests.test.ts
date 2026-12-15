@@ -148,10 +148,12 @@ function completeAnonymousVolumes(decision: DockerPolicyDecision): DockerPolicyD
   if (decision.outcome !== "allow") return decision;
   const body = decision.request.body;
   if (body === null || typeof body === "string") return decision;
-  const names = Array.from({ length: body.volumeCount }, (_, index) =>
-    anonymousVolumeName(index + 1),
-  );
-  return { ...decision, request: { ...decision.request, body: body.withNames(names) } };
+  let index = 0;
+  const completed = body.complete(() => {
+    index += 1;
+    return anonymousVolumeName(index);
+  });
+  return { ...decision, request: { ...decision.request, body: completed } };
 }
 
 function anonymousVolumeName(index: number): VolumeName {

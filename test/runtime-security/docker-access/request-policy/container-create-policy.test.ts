@@ -109,8 +109,15 @@ function assertAllowsCompleted(
   assert.equal(decision.request.query.toString(), expected.query ?? "");
   const forwarded = decision.request.body;
   assert.ok(typeof forwarded === "object" && forwarded !== null, "the body awaits volume names");
-  assert.equal(forwarded.volumeCount, names.length);
-  assert.deepEqual(JSON.parse(forwarded.withNames(names.map(requiredVolumeName))), expected.body);
+  let next = 0;
+  const completed = forwarded.complete(() => {
+    const name = names[next];
+    next += 1;
+    assert.ok(name !== undefined, `expected at most ${names.length} anonymous volume names`);
+    return requiredVolumeName(name);
+  });
+  assert.equal(next, names.length);
+  assert.deepEqual(JSON.parse(completed), expected.body);
 }
 
 function changes(

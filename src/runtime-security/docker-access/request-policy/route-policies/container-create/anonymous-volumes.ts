@@ -10,8 +10,8 @@ import type { ReviewedDockerRequest } from "../../docker-route-policy.ts";
 
 /**
  * Allows a container create whose owner label is already applied. A body without anonymous volumes
- * forwards as its text; otherwise the proxy reserves `volumeCount` names and calls `withNames`,
- * which builds a new body and never changes the reviewed body.
+ * forwards as its text; otherwise the proxy calls `complete` with a callback that reserves one
+ * generated name per anonymous volume, which builds a new body and never changes the reviewed body.
  */
 export function allowWithAnonymousVolumes(
   request: ReviewedDockerRequest,
@@ -20,15 +20,7 @@ export function allowWithAnonymousVolumes(
   const count = anonymousVolumeCount(body);
   if (count === 0) return allow({ ...request.forward, body: JSON.stringify(body) });
   const needingNames: BodyNeedingVolumeNames = {
-    volumeCount: count,
-    withNames: (names) => {
-      if (names.length !== count) {
-        throw new Error(
-          `The container create needs ${count} anonymous volume names, but ${names.length} were reserved.`,
-        );
-      }
-      return JSON.stringify(completedBody(body, names));
-    },
+    complete: (reserveName) => JSON.stringify(completedBody(body, reserveName)),
   };
   return allow({ ...request.forward, body: needingNames });
 }
@@ -36,18 +28,17 @@ export function allowWithAnonymousVolumes(
 /** A new create body with generated names in the anonymous Binds, Volumes, and Mounts positions. */
 function completedBody(
   body: Readonly<Record<string, unknown>>,
-  names: readonly VolumeName[],
+  reserveName: () => VolumeName,
 ): Record<string, unknown> {
   const hostConfig = hostConfigOf(body);
   const binds = arrayField(hostConfig, "Binds");
   const targets = volumeTargets(body);
-  let next = 0;
   const assignedBinds = [
-    ...binds.map((entry) => (isAnonymousBind(entry) ? `${names[next++]}:${String(entry)}` : entry)),
-    ...targets.map((target) => `${names[next++]}:${target}`),
+    ...binds.map((entry) => (isAnonymousBind(entry) ? `${reserveName()}:${String(entry)}` : entry)),
+    ...targets.map((target) => `${reserveName()}:${target}`),
   ];
   const mounts = arrayField(hostConfig, "Mounts").map((mount) =>
-    isAnonymousVolumeMount(mount) ? { ...mount, Source: names[next++] } : mount,
+    isAnonymousVolumeMount(mount) ? { ...mount, Source: reserveName() } : mount,
   );
   const { Volumes: _volumes, ...withoutVolumes } = body;
   return {
