@@ -80,12 +80,12 @@ function filesOf(fixture: FileFixture): AgentDockerObjectsFiles {
 test("an agent's containers networks and volumes are remembered after a restart", async () => {
   const fixture = await createFileFixture();
   try {
-    const objects = await filesOf(fixture).load(AGENT_ID);
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     await objects.add({ kind: "container", id: CONTAINER_ID });
     await objects.add({ kind: "network", id: NETWORK_ID });
     await objects.add({ kind: "volume", name: VOLUME_NAME });
 
-    const reloaded = await filesOf(fixture).load(AGENT_ID);
+    const reloaded = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.deepEqual(reloaded.containers(), [CONTAINER_ID]);
     assert.deepEqual(reloaded.networks(), [NETWORK_ID]);
     assert.deepEqual(reloaded.volumes(), [VOLUME_NAME]);
@@ -100,7 +100,7 @@ test("an agent's containers networks and volumes are remembered after a restart"
 test("an agent with no file has no Docker objects", async () => {
   const fixture = await createFileFixture();
   try {
-    const objects = await filesOf(fixture).load(agentIdFrom("agent-new"));
+    const objects = await filesOf(fixture).getOrCreate(agentIdFrom("agent-new"));
     assert.equal(objects.hasContainer(CONTAINER_ID), false);
     assert.equal(objects.hasNetwork(NETWORK_ID), false);
     assert.equal(objects.hasVolume(VOLUME_NAME), false);
@@ -110,11 +110,36 @@ test("an agent with no file has no Docker objects", async () => {
   }
 });
 
-test("every load in one process returns the same instance per agent", async () => {
+test("listing agents in a fresh Paseo home creates no directory", async () => {
+  const fixture = await createFileFixture();
+  try {
+    assert.deepEqual(await filesOf(fixture).agentsWithFiles(), []);
+    await assert.rejects(stat(join(fixture.paseoHome, "nono-paseo")), { code: "ENOENT" });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("getting an agent's Docker objects in a fresh Paseo home creates no directory until a change", async () => {
+  const fixture = await createFileFixture();
+  try {
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
+    assert.deepEqual([objects.containers(), objects.networks(), objects.volumes()], [[], [], []]);
+    await assert.rejects(stat(join(fixture.paseoHome, "nono-paseo")), { code: "ENOENT" });
+    await objects.add({ kind: "volume", name: VOLUME_NAME });
+    const filePath = join(fixture.directory, `${AGENT_PATH_KEY}.json`);
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+    assert.equal((await stat(fixture.directory)).mode & 0o777, 0o700);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("every getOrCreate call in one process returns the same instance per agent", async () => {
   const fixture = await createFileFixture();
   try {
     const files = filesOf(fixture);
-    assert.equal(await files.load(AGENT_ID), await files.load(AGENT_ID));
+    assert.equal(await files.getOrCreate(AGENT_ID), await files.getOrCreate(AGENT_ID));
   } finally {
     await fixture.cleanup();
   }
@@ -123,14 +148,14 @@ test("every load in one process returns the same instance per agent", async () =
 test("generated volume names carry the agent key and continue after a restart", async () => {
   const fixture = await createFileFixture();
   try {
-    const objects = await filesOf(fixture).load(AGENT_ID);
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     const prefix = `nono-paseo-${AGENT_PATH_KEY}-anon-`;
     assert.equal(objects.reserveAnonymousVolumeName(), `${prefix}1`);
     const second = objects.reserveAnonymousVolumeName();
     assert.equal(second, `${prefix}2`);
     await objects.add({ kind: "volume", name: second });
 
-    const reloaded = await filesOf(fixture).load(AGENT_ID);
+    const reloaded = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.equal(reloaded.reserveAnonymousVolumeName(), `${prefix}3`);
   } finally {
     await fixture.cleanup();
@@ -140,7 +165,7 @@ test("generated volume names carry the agent key and continue after a restart", 
 test("concurrent changes leave one complete file in a private directory", async () => {
   const fixture = await createFileFixture();
   try {
-    const objects = await filesOf(fixture).load(AGENT_ID);
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     await Promise.all([
       objects.add({ kind: "container", id: CONTAINER_ID }),
       objects.add({ kind: "network", id: NETWORK_ID }),
@@ -162,15 +187,16 @@ test("concurrent changes leave one complete file in a private directory", async 
 test("a failed save is reported and later saves still succeed", async () => {
   const fixture = await createFileFixture();
   try {
-    const objects = await filesOf(fixture).load(AGENT_ID);
-    await rm(fixture.directory, { recursive: true, force: true });
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
+    await mkdir(join(fixture.paseoHome, "nono-paseo", "docker"), { recursive: true, mode: 0o700 });
+    await writeFile(fixture.directory, "not a directory", "utf8");
     await objects.add({ kind: "container", id: CONTAINER_ID });
     assert.equal(fixture.warnings.length, 1);
     assert.equal(objects.hasContainer(CONTAINER_ID), true);
 
-    await mkdir(fixture.directory, { recursive: true, mode: 0o700 });
+    await rm(fixture.directory, { force: true });
     await objects.add({ kind: "network", id: NETWORK_ID });
-    const reloaded = await filesOf(fixture).load(AGENT_ID);
+    const reloaded = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.deepEqual(reloaded.containers(), [CONTAINER_ID]);
     assert.deepEqual(reloaded.networks(), [NETWORK_ID]);
   } finally {
@@ -183,7 +209,7 @@ test("an unreadable file is treated as empty and reported", async () => {
   try {
     await mkdir(fixture.directory, { recursive: true });
     await writeFile(join(fixture.directory, `${AGENT_PATH_KEY}.json`), "{not json", "utf8");
-    const objects = await filesOf(fixture).load(AGENT_ID);
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.deepEqual(objects.containers(), []);
     assert.equal(fixture.warnings.length, 1);
     assert.match(fixture.warnings[0] ?? "", /agent-1/);
@@ -208,7 +234,7 @@ test("a saved file with a container name instead of a full ID is unreadable and 
       JSON.stringify(stored),
       "utf8",
     );
-    const objects = await filesOf(fixture).load(AGENT_ID);
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.deepEqual(objects.containers(), []);
     assert.equal(fixture.warnings.length, 1);
     assert.match(fixture.warnings[0] ?? "", /agent-1/);
@@ -221,7 +247,7 @@ test("deleting the file removes it and the agent from the listing", async () => 
   const fixture = await createFileFixture();
   try {
     const files = filesOf(fixture);
-    const objects = await files.load(AGENT_ID);
+    const objects = await files.getOrCreate(AGENT_ID);
     await objects.add({ kind: "volume", name: VOLUME_NAME });
     assert.deepEqual(await files.agentsWithFiles(), [AGENT_ID]);
     await files.delete(AGENT_ID);
@@ -232,16 +258,15 @@ test("deleting the file removes it and the agent from the listing", async () => 
   }
 });
 
-test("a load that failed is retried on the next call", async () => {
+test("an agent whose file path cannot be read loads as empty and is reported", async () => {
   const fixture = await createFileFixture();
   try {
     await mkdir(join(fixture.paseoHome, "nono-paseo", "docker"), { recursive: true });
     await writeFile(fixture.directory, "not a directory", "utf8");
-    const files = filesOf(fixture);
-    await assert.rejects(files.load(AGENT_ID));
-    await rm(fixture.directory, { force: true });
-    const objects = await files.load(AGENT_ID);
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.deepEqual([objects.containers(), objects.networks(), objects.volumes()], [[], [], []]);
+    assert.equal(fixture.warnings.length, 1);
+    assert.match(fixture.warnings[0] ?? "", /agent-1/);
   } finally {
     await fixture.cleanup();
   }
@@ -250,7 +275,7 @@ test("a load that failed is retried on the next call", async () => {
 test("the listing reports why a file could not be read", async () => {
   const fixture = await createFileFixture();
   try {
-    await (await filesOf(fixture).load(AGENT_ID)).add({ kind: "volume", name: VOLUME_NAME });
+    await (await filesOf(fixture).getOrCreate(AGENT_ID)).add({ kind: "volume", name: VOLUME_NAME });
     const unreadableAgent = agentIdFrom("agent-unreadable");
     await mkdir(join(fixture.directory, `${agentPathKeyFor(unreadableAgent)}.json`));
     assert.deepEqual(await filesOf(fixture).agentsWithFiles(), [AGENT_ID]);
@@ -264,7 +289,7 @@ test("the listing reports why a file could not be read", async () => {
 test("the listing skips an unreadable file and reports it", async () => {
   const fixture = await createFileFixture();
   try {
-    await (await filesOf(fixture).load(AGENT_ID)).add({ kind: "volume", name: VOLUME_NAME });
+    await (await filesOf(fixture).getOrCreate(AGENT_ID)).add({ kind: "volume", name: VOLUME_NAME });
     const otherAgent = agentIdFrom("agent-broken");
     await writeFile(
       join(fixture.directory, `${agentPathKeyFor(otherAgent)}.json`),

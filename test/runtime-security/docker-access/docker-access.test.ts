@@ -151,7 +151,7 @@ function agentFiles(fixture: Fixture): AgentDockerObjectsFiles {
 }
 
 async function loadObjects(fixture: Fixture, agentId: string): Promise<AgentDockerObjects> {
-  return agentFiles(fixture).load(agentIdFrom(agentId));
+  return agentFiles(fixture).getOrCreate(agentIdFrom(agentId));
 }
 
 async function seedDockerObjects(fixture: Fixture, agentId: string): Promise<void> {

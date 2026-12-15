@@ -70,7 +70,7 @@ async function startFixture(t: TestContext): Promise<ProxyFixture> {
   const daemon = await startFakeDockerDaemon(directory);
   daemon.addContainer("other-db", OTHER_CONTAINER_ID);
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
-  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
     agentIdFrom("agent-1"),
   );
   const proxy = await startDockerDaemonProxy({
@@ -301,7 +301,7 @@ test("an unreachable daemon is reported with its reason", async (t) => {
   const directory = await temporaryDirectory(t, "d-unreach-");
   const missingSocketPath = unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket");
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
-  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
     agentIdFrom("agent-1"),
   );
   const proxy = await startDockerDaemonProxy({
@@ -470,9 +470,9 @@ test("an exec instance created before the plugin restarted can still be started"
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
   const socketPath = proxySocketPathIn(directory);
   const startProxy = async (): Promise<ProxyFixture> => {
-    const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
-      agentIdFrom("agent-1"),
-    );
+    const resources = await agentDockerObjectsFiles(paseoHome, {
+      warn: () => undefined,
+    }).getOrCreate(agentIdFrom("agent-1"));
     const proxy = await startDockerDaemonProxy({
       socketPath,
       daemon: daemonClientFor(daemon),
@@ -726,7 +726,7 @@ test("starting the proxy replaces a stale socket file and makes the socket priva
   const socketPath = join(directory, "agent.sock");
   await writeFile(socketPath, "stale");
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
-  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).load(
+  const resources = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
     agentIdFrom("agent-1"),
   );
   const proxy = await startDockerDaemonProxy({

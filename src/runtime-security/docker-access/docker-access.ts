@@ -223,7 +223,7 @@ async function startAgentProxy(
     if (daemonSocket === null) return null;
     const paseoHome = await deps.resolvePaseoHome();
     const socketPath = dockerSocketPathForAgent(paseoHome, agentId);
-    const objects = await deps.filesFor(paseoHome).load(agentId);
+    const objects = await deps.filesFor(paseoHome).getOrCreate(agentId);
     return await startDockerDaemonProxy({
       socketPath,
       daemon: createDockerDaemonClient(daemonSocket),
@@ -245,7 +245,7 @@ function createAgentObjectsRemoval(deps: ObjectsRemovalDependencies): AgentObjec
     if (daemonSocket === null) return;
     const daemon = createDockerDaemonClient(daemonSocket);
     const files = deps.filesFor(await deps.resolvePaseoHome());
-    const objects = await files.load(agentId);
+    const objects = await files.getOrCreate(agentId);
     await removeEach(daemon, objects.containers(), containerPath, deps.logger, (id) =>
       objects.remove({ kind: "container", id }),
     );
