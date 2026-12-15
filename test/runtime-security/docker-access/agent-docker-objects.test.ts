@@ -102,16 +102,25 @@ test("a saved state resumes the objects and the next generated volume name", () 
   assert.equal(objects.reserveAnonymousVolumeName(), `nono-paseo-${AGENT_PATH_KEY}-anon-3`);
 });
 
-test("generated volume names carry the agent key and are saved with the next change", async () => {
+test("generated volume names carry the agent key", async () => {
   const { objects, saves } = createAggregate();
   const prefix = `nono-paseo-${AGENT_PATH_KEY}-anon-`;
   assert.equal(objects.reserveAnonymousVolumeName(), `${prefix}1`);
   const second = objects.reserveAnonymousVolumeName();
   assert.equal(second, `${prefix}2`);
-  assert.equal(saves.length, 0);
   await objects.add({ kind: "volume", name: second });
   assert.equal(saves.at(-1)?.anonymousVolumeCount, 2);
   assert.deepEqual(saves.at(-1)?.volumes, [second]);
+});
+
+test("a reserved anonymous volume name is saved before the next change", () => {
+  const { objects, saves } = createAggregate();
+  assert.equal(objects.reserveAnonymousVolumeName(), `nono-paseo-${AGENT_PATH_KEY}-anon-1`);
+  const saved = saves.at(-1);
+  assert.ok(saved !== undefined);
+  assert.equal(saved.anonymousVolumeCount, 1);
+  const resumed = createAgentDockerObjects(saved, async () => {});
+  assert.equal(resumed.reserveAnonymousVolumeName(), `nono-paseo-${AGENT_PATH_KEY}-anon-2`);
 });
 
 test("removing networks and volumes forgets them", async () => {

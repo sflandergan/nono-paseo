@@ -1,6 +1,10 @@
 import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
 import { isJsonObject } from "../../strict-json.ts";
-import { parseVolumeName } from "../../volume-name.ts";
+import {
+  GENERATED_VOLUME_NAME_PREFIX,
+  isGeneratedVolumeName,
+  parseVolumeName,
+} from "../../volume-name.ts";
 import { denyUnlessAgentVolume } from "../agent-docker-object-checks.ts";
 import { mustBeEmpty, oneOf, unrestricted } from "../docker-field-policies.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../docker-field-policy.ts";
@@ -30,6 +34,12 @@ const unusedVolumeName: DockerFieldPolicy = {
     if (typeof value !== "string") return deny(`${field} must be a string`, "forbidden");
     const name = parseVolumeName(value);
     if (name === null) return deny(`volume name "${value}" is not valid`, "malformed");
+    if (isGeneratedVolumeName(name)) {
+      return deny(
+        `volume name "${name}" uses the reserved prefix "${GENERATED_VOLUME_NAME_PREFIX}"`,
+        "forbidden",
+      );
+    }
     return daemon.volumeExists(name) && !agent.volumes.has(name)
       ? deny(`volume "${name}" already exists`, "forbidden")
       : null;

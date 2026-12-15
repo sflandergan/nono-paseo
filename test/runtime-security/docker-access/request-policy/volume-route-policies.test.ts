@@ -135,7 +135,22 @@ test("[volume-create] the agent's own existing volume is allowed", () => {
   );
 });
 
-test("[volume-create] a new name is allowed with the owner label and no extra fields", () => {
+test("[volume-create] a name with the reserved generated prefix is refused", () => {
+  assertDenies(
+    decide({
+      method: "POST",
+      path: "/volumes/create",
+      bodyText: '{"Name":"nono-paseo-0123456789abcdef-anon-1"}',
+    }),
+    {
+      status: "forbidden",
+      reason:
+        'volume name "nono-paseo-0123456789abcdef-anon-1" uses the reserved prefix "nono-paseo-"',
+    },
+  );
+});
+
+test("[volume-create] an ordinary unused name is still allowed", () => {
   assertAllowsForwarding(
     decide({
       method: "POST",
@@ -144,6 +159,7 @@ test("[volume-create] a new name is allowed with the owner label and no extra fi
     }),
     {
       path: "/v1.56/volumes/create",
+      query: "",
       body: {
         Name: "new-data",
         Driver: "local",

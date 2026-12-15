@@ -22,7 +22,10 @@ import {
   MAX_SOCKET_PATH_LENGTH,
   unixSocketPath,
 } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
-import { parseVolumeName } from "../../../src/runtime-security/docker-access/volume-name.ts";
+import {
+  isGeneratedVolumeName,
+  parseVolumeName,
+} from "../../../src/runtime-security/docker-access/volume-name.ts";
 
 test("a container is identified only by its 64-character full ID", () => {
   const fullId = "a".repeat(64);
@@ -86,6 +89,15 @@ test("a volume name follows Docker's naming rule", () => {
   for (const rejected of ["/etc", "~/x", ".hidden", "a", "", 42]) {
     assert.equal(parseVolumeName(rejected), null);
   }
+});
+
+test("a generated volume name is recognised by its reserved prefix", () => {
+  const generated = parseVolumeName("nono-paseo-0123456789abcdef-anon-1");
+  const ordinary = parseVolumeName("project-data");
+  assert.ok(generated !== null);
+  assert.ok(ordinary !== null);
+  assert.equal(isGeneratedVolumeName(generated), true);
+  assert.equal(isGeneratedVolumeName(ordinary), false);
 });
 
 test("an API version is a major and minor number", () => {

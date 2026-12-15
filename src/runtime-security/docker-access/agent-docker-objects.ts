@@ -1,7 +1,7 @@
 import type { AgentId } from "../agent-id.ts";
 import { agentPathKeyFor, type AgentPathKey } from "./agent-path-key.ts";
 import type { ContainerId, NetworkId } from "./docker-object-id.ts";
-import { parseVolumeName, type VolumeName } from "./volume-name.ts";
+import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "./volume-name.ts";
 
 /** A container, network, or volume belonging to one agent. */
 export type AgentDockerObject =
@@ -52,7 +52,7 @@ export interface AgentDockerObjects {
   volumes(): readonly VolumeName[];
   /** Returns a read-only copy of the objects at this moment for the request policy. */
   snapshot(): AgentDockerObjectsSnapshot;
-  /** Reserves the next generated name for an anonymous volume; the reservation is saved with the next change. */
+  /** Reserves the next generated name for an anonymous volume and queues saving the full state. */
   reserveAnonymousVolumeName(): VolumeName;
 }
 
@@ -67,7 +67,8 @@ interface MutableObjects {
 
 /**
  * Creates one agent's Docker objects from a saved state. `save` receives the full state after
- * every change, and the change's promise is that save's promise.
+ * every change and after every anonymous volume name reservation; the save queue never rejects,
+ * and a change's promise is that save's promise.
  */
 export function createAgentDockerObjects(
   state: AgentDockerObjectsState,
@@ -89,7 +90,11 @@ export function createAgentDockerObjects(
     networks: () => [...objects.networks],
     volumes: () => [...objects.volumes],
     snapshot: () => snapshotObjects(objects),
-    reserveAnonymousVolumeName: () => reserveName(objects),
+    reserveAnonymousVolumeName: () => {
+      const name = reserveName(objects);
+      void save(snapshotOf(objects));
+      return name;
+    },
   };
 }
 
@@ -154,7 +159,7 @@ function removeObject(objects: MutableObjects, object: AgentDockerObject): void 
 function reserveName(objects: MutableObjects): VolumeName {
   objects.anonymousVolumeCount += 1;
   const name = parseVolumeName(
-    `nono-paseo-${objects.pathKey}-anon-${objects.anonymousVolumeCount}`,
+    `${GENERATED_VOLUME_NAME_PREFIX}${objects.pathKey}-anon-${objects.anonymousVolumeCount}`,
   );
   if (name === null) {
     throw new Error(
