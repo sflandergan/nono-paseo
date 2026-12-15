@@ -40,28 +40,28 @@ export type DockerRoutePathMatch =
 const IMAGE_PLACEHOLDER = "{image...}";
 
 /**
- * Matches a Docker route's path to decoded segments. `{container}`, `{network}`, `{volume}`, and
+ * Matches a Docker route path to decoded segments. `{container}`, `{network}`, `{volume}`, and
  * `{exec}` match one segment and become the target Docker object; `{image...}` matches one or more
  * segments and never names a target Docker object.
  */
 export function matchDockerRoutePath(
-  template: string,
+  routePath: string,
   segments: readonly string[],
 ): DockerRoutePathMatch {
-  const tokens = template.split("/").filter((token) => token !== "");
-  const imageIndex = tokens.indexOf(IMAGE_PLACEHOLDER);
-  if (imageIndex !== -1) return matchImageTemplate(tokens, segments, imageIndex);
-  if (tokens.length !== segments.length) return { kind: "unmatched" };
+  const routePathTokens = routePath.split("/").filter((token) => token !== "");
+  const imageIndex = routePathTokens.indexOf(IMAGE_PLACEHOLDER);
+  if (imageIndex !== -1) return matchImageRoutePath(routePathTokens, segments, imageIndex);
+  if (routePathTokens.length !== segments.length) return { kind: "unmatched" };
   let targetIndex: number | null = null;
   let target: TargetDockerObject | null = null;
-  for (const [index, token] of tokens.entries()) {
+  for (const [index, token] of routePathTokens.entries()) {
     const segment = segments[index] ?? "";
-    const parsed = parseObjectPlaceholder(token, segment);
+    const parsed = parseTargetDockerObject(token, segment);
     if (parsed === null) {
       if (token !== segment) return { kind: "unmatched" };
       continue;
     }
-    if ("reason" in parsed) return { kind: "malformed", reason: parsed.reason };
+    if (parsed.kind === "malformed") return { kind: "malformed", reason: parsed.reason };
     targetIndex = index;
     target = parsed.target;
   }
@@ -73,25 +73,44 @@ export function matchDockerRoutePath(
  * and `{image...}` additionally matches one or more segments, so two routes with overlapping paths
  * would leave one request with an ambiguous policy.
  */
-export function dockerRoutePathsOverlap(left: string, right: string): boolean {
-  const leftTokens = templateTokens(left);
-  const rightTokens = templateTokens(right);
-  const leftStar = leftTokens.indexOf(IMAGE_PLACEHOLDER);
-  const rightStar = rightTokens.indexOf(IMAGE_PLACEHOLDER);
-  if (leftStar === -1 && rightStar === -1) {
+export function dockerRoutePathsOverlap(firstRoutePath: string, secondRoutePath: string): boolean {
+  const firstRoutePathTokens = routePathTokens(firstRoutePath);
+  const secondRoutePathTokens = routePathTokens(secondRoutePath);
+  const firstImageIndex = firstRoutePathTokens.indexOf(IMAGE_PLACEHOLDER);
+  const secondImageIndex = secondRoutePathTokens.indexOf(IMAGE_PLACEHOLDER);
+  if (firstImageIndex === -1 && secondImageIndex === -1) {
     return (
-      leftTokens.length === rightTokens.length &&
-      leftTokens.every((token, index) => tokensCompatible(token, rightTokens[index] ?? ""))
+      firstRoutePathTokens.length === secondRoutePathTokens.length &&
+      firstRoutePathTokens.every((token, index) =>
+        tokensCompatible(token, secondRoutePathTokens[index] ?? ""),
+      )
     );
   }
-  if (leftStar === -1) return starTemplateOverlapsFixed(leftTokens, rightTokens, rightStar);
-  if (rightStar === -1) return starTemplateOverlapsFixed(rightTokens, leftTokens, leftStar);
-  return twoStarTemplatesOverlap(leftTokens, rightTokens, leftStar, rightStar);
+  if (firstImageIndex === -1) {
+    return imageRoutePathOverlapsFixed(
+      firstRoutePathTokens,
+      secondRoutePathTokens,
+      secondImageIndex,
+    );
+  }
+  if (secondImageIndex === -1) {
+    return imageRoutePathOverlapsFixed(
+      secondRoutePathTokens,
+      firstRoutePathTokens,
+      firstImageIndex,
+    );
+  }
+  return imageRoutePathsOverlap(
+    firstRoutePathTokens,
+    secondRoutePathTokens,
+    firstImageIndex,
+    secondImageIndex,
+  );
 }
 
 /**
  * The container reference a matched container route's path names. Throws when the matched path
- * names no container, which the route policy's path template rules out.
+ * names no container, which the route policy's route path rules out.
  */
 export function targetContainerReference(routeMatch: {
   readonly target: TargetDockerObject | null;
@@ -105,7 +124,7 @@ export function targetContainerReference(routeMatch: {
 
 /**
  * The exec instance ID a matched exec route's path names. Throws when the matched path names no
- * exec instance, which the route policy's path template rules out.
+ * exec instance, which the route policy's route path rules out.
  */
 export function targetExecId(routeMatch: { readonly target: TargetDockerObject | null }): ExecId {
   const target = routeMatch.target;
@@ -141,47 +160,50 @@ export function dockerObjectReferencesInPath(
 }
 
 /**
- * A placeholder's parsed target Docker object, the reason a malformed value is refused, or `null`
- * for a literal token.
+ * `null` when `placeholder` is a literal token; otherwise the target the segment names, or why the
+ * segment cannot name one.
  */
-function parseObjectPlaceholder(
-  token: string,
-  value: string,
-): { readonly target: TargetDockerObject } | { readonly reason: string } | null {
-  switch (token) {
+function parseTargetDockerObject(
+  placeholder: string,
+  segment: string,
+):
+  | { readonly kind: "target"; readonly target: TargetDockerObject }
+  | { readonly kind: "malformed"; readonly reason: string }
+  | null {
+  switch (placeholder) {
     case "{container}": {
-      const reference = containerReference(value);
+      const reference = containerReference(segment);
       return reference === null
-        ? { reason: `container reference "${value}" is malformed` }
-        : { target: { kind: "container", reference } };
+        ? { kind: "malformed", reason: `container reference "${segment}" is malformed` }
+        : { kind: "target", target: { kind: "container", reference } };
     }
     case "{network}": {
-      const reference = networkReference(value);
+      const reference = networkReference(segment);
       return reference === null
-        ? { reason: `network reference "${value}" is malformed` }
-        : { target: { kind: "network", reference } };
+        ? { kind: "malformed", reason: `network reference "${segment}" is malformed` }
+        : { kind: "target", target: { kind: "network", reference } };
     }
     case "{volume}":
-      return { target: { kind: "volume", name: value } };
+      return { kind: "target", target: { kind: "volume", name: segment } };
     case "{exec}": {
-      const execId = parseExecId(value);
+      const execId = parseExecId(segment);
       return execId === null
-        ? { reason: `exec ID "${value}" is malformed` }
-        : { target: { kind: "exec", execId } };
+        ? { kind: "malformed", reason: `exec ID "${segment}" is malformed` }
+        : { kind: "target", target: { kind: "exec", execId } };
     }
     default:
       return null;
   }
 }
 
-/** Matches a template whose `{image...}` placeholder spans one or more segments. */
-function matchImageTemplate(
-  tokens: readonly string[],
+/** Matches a route path whose `{image...}` placeholder spans one or more segments. */
+function matchImageRoutePath(
+  routePathTokens: readonly string[],
   segments: readonly string[],
   imageIndex: number,
 ): DockerRoutePathMatch {
-  const prefix = tokens.slice(0, imageIndex);
-  const suffix = tokens.slice(imageIndex + 1);
+  const prefix = routePathTokens.slice(0, imageIndex);
+  const suffix = routePathTokens.slice(imageIndex + 1);
   if (segments.length < prefix.length + suffix.length + 1) return { kind: "unmatched" };
   const head = segments.slice(0, prefix.length);
   const tail = segments.slice(segments.length - suffix.length);
@@ -194,8 +216,8 @@ function sameSegments(left: readonly string[], right: readonly string[]): boolea
   return left.length === right.length && left.every((segment, index) => segment === right[index]);
 }
 
-function templateTokens(template: string): readonly string[] {
-  return template.split("/").filter((token) => token !== "");
+function routePathTokens(routePath: string): readonly string[] {
+  return routePath.split("/").filter((token) => token !== "");
 }
 
 function tokensCompatible(left: string, right: string): boolean {
@@ -206,37 +228,51 @@ function isPlaceholder(token: string): boolean {
   return token.startsWith("{") && token.endsWith("}");
 }
 
-function starTemplateOverlapsFixed(
-  fixed: readonly string[],
-  starTemplate: readonly string[],
-  starIndex: number,
+/**
+ * A fixed path overlaps an image route path when it is long enough for `{image...}` to take at
+ * least one segment and its first and last tokens are compatible with the image path's prefix and
+ * suffix.
+ */
+function imageRoutePathOverlapsFixed(
+  fixedTokens: readonly string[],
+  imageTokens: readonly string[],
+  imageIndex: number,
 ): boolean {
-  const prefix = starTemplate.slice(0, starIndex);
-  const suffix = starTemplate.slice(starIndex + 1);
-  if (fixed.length < prefix.length + suffix.length + 1) return false;
-  const prefixMatches = prefix.every((token, index) => tokensCompatible(token, fixed[index] ?? ""));
+  const prefix = imageTokens.slice(0, imageIndex);
+  const suffix = imageTokens.slice(imageIndex + 1);
+  if (fixedTokens.length < prefix.length + suffix.length + 1) return false;
+  const prefixMatches = prefix.every((token, index) =>
+    tokensCompatible(token, fixedTokens[index] ?? ""),
+  );
   const suffixMatches = suffix.every((token, index) =>
-    tokensCompatible(token, fixed[fixed.length - suffix.length + index] ?? ""),
+    tokensCompatible(token, fixedTokens[fixedTokens.length - suffix.length + index] ?? ""),
   );
   return prefixMatches && suffixMatches;
 }
 
-function twoStarTemplatesOverlap(
-  left: readonly string[],
-  right: readonly string[],
-  leftStar: number,
-  rightStar: number,
+/**
+ * Two image route paths overlap when their shared-length prefixes and shared-length suffixes are
+ * compatible; `{image...}` absorbs the rest of either.
+ */
+function imageRoutePathsOverlap(
+  first: readonly string[],
+  second: readonly string[],
+  firstImageIndex: number,
+  secondImageIndex: number,
 ): boolean {
-  const prefixLength = Math.min(leftStar, rightStar);
+  const prefixLength = Math.min(firstImageIndex, secondImageIndex);
   for (let index = 0; index < prefixLength; index += 1) {
-    if (!tokensCompatible(left[index] ?? "", right[index] ?? "")) return false;
+    if (!tokensCompatible(first[index] ?? "", second[index] ?? "")) return false;
   }
-  const leftSuffixLength = left.length - leftStar - 1;
-  const rightSuffixLength = right.length - rightStar - 1;
-  const suffixLength = Math.min(leftSuffixLength, rightSuffixLength);
+  const firstSuffixLength = first.length - firstImageIndex - 1;
+  const secondSuffixLength = second.length - secondImageIndex - 1;
+  const suffixLength = Math.min(firstSuffixLength, secondSuffixLength);
   for (let index = 0; index < suffixLength; index += 1) {
     if (
-      !tokensCompatible(left[left.length - 1 - index] ?? "", right[right.length - 1 - index] ?? "")
+      !tokensCompatible(
+        first[first.length - 1 - index] ?? "",
+        second[second.length - 1 - index] ?? "",
+      )
     ) {
       return false;
     }

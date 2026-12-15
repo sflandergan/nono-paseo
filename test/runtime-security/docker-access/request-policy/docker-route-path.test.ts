@@ -15,7 +15,7 @@ function assertMatch(
   return result;
 }
 
-test("a template matches literal segments and an object placeholder", () => {
+test("a route path matches literal segments and an object placeholder", () => {
   const result = assertMatch(
     matchDockerRoutePath("/containers/{container}/json", ["containers", "agent-db", "json"]),
   );
@@ -23,7 +23,7 @@ test("a template matches literal segments and an object placeholder", () => {
   assert.deepEqual(result.target, { kind: "container", reference: "agent-db" });
 });
 
-test("a template does not match a different literal or segment count", () => {
+test("a route path does not match a different literal or segment count", () => {
   assert.equal(
     matchDockerRoutePath("/containers/{container}/json", ["containers", "agent-db"]).kind,
     "unmatched",
