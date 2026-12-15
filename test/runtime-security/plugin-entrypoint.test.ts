@@ -9,7 +9,8 @@ import type {
   PluginSessionOpenRequest,
 } from "@getpaseo/plugin/server";
 import contribution from "../../src/index.server.ts";
-import { dockerSocketPathForAgent } from "../../src/runtime-security/docker-access/docker-access.ts";
+import { agentIdFrom } from "../../src/runtime-security/agent-id.ts";
+import { dockerDaemonProxySocketPath } from "../../src/runtime-security/docker-access/agent-proxy-registry.ts";
 import {
   type DirectoryPath,
   resolveDirectoryPath,
@@ -197,7 +198,10 @@ test("a covered launch gains the Docker socket grant and environment together", 
   const installed = installContribution(t);
   const result = await openThroughContribution(fixture, installed);
   const socketPath = socketArgument(result.wrap);
-  assert.equal(socketPath, dockerSocketPathForAgent(fixture.canonicalHome, "agent-1"));
+  assert.equal(
+    socketPath,
+    dockerDaemonProxySocketPath(fixture.canonicalHome, agentIdFrom("agent-1")),
+  );
   assert.deepEqual(result.env, {
     DOCKER_HOST: `unix://${socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
@@ -241,7 +245,9 @@ test("an agent of another provider opens unchanged and gets no Docker daemon pro
   const installed = installContribution(t);
   const request = openRequest(fixture, { provider: "claude-code" });
   assert.deepEqual(await openThroughContribution(fixture, installed, request), request);
-  await assert.rejects(pingStatus(dockerSocketPathForAgent(fixture.canonicalHome, "agent-1")));
+  await assert.rejects(
+    pingStatus(dockerDaemonProxySocketPath(fixture.canonicalHome, agentIdFrom("agent-1"))),
+  );
   await installed.cleanup();
 });
 

@@ -11,9 +11,9 @@ import {
   type AgentDockerObjectsFiles,
 } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import { dockerDaemonProxySocketPath } from "../../../src/runtime-security/docker-access/agent-proxy-registry.ts";
 import {
   createDockerAccess,
-  dockerSocketPathForAgent,
   type DockerAccess,
 } from "../../../src/runtime-security/docker-access/docker-access.ts";
 import {
@@ -193,7 +193,7 @@ test("reopening an agent reuses its socket and the listening proxy", async (t) =
 
 test("a stale socket file at the agent's socket path is replaced", async (t) => {
   const fixture = await createFixture(t);
-  const socketPath = dockerSocketPathForAgent(fixture.canonicalHome, "agent-1");
+  const socketPath = dockerDaemonProxySocketPath(fixture.canonicalHome, agentIdFrom("agent-1"));
   await mkdir(join(fixture.canonicalHome, "nono-paseo", "docker"), { recursive: true });
   await writeFile(socketPath, "stale");
   await openAgent(createAccess(t, fixture));
