@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { PluginHookContext } from "@getpaseo/plugin/server";
 import { agentIdFrom, type AgentId } from "../agent-id.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
-import { resolvePaseoHomeDirectory } from "../profile-application/opencode-runtime-directory.ts";
+import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import {
   agentDockerObjectsFiles,
   type AgentDockerObjectsFiles,
