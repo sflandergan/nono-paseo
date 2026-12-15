@@ -326,6 +326,35 @@ test("[container-create] a mount of the agent's volume and a temporary in-memory
   });
 });
 
+test("[container-create] a mount of a subpath of the agent's volume is allowed", () => {
+  const mounts = [
+    {
+      Type: "volume",
+      Source: "agent-data",
+      Target: "/data",
+      VolumeOptions: { Subpath: "cache" },
+    },
+  ];
+  assertAllowsForwarding(decideCreate(withHostConfig({ Mounts: mounts })), {
+    path: "/v1.56/containers/create",
+    query: "name=work",
+    body: minimalBody({ HostConfig: { Mounts: mounts } }),
+  });
+});
+
+test("[container-create] a subpath of another volume is refused", () => {
+  const mount = {
+    Type: "volume",
+    Source: "other-data",
+    Target: "/data",
+    VolumeOptions: { Subpath: "cache" },
+  };
+  assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
+    status: "forbidden",
+    reason: 'volume "other-data" does not belong to this agent',
+  });
+});
+
 test("[container-create] a volume mount that brings its own driver configuration is denied", () => {
   const mount = {
     Type: "volume",

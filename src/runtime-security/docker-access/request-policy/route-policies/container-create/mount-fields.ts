@@ -27,7 +27,10 @@ const mountFields: DockerFieldPolicies = {
     NoCopy: unrestricted,
     Labels: unrestricted,
     DriverConfig: mustBeEmpty,
-    Subpath: mustBeEmpty,
+    // Docker resolves Subpath beneath the volume without following symlinks and mounts the opened
+    // directory (moby `safepath`), and the volume must be the agent's own, so a subpath cannot reach
+    // host files.
+    Subpath: text,
   }),
   TmpfsOptions: nestedFields({
     SizeBytes: unrestricted,
