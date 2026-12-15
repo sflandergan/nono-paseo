@@ -1,5 +1,5 @@
 import type { AgentDockerObjectsSnapshot } from "../agent-docker-objects.ts";
-import type { ExecId } from "../docker-object-id.ts";
+import { parseContainerId, type ExecId } from "../docker-object-id.ts";
 import type { ContainerReference, NetworkReference } from "../docker-object-reference.ts";
 import { parseVolumeName } from "../volume-name.ts";
 import { deny, type Deny } from "./docker-policy-decision.ts";
@@ -7,9 +7,15 @@ import { isSharedNetwork } from "./docker-network-modes.ts";
 import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
 /**
- * The object-ownership checks a route policy's `decide` runs: each accepts the agent's object,
- * shared network, or exec instance and otherwise returns the denial that refuses it.
+ * The agent's Docker object ownership checks: a predicate for container IDs in daemon replies, and
+ * denials that accept the agent's object, shared network, or exec instance and otherwise refuse it.
  */
+
+/** True when the value is the full ID of one of the agent's containers. */
+export function isAgentContainer(value: unknown, agent: AgentDockerObjectsSnapshot): boolean {
+  const id = parseContainerId(value);
+  return id !== null && agent.containers.has(id);
+}
 
 /** A denial unless the container is one of the agent's, else `null`. */
 export function denyUnlessAgentContainer(

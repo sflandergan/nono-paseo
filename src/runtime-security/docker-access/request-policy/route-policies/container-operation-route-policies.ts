@@ -1,16 +1,14 @@
 import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
-import { parseContainerId } from "../../docker-object-id.ts";
-import type { ContainerReference } from "../../docker-object-reference.ts";
 import { isJsonObject } from "../../strict-json.ts";
-import { denyUnlessAgentContainer } from "../agent-docker-object-checks.ts";
+import { denyUnlessAgentContainer, isAgentContainer } from "../agent-docker-object-checks.ts";
 import { unrestricted } from "../docker-field-policy-combinators.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import { allow, deny, type DockerPolicyDecision } from "../docker-policy-decision.ts";
+import { targetContainerReference } from "../docker-route-path.ts";
 import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
   DockerRequestBody,
-  DockerRouteMatch,
   DockerRoutePolicy,
   ReviewedDockerRequest,
 } from "../docker-route-policy.ts";
@@ -127,7 +125,11 @@ function decideContainerOperation(
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, dockerObjects);
+  const denial = denyUnlessAgentContainer(
+    targetContainerReference(request.routeMatch),
+    agent,
+    dockerObjects,
+  );
   return denial ?? allow(request.forward);
 }
 
@@ -137,7 +139,11 @@ function decideContainerUpdate(
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentContainer(containerReferenceInPath(request), agent, dockerObjects);
+  const denial = denyUnlessAgentContainer(
+    targetContainerReference(request.routeMatch),
+    agent,
+    dockerObjects,
+  );
   if (denial !== null) return denial;
   return request.body === null
     ? deny("a container update needs a JSON body", "malformed")
@@ -149,7 +155,9 @@ function containerRemoveChanges(
   _daemonBody: unknown,
   context: DaemonResponseContext,
 ): readonly AgentDockerObjectChange[] {
-  const id = context.dockerObjects.containerId(containerReferenceInPath(context.request));
+  const id = context.dockerObjects.containerId(
+    targetContainerReference(context.request.routeMatch),
+  );
   return id === null ? [] : [{ change: "removed", object: { kind: "container", id } }];
 }
 
@@ -159,25 +167,6 @@ function filterContainerList(daemonBody: unknown, agent: AgentDockerObjectsSnaps
   return daemonBody.map((row) =>
     isJsonObject(row) && isAgentContainer(row["Id"], agent) ? row : visibleFieldsOf(row),
   );
-}
-
-/**
- * The container reference in the request path. Throws when a container route matched a path that
- * names no container, which the route policy's path template rules out.
- */
-function containerReferenceInPath(request: {
-  readonly routeMatch: DockerRouteMatch;
-}): ContainerReference {
-  const object = request.routeMatch.target;
-  if (object?.kind !== "container") {
-    throw new Error("A container route's path must name a container.");
-  }
-  return object.reference;
-}
-
-function isAgentContainer(value: unknown, agent: AgentDockerObjectsSnapshot): boolean {
-  const id = parseContainerId(value);
-  return id !== null && agent.containers.has(id);
 }
 
 function visibleFieldsOf(row: unknown): Record<string, unknown> {

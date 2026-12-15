@@ -84,6 +84,32 @@ export function dockerRoutePathsOverlap(left: string, right: string): boolean {
 }
 
 /**
+ * The container reference a matched container route's path names. Throws when the matched path
+ * names no container, which the route policy's path template rules out.
+ */
+export function targetContainerReference(routeMatch: {
+  readonly target: TargetDockerObject | null;
+}): ContainerReference {
+  const target = routeMatch.target;
+  if (target?.kind !== "container") {
+    throw new Error("A container route's path must name a container.");
+  }
+  return target.reference;
+}
+
+/**
+ * The exec instance ID a matched exec route's path names. Throws when the matched path names no
+ * exec instance, which the route policy's path template rules out.
+ */
+export function targetExecId(routeMatch: { readonly target: TargetDockerObject | null }): ExecId {
+  const target = routeMatch.target;
+  if (target?.kind !== "exec") {
+    throw new Error("An exec route's path must name an exec instance.");
+  }
+  return target.execId;
+}
+
+/**
  * A placeholder's parsed target Docker object, the reason a malformed value is refused, or `null`
  * for a literal token.
  */

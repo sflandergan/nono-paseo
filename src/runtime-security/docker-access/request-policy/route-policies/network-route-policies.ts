@@ -1,10 +1,11 @@
 import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
-import { parseContainerId, parseNetworkId } from "../../docker-object-id.ts";
+import { parseNetworkId } from "../../docker-object-id.ts";
 import type { NetworkReference } from "../../docker-object-reference.ts";
 import { isJsonObject } from "../../strict-json.ts";
 import {
   denyUnlessAgentNetwork,
   denyUnlessAgentOrSharedNetwork,
+  isAgentContainer,
 } from "../agent-docker-object-checks.ts";
 import {
   listOf,
@@ -241,9 +242,4 @@ function isListedPredefinedNetwork(name: string): boolean {
 function isAgentNetwork(value: unknown, agent: AgentDockerObjectsSnapshot): boolean {
   const id = parseNetworkId(value);
   return id !== null && agent.networks.has(id);
-}
-
-function isAgentContainer(value: unknown, agent: AgentDockerObjectsSnapshot): boolean {
-  const id = parseContainerId(value);
-  return id !== null && agent.containers.has(id);
 }
