@@ -53,17 +53,19 @@ worktree shape), the launch grants:
 --allow GIT_COMMON_DIRECTORY/reftable
 ```
 
-- Each shared git history subdirectory (`objects`, `refs`, `logs`, `reftable`) is granted only
-  when it is a real directory: not a symbolic link, and its canonical path equals
-  `GIT_COMMON_DIRECTORY/<name>`. Otherwise that single grant is omitted.
-- The git common directory's root — `config`, `hooks/`, `info/`, `packed-refs`, root files, and
-  `worktrees/<other>` — stays read-only. No `deny` rule is used, so the grants enforce identically
-  under Seatbelt (macOS) and Landlock (Linux).
+- The git common directory's `objects`, `refs`, `logs`, and `reftable` subdirectories are its
+  shared git history directories. Each is granted only when it is a real directory: not a
+  symbolic link, and its canonical path equals `GIT_COMMON_DIRECTORY/<name>`. Otherwise that
+  single grant is omitted.
+- The git common directory's root stays read-only: the shared git configuration (`config`,
+  `hooks/`, `info/`), `packed-refs` (shared git history that git updates through lock files in the
+  root), other root files, and `worktrees/<other>`. No `deny` rule is used, so the grants enforce
+  identically under Seatbelt (macOS) and Landlock (Linux).
 - A git directory without a `commondir` file is its own common directory and holds its own
   `config` and `hooks/`; it keeps today's single `--read GIT_DIRECTORY` grant.
 - Any directory already inside the scope gets no argument, as today.
-- Argument order is fixed: git directory, git common directory, then history subdirectories in
-  the order `objects`, `refs`, `logs`, `reftable`.
+- Argument order is fixed: git directory, git common directory, then shared git history
+  directories in the order `objects`, `refs`, `logs`, `reftable`.
 
 ### Why the per-worktree git directory may be read-write
 
@@ -76,24 +78,26 @@ checks on the next opening, which then grants nothing.
 ### Components
 
 - `src/runtime-security/profile-application/git-directory.ts` — discovery and validation unchanged;
-  the result becomes a structured grant set (read directories and write directories) instead of a
-  list of read directories. Name the value after domain terms (git directory, git common
-  directory, shared git history) per `docs/CODING_GUIDELINES.md`; validated paths stay
-  `DirectoryPath` value objects.
-- `nono.ts` / `apply-profile.ts` — render the grant set into `--allow`/`--read` arguments in the
-  fixed order above; update the `applyProfile` contract comment.
+  it resolves git directories only and returns them by role (git directory, git common directory,
+  shared git history directories, and the shape with or without `commondir`) instead of a list of
+  read directories. It does not decide launch access. Validated paths stay `DirectoryPath` value
+  objects.
+- `nono.ts` — maps each role to `--allow` or `--read`, drops directories inside the scope, and
+  renders them in the fixed order above.
+- `apply-profile.ts` — passes the discovered git directories to the launch and updates the
+  `applyProfile` contract comment.
 
 ### Data flow
 
 `agent.open.before` → resolve scope → discover git directories (unchanged checks) → classify shape
-(with/without `commondir`) → collect existing shared git history subdirectories → drop directories
-inside scope → render launch arguments → nono launch.
+(with/without `commondir`) → collect existing shared git history directories → (in `nono.ts`)
+map roles to flags, drop directories inside scope → render launch arguments → nono launch.
 
 ## Error handling
 
 Unchanged in spirit from ADR 0002: any malformed or missing input, failed check, or IO error yields
 no git grants at all and never refuses the opening. A single missing or symlinked shared git
-history subdirectory omits only that grant; git then fails visibly for operations that need it.
+history directory omits only that grant; git then fails visibly for operations that need it.
 
 ## Security implications (documented in the ADR and README)
 
@@ -102,9 +106,9 @@ history subdirectory omits only that grant; git then fails visibly for operation
   every sibling worktree — for example by writing a branch ref file directly, even though
   `git branch -f` refuses a branch checked out elsewhere. This is integrity risk, not host code
   execution; it matches the exposure a repo-root workspace already has.
-- **Held: no config or hook planting in the shared git common directory.** `config`, `hooks/`,
-  `info/`, and `packed-refs` stay read-only.
-- **Unchanged:** read access to the repository's history and shared configuration, including
+- **Held: no writes to the shared git configuration.** `config`, `hooks/`, and `info/` stay
+  read-only; `packed-refs` stays read-only too.
+- **Unchanged:** read access to the shared git history and shared git configuration, including
   credential-bearing remote URLs.
 
 ## Limitations (documented in the README)
@@ -113,7 +117,7 @@ history subdirectory omits only that grant; git then fails visibly for operation
   root.
 - Recent git versions print a harmless `error: Unable to create '…/packed-refs.lock'` line on ref
   updates; the operation still succeeds.
-- If a shared git history subdirectory is missing (e.g. no `logs/`), it is not created and
+- If a shared git history directory is missing (e.g. no `logs/`), it is not created and
   operations that need it fail.
 - A git directory without a `commondir` file stays read-only.
 
@@ -122,17 +126,17 @@ history subdirectory omits only that grant; git then fails visibly for operation
 - Rewrite ADR 0002 in place and update its row in `docs/adr/index.md`.
 - Update `README.md` (launch prefix, effective access, limitations), `docs/ARCHITECTURE.md`
   (ownership line), and `docs/features/profile-application.md`.
-- Glossary: **Shared git history** added to `docs/contexts/runtime-security/CONTEXT.md` with this
-  spec.
+- Glossary: **Shared git history** and **Shared git configuration** in
+  `docs/contexts/runtime-security/CONTEXT.md`, committed before implementation.
 
 ## Testing expectations
 
 Unit (`test/runtime-security/profile-application/`):
 
 - Linked worktree: git directory read-write, git common directory read-only, every existing shared
-  git history subdirectory read-write, in the fixed order.
+  git history directory read-write, in the fixed order.
 - `reftable/` present → granted; absent → omitted.
-- A shared git history subdirectory that is a symbolic link or missing → only that grant omitted.
+- A shared git history directory that is a symbolic link or missing → only that grant omitted.
 - Git directory without `commondir` → single read-only grant, no write grants.
 - Directories inside the scope → no arguments.
 - Every existing discovery failure → no git grants.

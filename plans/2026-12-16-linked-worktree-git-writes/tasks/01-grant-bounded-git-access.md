@@ -1,16 +1,19 @@
 # Task 1: Grant bounded git access in linked worktrees
 
-**Objective:** Discovery returns read-only and read-write git grant lists for a linked worktree
-(git directory and existing shared git history read-write, git common directory read-only;
-unchanged single read-only grant without a `commondir` file), and the nono launch rendering plus
-`applyProfile` wiring consume them.
+**Objective:** Discovery returns a worktree's git directories by role — git directory, git common
+directory, and the git common directory's shared git history directories — and the nono launch
+renders them as bounded grants: read-write git directory and shared git history directories,
+read-only git common directory, and a single read-only grant for a git directory without a
+`commondir` file.
 
 **Files:**
 
-- Modify: `src/runtime-security/profile-application/git-directory.ts` (replace whole file, Step 3)
+- Modify: `src/runtime-security/profile-application/git-directory.ts` (replace whole file, Step 3b)
 - Modify: `src/runtime-security/profile-application/directory-path.ts:22-28` (one union literal)
-- Modify: `src/runtime-security/profile-application/nono.ts` (input field, rendering helper, JSDoc)
-- Modify: `src/runtime-security/profile-application/apply-profile.ts` (import, call, contract comment)
+- Modify: `src/runtime-security/profile-application/nono.ts` (imports, input field, JSDoc, rendering
+  helpers)
+- Modify: `src/runtime-security/profile-application/apply-profile.ts` (import, call, contract
+  comment)
 - Test: `test/runtime-security/profile-application/git-directory.test.ts`
 - Test: `test/runtime-security/profile-application/nono.test.ts`
 - Test: `test/runtime-security/profile-application/apply-profile.test.ts`
@@ -22,25 +25,25 @@ unchanged single read-only grant without a `commondir` file), and the nono launc
 - Consumes: `DirectoryPath`, `resolveDirectoryPath(path, role)`, `isWithinDirectory({scope,
   candidate})` from `directory-path.ts`; the workspace `scope: DirectoryPath` in `applyProfile`.
 - Produces:
-  - `GitDirectoryGrants { readonly readDirectories: readonly DirectoryPath[]; readonly
-    writeDirectories: readonly DirectoryPath[] }` and
-    `resolveGitDirectoryGrants(worktreeDirectory: DirectoryPath):
-    Promise<GitDirectoryGrants>` from `git-directory.ts` (`resolveGitReadDirectories` removed).
-    Invariants: linked shape — `readDirectories` is `[gitCommonDirectory]` or `[]` if inside
-    scope; `writeDirectories` is `[gitDirectory, ...existing shared history]` filtered to outside
-    scope, history in `objects, refs, logs, reftable` order. Standalone shape —
-    `readDirectories` is `[gitDirectory]` or `[]`; `writeDirectories` is `[]`. Discovery failure —
-    both `[]`.
-  - `BuildNonoLaunchCommandInput.gitDirectoryGrants?: GitDirectoryGrants` in `nono.ts`
-    (`gitReadDirectories` removed); omitted renders exactly the no-git-grants vector.
+  - `GitDirectories` and `resolveGitDirectories(worktreeDirectory: DirectoryPath):
+    Promise<GitDirectories | undefined>` from `git-directory.ts` (`resolveGitReadDirectories`
+    removed). `GitDirectories` is either `{ shape: "linked"; gitDirectory; gitCommonDirectory;
+    sharedGitHistoryDirectories }` or `{ shape: "standalone"; gitDirectory }`; every path is a
+    canonical `DirectoryPath`; `sharedGitHistoryDirectories` lists the existing real
+    subdirectories among `objects`, `refs`, `logs`, `reftable`, in that order. Discovery failure
+    returns `undefined`. Discovery no longer filters by scope.
+  - `BuildNonoLaunchCommandInput.gitDirectories?: GitDirectories` in `nono.ts`
+    (`gitReadDirectories` removed). `nono.ts` maps roles to flags and drops every directory the
+    scope contains; omitted renders exactly the vector without git grants.
   - `applyProfile(request, context, options)` signature unchanged.
 
-Discovery validation is unchanged from ADR 0002 except the result shape: `.git` plain file,
-`HEAD` present, git directory links back, linked shape requires `objects/`+`refs/` under the
-common directory with the git directory one level under `worktrees/`, standalone requires
-`objects/`+`refs/` in the git directory. The objects/refs precondition uses `stat` (follows
-links); each history write grant additionally requires `lstat` real-directory + canonical-path
-equality, so a symlinked `objects/` omits only its write grant while discovery still succeeds.
+Discovery validation is unchanged from ADR 0002 except the result shape: `.git` plain file, `HEAD`
+present, git directory links back, linked shape requires `objects/` and `refs/` under the git
+common directory with the git directory one level under `worktrees/`, standalone shape requires
+`objects/` and `refs/` in the git directory. That precondition uses `stat` (follows links); each
+shared git history directory additionally requires `lstat` real-directory and canonical-path
+equality, so a symlinked `objects/` is left out of `sharedGitHistoryDirectories` while discovery
+still succeeds.
 
 - [ ] **Step 1a: Write the failing discovery tests**
 
@@ -49,85 +52,89 @@ In `test/runtime-security/profile-application/git-directory.test.ts`, make exact
 1. Import line: replace
    `import { resolveGitReadDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";`
    with
-   `import { type GitDirectoryGrants, resolveGitDirectoryGrants } from "../../../src/runtime-security/profile-application/git-directory.ts";`
+   `import { type GitDirectories, resolveGitDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";`
 
 2. `GitFixture` interface: add two fields after `commonDirectory`:
    `readonly objectsDirectory: DirectoryPath;` and `readonly refsDirectory: DirectoryPath;`
 
 3. In `createLinkedWorktreeFixture`, after the `commonDirectory` creation and before the
-   `directory` creation, insert:
+   `directory` creation, insert (`createRepository` already created both folders):
    ```ts
-   const objectsDirectory = await createDirectory(
+   const objectsDirectory = await resolveDirectoryPath(
      join(commonDirectory, "objects"),
      "shared git history directory",
    );
-   const refsDirectory = await createDirectory(
+   const refsDirectory = await resolveDirectoryPath(
      join(commonDirectory, "refs"),
      "shared git history directory",
    );
    ```
-   and add `objectsDirectory,` and `refsDirectory,` to the returned fixture object.
+   and add `objectsDirectory,` and `refsDirectory,` to the returned fixture object after
+   `commonDirectory,`.
 
 4. In `assertDiscovery`, change the `expected` type to
-   `(fixture: GitFixture) => GitDirectoryGrants` and the assertion call to
-   `assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), expected(fixture));`
+   `(fixture: GitFixture) => GitDirectories | undefined` and the assertion to
+   `assert.deepEqual(await resolveGitDirectories(fixture.scope), expected(fixture));`
 
 5. Replace the `grantsBoth`/`grantsNothing` helpers with:
    ```ts
-   const grantsLinkedWorktree = (fixture: GitFixture): GitDirectoryGrants => ({
-     readDirectories: [fixture.commonDirectory],
-     writeDirectories: [fixture.directory, fixture.objectsDirectory, fixture.refsDirectory],
+   const discoversLinkedWorktree = (fixture: GitFixture): GitDirectories => ({
+     shape: "linked",
+     gitDirectory: fixture.directory,
+     gitCommonDirectory: fixture.commonDirectory,
+     sharedGitHistoryDirectories: [fixture.objectsDirectory, fixture.refsDirectory],
    });
-   const grantsNothing = (): GitDirectoryGrants => ({ readDirectories: [], writeDirectories: [] });
+   const discoversNothing = (): undefined => undefined;
    ```
-   and update the one `grantsBoth` use to `grantsLinkedWorktree`.
+   Replace the one `grantsBoth` argument with `discoversLinkedWorktree` and every `grantsNothing`
+   argument with `discoversNothing`.
 
-6. Rename `test("a linked worktree is granted its git directories", ...)` to
-   `test("a linked worktree is granted bounded access to its git directories", ...)`. Keep its
-   four situations unchanged.
+6. Rename these test titles; keep their situations and arrangements unchanged:
+   - `"a linked worktree is granted its git directories"` →
+     `"a linked worktree's git directories and shared git history directories are discovered"`
+   - `"a .git that is not a plain file grants nothing"` →
+     `"a .git that is not a plain file yields no git directories"`
+   - `"an unusable git pointer grants nothing"` → `"an unusable git pointer yields no git directories"`
+   - `"a git directory not pointing back to the workspace grants nothing"` →
+     `"a git directory not pointing back to the workspace yields no git directories"`
+   - `"a git directory lacking git's worktree structure grants nothing"` →
+     `"a git directory lacking git's worktree structure yields no git directories"`
 
-7. Replace the standalone test (currently "a git directory with shared objects is granted alone")
-   title and assertion with:
+7. Replace the test `"a git directory with shared objects is granted alone"` with:
    ```ts
-   test("a git directory without a commondir file is granted read-only access alone", async () => {
+   test("a git directory without a commondir file is discovered as its own git common directory", async () => {
      await withFixture(async (fixture) => {
        await rm(join(fixture.directory, "commondir"));
        await mkdir(join(fixture.directory, "objects"), { recursive: true });
        await mkdir(join(fixture.directory, "refs"), { recursive: true });
 
-       assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), {
-         readDirectories: [fixture.directory],
-         writeDirectories: [],
+       assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+         shape: "standalone",
+         gitDirectory: fixture.directory,
        });
      });
    });
    ```
 
-8. In "git directories inside the workspace are not granted", replace the assertion with
-   `assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), grantsNothing());`
-
-9. Replace the "only the git common directory is granted when the git directory is inside the
-   workspace" test with:
+8. Replace the test `"git directories inside the workspace are not granted"` with:
    ```ts
-   test("a git directory inside the workspace still grants bounded common-directory access", async () => {
+   test("git directories inside the workspace are still discovered", async () => {
      await withFixture(async (fixture) => {
-       const worktreesFolder = await resolveDirectoryPath(
-         join(fixture.commonDirectory, "worktrees"),
-         "workspace directory",
+       assert.deepEqual(
+         await resolveGitDirectories(fixture.scope),
+         discoversLinkedWorktree(fixture),
        );
-       await linkWorktree(worktreesFolder, fixture.directory);
-
-       assert.deepEqual(await resolveGitDirectoryGrants(worktreesFolder), {
-         readDirectories: [fixture.commonDirectory],
-         writeDirectories: [fixture.objectsDirectory, fixture.refsDirectory],
-       });
-     });
+     }, "inside scope");
    });
    ```
+
+9. Delete the test
+   `"only the git common directory is granted when the git directory is inside the workspace"`;
+   its scope behavior moves to `nono.test.ts` (Step 1b, item 4).
 
 10. Append these tests at the end of the file:
     ```ts
-    test("a linked worktree with logs and reftable directories writes to its shared git history in order", async () => {
+    test("a linked worktree's logs and reftable directories are discovered after objects and refs", async () => {
       await withFixture(async (fixture) => {
         const logsDirectory = await createDirectory(
           join(fixture.commonDirectory, "logs"),
@@ -138,10 +145,9 @@ In `test/runtime-security/profile-application/git-directory.test.ts`, make exact
           "shared git history directory",
         );
 
-        assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), {
-          readDirectories: [fixture.commonDirectory],
-          writeDirectories: [
-            fixture.directory,
+        assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+          ...discoversLinkedWorktree(fixture),
+          sharedGitHistoryDirectories: [
             fixture.objectsDirectory,
             fixture.refsDirectory,
             logsDirectory,
@@ -151,177 +157,125 @@ In `test/runtime-security/profile-application/git-directory.test.ts`, make exact
       });
     });
 
-    test("a symbolic link in place of the objects directory loses only the objects write grant", async () => {
+    test("an objects directory that is a symbolic link is not discovered as shared git history", async () => {
       await withFixture(async (fixture) => {
         await rm(join(fixture.commonDirectory, "objects"), { recursive: true });
         await symlink(join(fixture.commonDirectory, "refs"), join(fixture.commonDirectory, "objects"));
 
-        assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), {
-          readDirectories: [fixture.commonDirectory],
-          writeDirectories: [fixture.directory, fixture.refsDirectory],
+        assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+          ...discoversLinkedWorktree(fixture),
+          sharedGitHistoryDirectories: [fixture.refsDirectory],
         });
       });
     });
 
-    test("a symbolic link in place of the logs directory loses only the logs write grant", async () => {
+    test("a logs directory that is a symbolic link is not discovered as shared git history", async () => {
       await withFixture(async (fixture) => {
         await mkdir(join(fixture.root, "logs-target"), { recursive: true });
         await symlink(join(fixture.root, "logs-target"), join(fixture.commonDirectory, "logs"));
 
-        assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), {
-          readDirectories: [fixture.commonDirectory],
-          writeDirectories: [fixture.directory, fixture.objectsDirectory, fixture.refsDirectory],
-        });
+        assert.deepEqual(
+          await resolveGitDirectories(fixture.scope),
+          discoversLinkedWorktree(fixture),
+        );
       });
     });
 
-    test("a plain file in place of the logs directory loses only the logs write grant", async () => {
+    test("a plain file named logs is not discovered as shared git history", async () => {
       await withFixture(async (fixture) => {
         await writeFile(join(fixture.commonDirectory, "logs"), "not a directory\n", "utf8");
 
-        assert.deepEqual(await resolveGitDirectoryGrants(fixture.scope), {
-          readDirectories: [fixture.commonDirectory],
-          writeDirectories: [fixture.directory, fixture.objectsDirectory, fixture.refsDirectory],
-        });
+        assert.deepEqual(
+          await resolveGitDirectories(fixture.scope),
+          discoversLinkedWorktree(fixture),
+        );
       });
     });
     ```
 
-    All other tests in the file keep their names, situations, and arrangements; through the
-    updated `assertDiscovery` helper they now expect `grantsNothing()` (two empty lists).
+    All other tests keep their names, situations, and arrangements.
 
 - [ ] **Step 1b: Write the failing launch-rendering tests**
 
 In `test/runtime-security/profile-application/nono.test.ts`, make exactly these edits:
 
 1. Add the import
-   `import type { GitDirectoryGrants } from "../../../src/runtime-security/profile-application/git-directory.ts";`
+   `import type { GitDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";`
    after the `directory-path.ts` import.
 
 2. Replace `createGitReadDirectories` with:
    ```ts
-   interface GitGrantsFixture {
-     readonly grants: GitDirectoryGrants;
+   interface LinkedGitDirectoriesFixture {
+     readonly gitDirectories: GitDirectories;
      readonly gitDirectory: DirectoryPath;
      readonly gitCommonDirectory: DirectoryPath;
      readonly objectsDirectory: DirectoryPath;
      readonly refsDirectory: DirectoryPath;
    }
 
-   async function createGitDirectoryGrants(root: string): Promise<GitGrantsFixture> {
-     const gitDirectory = join(root, "main repo $draft; & cache", ".git", "worktrees", "agent");
-     const gitCommonDirectory = join(root, "main repo $draft; & cache", ".git");
-     await mkdir(gitDirectory, { recursive: true });
-     await mkdir(join(gitCommonDirectory, "objects"), { recursive: true });
-     await mkdir(join(gitCommonDirectory, "refs"), { recursive: true });
-     const resolvedGitDirectory = await resolveDirectoryPath(gitDirectory, "git directory");
-     const resolvedGitCommonDirectory = await resolveDirectoryPath(
-       gitCommonDirectory,
+   async function createLinkedGitDirectories(root: string): Promise<LinkedGitDirectoriesFixture> {
+     const gitCommonDirectoryPath = join(root, "main repo $draft; & cache", ".git");
+     const gitDirectoryPath = join(gitCommonDirectoryPath, "worktrees", "agent");
+     await mkdir(gitDirectoryPath, { recursive: true });
+     await mkdir(join(gitCommonDirectoryPath, "objects"), { recursive: true });
+     await mkdir(join(gitCommonDirectoryPath, "refs"), { recursive: true });
+     const gitDirectory = await resolveDirectoryPath(gitDirectoryPath, "git directory");
+     const gitCommonDirectory = await resolveDirectoryPath(
+       gitCommonDirectoryPath,
        "git common directory",
      );
      const objectsDirectory = await resolveDirectoryPath(
-       join(gitCommonDirectory, "objects"),
+       join(gitCommonDirectoryPath, "objects"),
        "shared git history directory",
      );
      const refsDirectory = await resolveDirectoryPath(
-       join(gitCommonDirectory, "refs"),
+       join(gitCommonDirectoryPath, "refs"),
        "shared git history directory",
      );
      return {
-       grants: {
-         readDirectories: [resolvedGitCommonDirectory],
-         writeDirectories: [resolvedGitDirectory, objectsDirectory, refsDirectory],
+       gitDirectories: {
+         shape: "linked",
+         gitDirectory,
+         gitCommonDirectory,
+         sharedGitHistoryDirectories: [objectsDirectory, refsDirectory],
        },
-       gitDirectory: resolvedGitDirectory,
-       gitCommonDirectory: resolvedGitCommonDirectory,
+       gitDirectory,
+       gitCommonDirectory,
        objectsDirectory,
        refsDirectory,
      };
    }
-   ```
 
-3. In `buildExpectedLaunchVector`, replace the `gitReadDirectories` parameter with
-   `gitDirectoryGrants?: GitDirectoryGrants` and replace the `gitReads` computation so the
-   expected git segment is: first write as `--allow`, then each read as `--read`, then each
-   remaining write as `--allow`:
-   ```ts
-   const gitWrites = gitDirectoryGrants?.writeDirectories ?? [];
-   const gitReads = gitDirectoryGrants?.readDirectories ?? [];
-   const [firstGitWrite, ...remainingGitWrites] = gitWrites;
-   const gitArguments = [
-     ...(firstGitWrite === undefined ? [] : ["--allow", firstGitWrite]),
-     ...gitReads.flatMap((directory) => ["--read", directory]),
-     ...remainingGitWrites.flatMap((directory) => ["--allow", directory]),
-   ];
-   ```
-   spread as `...gitArguments` where `...gitReads` was spread before. Call sites pass the
-   fixture `grants` instead of a directory list.
-
-4. Replace the test "a linked worktree launch grants its git directories read-only" with:
-   ```ts
-   test("a linked worktree launch writes to its git directory and shared git history and reads its git common directory", async () => {
-     const fixture = await createFixture({ stdout: usableProfileDescription });
-     try {
-       const scopeDirectory = join(fixture.root, "workspace");
-       await mkdir(scopeDirectory, { recursive: true });
-       const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
-       const gitGrants = await createGitDirectoryGrants(fixture.root);
-
-       const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-         buildNonoLaunchCommand({
-           scope,
-           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-           gitDirectoryGrants: gitGrants.grants,
-         }),
-       );
-
-       assert.deepEqual(
-         launch,
-         buildExpectedLaunchVector(
-           await realpath(fixture.executable),
-           scope,
-           fixture.openCodeRuntimeDirectory,
-           gitGrants.grants,
-         ),
-       );
-       assert.deepEqual(grantedDirectories(launch), [
+   function launchWithGitDirectories(
+     fixture: NonoFixture,
+     scope: DirectoryPath,
+     gitDirectories: GitDirectories,
+   ) {
+     return withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+       buildNonoLaunchCommand({
          scope,
-         "/tmp",
-         fixture.openCodeRuntimeDirectory,
-         gitGrants.gitDirectory,
-         gitGrants.gitCommonDirectory,
-         gitGrants.objectsDirectory,
-         gitGrants.refsDirectory,
-       ]);
-       assert.equal(launch[launch.indexOf(gitGrants.gitDirectory) - 1], "--allow");
-       assert.equal(launch[launch.indexOf(gitGrants.gitCommonDirectory) - 1], "--read");
-       assert.equal(launch[launch.indexOf(gitGrants.objectsDirectory) - 1], "--allow");
-       assert.equal(launch[launch.indexOf(gitGrants.refsDirectory) - 1], "--allow");
-       assert.equal(launch.includes("--write"), false);
-     } finally {
-       await fixture.cleanup();
-     }
-   });
+         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+         gitDirectories,
+       }),
+     );
+   }
+   ```
 
-   test("a git directory without a commondir file launches with read-only git access", async () => {
+3. In `buildExpectedLaunchVector`, replace the parameter
+   `gitReadDirectories: readonly DirectoryPath[] = [],` with `gitArguments: readonly string[] = [],`,
+   delete the `const gitReads = …;` line, and replace `...gitReads,` with `...gitArguments,`.
+
+4. Replace the test `"a linked worktree launch grants its git directories read-only"` with:
+   ```ts
+   test("a linked worktree launch grants write access to its git directory and shared git history and read access to its git common directory", async () => {
      const fixture = await createFixture({ stdout: usableProfileDescription });
      try {
        const scopeDirectory = join(fixture.root, "workspace");
        await mkdir(scopeDirectory, { recursive: true });
        const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
-       const gitGrants = await createGitDirectoryGrants(fixture.root);
-       const grants: GitDirectoryGrants = {
-         readDirectories: [gitGrants.gitDirectory],
-         writeDirectories: [],
-       };
+       const linked = await createLinkedGitDirectories(fixture.root);
 
-       const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-         buildNonoLaunchCommand({
-           scope,
-           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-           gitDirectoryGrants: grants,
-         }),
-       );
+       const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
 
        assert.deepEqual(
          launch,
@@ -329,38 +283,133 @@ In `test/runtime-security/profile-application/nono.test.ts`, make exactly these 
            await realpath(fixture.executable),
            scope,
            fixture.openCodeRuntimeDirectory,
-           grants,
+           [
+             "--allow",
+             linked.gitDirectory,
+             "--read",
+             linked.gitCommonDirectory,
+             "--allow",
+             linked.objectsDirectory,
+             "--allow",
+             linked.refsDirectory,
+           ],
          ),
        );
-       assert.equal(launch[launch.indexOf(gitGrants.gitDirectory) - 1], "--read");
        assert.equal(launch.includes("--write"), false);
+     } finally {
+       await fixture.cleanup();
+     }
+   });
+
+   test("a git directory without a commondir file launches with read access to it only", async () => {
+     const fixture = await createFixture({ stdout: usableProfileDescription });
+     try {
+       const scopeDirectory = join(fixture.root, "workspace");
+       await mkdir(scopeDirectory, { recursive: true });
+       const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
+       const linked = await createLinkedGitDirectories(fixture.root);
+
+       const launch = await launchWithGitDirectories(fixture, scope, {
+         shape: "standalone",
+         gitDirectory: linked.gitDirectory,
+       });
+
+       assert.deepEqual(
+         launch,
+         buildExpectedLaunchVector(
+           await realpath(fixture.executable),
+           scope,
+           fixture.openCodeRuntimeDirectory,
+           ["--read", linked.gitDirectory],
+         ),
+       );
+     } finally {
+       await fixture.cleanup();
+     }
+   });
+
+   test("git directories inside the workspace launch without git grants", async () => {
+     const fixture = await createFixture({ stdout: usableProfileDescription });
+     try {
+       const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+       const linked = await createLinkedGitDirectories(fixture.root);
+
+       const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
+
+       assert.deepEqual(
+         launch,
+         buildExpectedLaunchVector(
+           await realpath(fixture.executable),
+           scope,
+           fixture.openCodeRuntimeDirectory,
+         ),
+       );
+     } finally {
+       await fixture.cleanup();
+     }
+   });
+
+   test("a git directory inside the workspace still launches with bounded git common directory access", async () => {
+     const fixture = await createFixture({ stdout: usableProfileDescription });
+     try {
+       const linked = await createLinkedGitDirectories(fixture.root);
+       const scope = await resolveDirectoryPath(
+         join(linked.gitCommonDirectory, "worktrees"),
+         "agent working directory",
+       );
+
+       const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
+
+       assert.deepEqual(
+         launch,
+         buildExpectedLaunchVector(
+           await realpath(fixture.executable),
+           scope,
+           fixture.openCodeRuntimeDirectory,
+           [
+             "--read",
+             linked.gitCommonDirectory,
+             "--allow",
+             linked.objectsDirectory,
+             "--allow",
+             linked.refsDirectory,
+           ],
+         ),
+       );
      } finally {
        await fixture.cleanup();
      }
    });
    ```
 
-5. In "a workspace without git directories keeps the launch vector unchanged", replace
-   `gitReadDirectories: [],` with
-   `gitDirectoryGrants: { readDirectories: [], writeDirectories: [] },`.
+5. In `"a workspace without git directories keeps the launch vector unchanged"`, delete the line
+   `gitReadDirectories: [],`.
 
-6. Replace `assertUncheckedGitReadDirectoryStringIsRejected` with two helpers:
+6. Replace `assertUncheckedGitReadDirectoryStringIsRejected` with:
    ```ts
-   function assertUncheckedGitReadDirectoryStringIsRejected(directory: string): void {
+   function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
      void buildNonoLaunchCommand({
        scope: directory as DirectoryPath,
        openCodeRuntimeDirectory: directory as DirectoryPath,
-       // @ts-expect-error Raw git read directory strings must be validated with resolveDirectoryPath.
-       gitDirectoryGrants: { readDirectories: [directory], writeDirectories: [] },
+       gitDirectories: {
+         shape: "standalone",
+         // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
+         gitDirectory: directory,
+       },
      });
    }
 
-   function assertUncheckedGitWriteDirectoryStringIsRejected(directory: string): void {
+   function assertUncheckedSharedGitHistoryDirectoryStringIsRejected(directory: string): void {
      void buildNonoLaunchCommand({
        scope: directory as DirectoryPath,
        openCodeRuntimeDirectory: directory as DirectoryPath,
-       // @ts-expect-error Raw git write directory strings must be validated with resolveDirectoryPath.
-       gitDirectoryGrants: { readDirectories: [], writeDirectories: [directory] },
+       gitDirectories: {
+         shape: "linked",
+         gitDirectory: directory as DirectoryPath,
+         gitCommonDirectory: directory as DirectoryPath,
+         // @ts-expect-error Raw shared git history directory strings must be validated with resolveDirectoryPath.
+         sharedGitHistoryDirectories: [directory],
+       },
      });
    }
    ```
@@ -374,7 +423,7 @@ In `test/runtime-security/profile-application/apply-profile.test.ts`, make exact
    refsDirectory: await realpath(join(gitCommonDirectory, "refs")),
    ```
 
-8. Replace the test "a linked worktree workspace launches with its git directories read-only"
+8. Replace the test `"a linked worktree workspace launches with its git directories read-only"`
    with:
    ```ts
    test("a linked worktree workspace launches with write access to its git directory and shared git history and read-only access to its git common directory", async () => {
@@ -401,36 +450,28 @@ In `test/runtime-security/profile-application/apply-profile.test.ts`, make exact
          worktree.objectsDirectory,
          worktree.refsDirectory,
        ]);
-       const gitDirectoryIndex = result.wrap.indexOf(worktree.gitDirectory);
-       const gitCommonDirectoryIndex = result.wrap.indexOf(worktree.gitCommonDirectory);
-       assert.ok(gitDirectoryIndex !== -1 && gitDirectoryIndex < gitCommonDirectoryIndex);
-       assert.ok(result.wrap.indexOf(worktree.objectsDirectory) > gitCommonDirectoryIndex);
-       assert.ok(
-         result.wrap.indexOf(worktree.refsDirectory) > result.wrap.indexOf(worktree.objectsDirectory),
-       );
      } finally {
        await fixture.cleanup();
      }
    });
    ```
 
-   The "a malformed git file launches without git grants" test is unchanged: empty grant lists
-   still render no git arguments.
+   The test `"a malformed git file launches without git grants"` is unchanged.
 
 - [ ] **Step 2: Run the focused tests to verify they fail**
 
 Run: `node --test test/runtime-security/profile-application/git-directory.test.ts test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/apply-profile.test.ts`
 
-Expected: nonzero exit. Test loading fails first with
-`The requested module '../../../src/runtime-security/profile-application/git-directory.ts' does not provide an export named 'resolveGitDirectoryGrants'`
-(`resolveGitReadDirectories` still exists; the new export does not). Do not implement yet if the
-failure is anything else (for example a syntax error in the new test code) — fix the test code
-until the only failure is the missing export/behavior.
+Expected: nonzero exit. `git-directory.test.ts` fails to load with
+`The requested module '../../../src/runtime-security/profile-application/git-directory.ts' does not provide an export named 'resolveGitDirectories'`;
+`nono.test.ts` and `apply-profile.test.ts` fail their git-grant assertions (the launch still
+renders today's read-only vector). If a failure has another cause (for example a syntax error in
+the new test code), fix the test code first.
 
-- [ ] **Step 3a: Add the shared-history directory role**
+- [ ] **Step 3a: Add the shared git history directory role**
 
-In `src/runtime-security/profile-application/directory-path.ts`, add `"shared git history
-directory"` to the `DirectoryRole` union, after `"git common directory"`:
+In `src/runtime-security/profile-application/directory-path.ts`, add
+`"shared git history directory"` to the `DirectoryRole` union, after `"git common directory"`:
 
 ```ts
 export type DirectoryRole =
@@ -443,69 +484,64 @@ export type DirectoryRole =
   | "shared git history directory";
 ```
 
-- [ ] **Step 3b: Replace `git-directory.ts` with the grant-set implementation**
+- [ ] **Step 3b: Replace `git-directory.ts` with role-based discovery**
 
 Replace the entire contents of `src/runtime-security/profile-application/git-directory.ts` with:
 
 ```ts
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import {
-  type DirectoryPath,
-  type DirectoryRole,
-  isWithinDirectory,
-  resolveDirectoryPath,
-} from "./directory-path.ts";
+import { type DirectoryPath, type DirectoryRole, resolveDirectoryPath } from "./directory-path.ts";
 
 /**
- * Discovers the bounded git access a linked worktree needs: read-write access to its git
- * directory and shared git history, and read-only access to its git common directory (or a
- * single read-only git directory grant when there is no `commondir` file).
+ * Discovers a worktree's git directory, its git common directory, and the git common directory's
+ * subdirectories that hold shared git history.
  */
 
 /**
- * The git directories a linked worktree needs, split by launch access. In linked shape (a
- * `commondir` file names a distinct git common directory) `readDirectories` holds the git common
- * directory and `writeDirectories` holds the git directory followed by each existing shared git
- * history subdirectory in `objects`, `refs`, `logs`, `reftable` order. Without a `commondir`
- * file, `readDirectories` holds the single git directory and `writeDirectories` is empty. Every
- * directory is canonical and outside the worktree directory; a directory already inside it is
- * omitted from its list.
+ * The git directories discovered for a worktree, by role. In linked shape a `commondir` file names
+ * a git common directory distinct from the git directory, and `sharedGitHistoryDirectories` lists
+ * which of its `objects`, `refs`, `logs`, and `reftable` subdirectories exist as real directories,
+ * in that order. In standalone shape there is no `commondir` file and the git directory is its own
+ * git common directory. Every path is canonical; discovery does not consider the workspace scope.
  */
-export interface GitDirectoryGrants {
-  /** Directories that receive read access only. */
-  readonly readDirectories: readonly DirectoryPath[];
-  /** Directories that receive read and write access. */
-  readonly writeDirectories: readonly DirectoryPath[];
-}
+export type GitDirectories =
+  | {
+      readonly shape: "linked";
+      readonly gitDirectory: DirectoryPath;
+      readonly gitCommonDirectory: DirectoryPath;
+      readonly sharedGitHistoryDirectories: readonly DirectoryPath[];
+    }
+  | {
+      readonly shape: "standalone";
+      readonly gitDirectory: DirectoryPath;
+    };
 
 const SHARED_GIT_HISTORY_FOLDER_NAMES = ["objects", "refs", "logs", "reftable"] as const;
 
-const NO_GIT_DIRECTORY_GRANTS: GitDirectoryGrants = { readDirectories: [], writeDirectories: [] };
-
 /**
- * Resolves the bounded git grants a linked worktree needs.
+ * Resolves the git directories of the worktree at `worktreeDirectory`.
  *
  * The worktree's `.git` file is repository-controlled input, and the sandboxed agent can write it,
- * so it is not trusted on its own. Grants are returned only when `.git` is a plain file (not a
- * symbolic link), the git directory it names links back to the worktree, and both directories have
- * the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git common
- * directory; the git directory directly under the common directory's `worktrees/` folder, or the
- * git directory itself holding `objects/` and `refs/` when there is no `commondir` file. In linked
- * shape each shared git history subdirectory is granted only when it is a real directory (not a
- * symbolic link) whose canonical path is itself under the git common directory; a missing or
- * symlinked subdirectory omits only that grant. Any other malformed or missing input, failed
- * check, or IO error yields empty grant lists instead of an error: doubt resolves to no grant and
- * never refuses the opening.
+ * so it is not trusted on its own. Directories are returned only when `.git` is a plain file (not
+ * a symbolic link), the git directory it names links back to the worktree, and both directories
+ * have the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git
+ * common directory; the git directory directly under the common directory's `worktrees/` folder,
+ * or the git directory itself holding `objects/` and `refs/` when there is no `commondir` file. A
+ * shared git history directory is listed only when it is a real directory (not a symbolic link)
+ * whose canonical path is itself under the git common directory; any other one is left out without
+ * affecting the rest. Any other malformed or missing input, failed check, or IO error yields
+ * `undefined` instead of an error: doubt resolves to no git directories and never refuses the
+ * opening.
  */
-export async function resolveGitDirectoryGrants(
+export async function resolveGitDirectories(
   worktreeDirectory: DirectoryPath,
-): Promise<GitDirectoryGrants> {
+): Promise<GitDirectories | undefined> {
   try {
-    return await discoverGitDirectoryGrants(worktreeDirectory);
+    return await discoverGitDirectories(worktreeDirectory);
   } catch {
-    // Discovery problems are never launch failures: doubt resolves to no grant.
-    return NO_GIT_DIRECTORY_GRANTS;
+    // Discovery problems are never launch failures: doubt resolves to no git directories.
+    return undefined;
   }
 }
 
@@ -513,43 +549,24 @@ export async function resolveGitDirectoryGrants(
 type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
 
 /** Folders that discovery checks inside a git directory or git common directory. */
-type GitFolderName = "objects" | "refs" | "worktrees" | "logs" | "reftable";
+type GitFolderName = "objects" | "refs" | "worktrees";
 
 type SharedGitHistoryFolderName = (typeof SHARED_GIT_HISTORY_FOLDER_NAMES)[number];
 
-/** Whether the git directory is in linked shape (its own `commondir` names a common directory). */
-type GitDirectoryShape =
-  | { readonly kind: "linked"; readonly gitCommonDirectory: DirectoryPath }
-  | { readonly kind: "standalone" };
-
-async function discoverGitDirectoryGrants(
+async function discoverGitDirectories(
   worktreeDirectory: DirectoryPath,
-): Promise<GitDirectoryGrants> {
+): Promise<GitDirectories | undefined> {
   const gitDirectory = await resolveGitDirectory(worktreeDirectory);
   if (gitDirectory === null) {
-    return NO_GIT_DIRECTORY_GRANTS;
+    return undefined;
   }
   if (!(await isPlainFile(gitDirectory, "HEAD"))) {
-    return NO_GIT_DIRECTORY_GRANTS;
+    return undefined;
   }
   if (!(await linksBack(gitDirectory, worktreeDirectory))) {
-    return NO_GIT_DIRECTORY_GRANTS;
+    return undefined;
   }
-  const shape = await resolveGitShape(gitDirectory);
-  if (shape === null) {
-    return NO_GIT_DIRECTORY_GRANTS;
-  }
-  if (shape.kind === "standalone") {
-    return {
-      readDirectories: distinctOutside(worktreeDirectory, [gitDirectory]),
-      writeDirectories: [],
-    };
-  }
-  const sharedGitHistory = await resolveSharedGitHistoryDirectories(shape.gitCommonDirectory);
-  return {
-    readDirectories: distinctOutside(worktreeDirectory, [shape.gitCommonDirectory]),
-    writeDirectories: distinctOutside(worktreeDirectory, [gitDirectory, ...sharedGitHistory]),
-  };
+  return resolveGitShape(gitDirectory);
 }
 
 async function resolveGitDirectory(
@@ -584,13 +601,16 @@ async function linksBack(
   }
 }
 
-async function resolveGitShape(gitDirectory: DirectoryPath): Promise<GitDirectoryShape | null> {
+/** Classifies a linked-back git directory as linked or standalone, checking git's structure. */
+async function resolveGitShape(gitDirectory: DirectoryPath): Promise<GitDirectories | undefined> {
   if (!(await entryExists(gitDirectory, "commondir"))) {
-    return (await hasFolders(gitDirectory, ["objects", "refs"])) ? { kind: "standalone" } : null;
+    return (await hasFolders(gitDirectory, ["objects", "refs"]))
+      ? { shape: "standalone", gitDirectory }
+      : undefined;
   }
   const pointer = await readFirstLine(gitDirectory, "commondir");
   if (pointer === null) {
-    return null;
+    return undefined;
   }
   const gitCommonDirectory = await resolvePointedDirectory(
     gitDirectory,
@@ -598,50 +618,48 @@ async function resolveGitShape(gitDirectory: DirectoryPath): Promise<GitDirector
     "git common directory",
   );
   if (gitCommonDirectory === null) {
-    return null;
+    return undefined;
   }
   if (dirname(gitDirectory) !== folderIn(gitCommonDirectory, "worktrees")) {
-    return null;
+    return undefined;
   }
-  return (await hasFolders(gitCommonDirectory, ["objects", "refs"]))
-    ? { kind: "linked", gitCommonDirectory }
-    : null;
+  if (!(await hasFolders(gitCommonDirectory, ["objects", "refs"]))) {
+    return undefined;
+  }
+  return {
+    shape: "linked",
+    gitDirectory,
+    gitCommonDirectory,
+    sharedGitHistoryDirectories: await resolveSharedGitHistoryDirectories(gitCommonDirectory),
+  };
 }
 
-/** Existing shared git history subdirectories of the common directory, in fixed folder order. */
+/** The git common directory's existing shared git history directories, in fixed folder order. */
 async function resolveSharedGitHistoryDirectories(
   gitCommonDirectory: DirectoryPath,
 ): Promise<readonly DirectoryPath[]> {
-  const directories: DirectoryPath[] = [];
-  for (const name of SHARED_GIT_HISTORY_FOLDER_NAMES) {
-    const directory = await resolveSharedGitHistoryDirectory(gitCommonDirectory, name);
-    if (directory !== null) {
-      directories.push(directory);
-    }
-  }
-  return directories;
+  const candidates = await Promise.all(
+    SHARED_GIT_HISTORY_FOLDER_NAMES.map((name) =>
+      resolveSharedGitHistoryDirectory(gitCommonDirectory, name),
+    ),
+  );
+  return candidates.filter((directory): directory is DirectoryPath => directory !== null);
 }
 
 /**
- * One shared git history subdirectory, or `null` when it must not be granted: missing, not a
- * directory, a symbolic link, or canonicalizing anywhere other than itself under the common
- * directory. Only that grant is omitted; discovery otherwise continues.
+ * One shared git history directory, or `null` when it is missing, not a directory, a symbolic
+ * link, or canonicalizes anywhere other than itself under the git common directory.
  */
 async function resolveSharedGitHistoryDirectory(
   gitCommonDirectory: DirectoryPath,
   name: SharedGitHistoryFolderName,
 ): Promise<DirectoryPath | null> {
   const candidate = join(gitCommonDirectory, name);
-  let entry: Awaited<ReturnType<typeof lstat>>;
   try {
-    entry = await lstat(candidate);
-  } catch {
-    return null;
-  }
-  if (entry.isSymbolicLink() || !entry.isDirectory()) {
-    return null;
-  }
-  try {
+    const entry = await lstat(candidate);
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      return null;
+    }
     if ((await realpath(candidate)) !== candidate) {
       return null;
     }
@@ -683,28 +701,6 @@ async function readFirstLine(directory: DirectoryPath, name: GitFileName): Promi
   return firstLine.endsWith("\r") ? firstLine.slice(0, -1) : firstLine;
 }
 
-/**
- * Keeps the candidates that lie outside `worktreeDirectory`, dropping duplicates and any directory
- * that is `worktreeDirectory` itself or beneath it. Order is preserved. Duplicates occur when the
- * git directory is also the git common directory.
- */
-function distinctOutside(
-  worktreeDirectory: DirectoryPath,
-  candidates: readonly DirectoryPath[],
-): readonly DirectoryPath[] {
-  const outside: DirectoryPath[] = [];
-  for (const candidate of candidates) {
-    if (outside.includes(candidate)) {
-      continue;
-    }
-    if (isWithinDirectory({ scope: worktreeDirectory, candidate })) {
-      continue;
-    }
-    outside.push(candidate);
-  }
-  return outside;
-}
-
 function fileIn(directory: DirectoryPath, name: GitFileName): string {
   return join(directory, name);
 }
@@ -725,7 +721,7 @@ async function isPlainFile(directory: DirectoryPath, name: GitFileName): Promise
 /**
  * True for any entry, including a dangling symbolic link. Discovery uses it for `commondir`,
  * whose presence selects the linked shape: a dangling link must count as present so that
- * discovery grants nothing, instead of falling back to the shape without a `commondir` file.
+ * discovery finds nothing, instead of falling back to the shape without a `commondir` file.
  */
 async function entryExists(directory: DirectoryPath, name: GitFileName): Promise<boolean> {
   try {
@@ -753,98 +749,109 @@ async function hasFolders(
 }
 ```
 
-- [ ] **Step 3c: Render grant lists in `nono.ts`**
+- [ ] **Step 3c: Render git directories as launch grants in `nono.ts`**
 
 In `src/runtime-security/profile-application/nono.ts`, make exactly these edits:
 
-1. After the `DirectoryPath` import, add:
-   `import type { GitDirectoryGrants } from "./git-directory.ts";`
+1. Replace `import type { DirectoryPath } from "./directory-path.ts";` with:
+   ```ts
+   import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
+   import type { GitDirectories } from "./git-directory.ts";
+   ```
 
 2. Replace the `gitReadDirectories` input field (including its JSDoc) with:
    ```ts
    /**
-    * Bounded git grants outside the scope. Omitted means no git grants, producing exactly the
-    * vector without them.
+    * The worktree's discovered git directories. Each one outside the scope gains a launch grant;
+    * omitted means no git grants, producing exactly the vector without them.
     */
-   readonly gitDirectoryGrants?: GitDirectoryGrants;
+   readonly gitDirectories?: GitDirectories;
    ```
 
-3. In the `buildNonoLaunchCommand` JSDoc, replace the sentence fragment
+3. In the `buildNonoLaunchCommand` JSDoc, replace the fragment
    `plus a read-only grant for each git directory and, when one is` with
-   `plus the supplied bounded git grants in git-directory, git-common-directory, shared-history order and, when one is`.
-   (Keep the rest of the paragraph unchanged.)
+   `plus bounded grants for the git directories outside the scope and, when one is`.
+   Keep the rest of the paragraph unchanged.
 
 4. In `buildNonoArguments`, replace the destructured `gitReadDirectories = [],` with
-   `gitDirectoryGrants,` and replace the spread line
+   `gitDirectories,` and replace the spread line
    `...gitReadDirectories.flatMap((directory) => ["--read", directory]),` with
-   `...gitGrantArguments(gitDirectoryGrants),`.
+   `...gitDirectoryArguments(scope, gitDirectories),`.
 
 5. Immediately after `buildNonoArguments`, insert:
    ```ts
    /**
-    * Renders bounded git grants in launch order: the first write (the per-worktree git directory),
-    * then the read-only grants (the git common directory, or the git directory of a repository
-    * without a `commondir` file), then the remaining writes (shared git history). When the git
-    * directory is inside the scope it was dropped during discovery, so shared history renders
-    * before the git common directory read; enforcement is unchanged because grants form a union.
-    * An omitted grant set renders nothing.
+    * Renders a worktree's git directories as launch grants in the fixed order git directory, git
+    * common directory, then shared git history directories. In linked shape the git directory and
+    * the shared git history directories are read-write and the git common directory is read-only,
+    * so the sandbox can record shared git history but cannot write the shared git configuration in
+    * the git common directory's root. In standalone shape the git directory holds its own shared
+    * git configuration, so its single grant stays read-only. A directory inside the scope gets no
+    * argument.
     */
-   function gitGrantArguments(grants: GitDirectoryGrants | undefined): readonly string[] {
-     if (grants === undefined) {
+   function gitDirectoryArguments(
+     scope: DirectoryPath,
+     gitDirectories: GitDirectories | undefined,
+   ): readonly string[] {
+     if (gitDirectories === undefined) {
        return [];
      }
-     const [firstWriteDirectory, ...remainingWriteDirectories] = grants.writeDirectories;
+     if (gitDirectories.shape === "standalone") {
+       return grantOutsideScope(scope, "--read", gitDirectories.gitDirectory);
+     }
      return [
-       ...(firstWriteDirectory === undefined ? [] : ["--allow", firstWriteDirectory]),
-       ...grants.readDirectories.flatMap((directory) => ["--read", directory]),
-       ...remainingWriteDirectories.flatMap((directory) => ["--allow", directory]),
+       ...grantOutsideScope(scope, "--allow", gitDirectories.gitDirectory),
+       ...grantOutsideScope(scope, "--read", gitDirectories.gitCommonDirectory),
+       ...gitDirectories.sharedGitHistoryDirectories.flatMap((directory) =>
+         grantOutsideScope(scope, "--allow", directory),
+       ),
      ];
+   }
+
+   function grantOutsideScope(
+     scope: DirectoryPath,
+     flag: "--allow" | "--read",
+     directory: DirectoryPath,
+   ): readonly string[] {
+     return isWithinDirectory({ scope, candidate: directory }) ? [] : [flag, directory];
    }
    ```
 
-- [ ] **Step 3d: Wire the grant set in `apply-profile.ts`**
+- [ ] **Step 3d: Wire discovery in `apply-profile.ts`**
 
 In `src/runtime-security/profile-application/apply-profile.ts`, make exactly these edits:
 
-1. Replace the import
-   `import { resolveGitReadDirectories } from "./git-directory.ts";` with
-   `import { resolveGitDirectoryGrants } from "./git-directory.ts";`
+1. Replace the import `import { resolveGitReadDirectories } from "./git-directory.ts";` with
+   `import { resolveGitDirectories } from "./git-directory.ts";`
 
 2. Replace the contract-comment sentences "A linked worktree's git directory and git common
    directory are added as read-only grants when discovery finds them outside that scope, so
    read-only git works in the sandbox; failed discovery adds nothing and never refuses the
    opening." with:
-   "A linked worktree's git directory and existing shared git history directories are added as
-   read-write grants and its git common directory as a read-only grant when discovery finds them
-   outside that scope, so local git writes (`add`, `commit`, branch, `stash`, …) work in the
-   sandbox without write access to shared configuration or hooks; a repository without a
-   `commondir` file keeps a single read-only git directory grant. Failed discovery adds nothing
-   and never refuses the opening."
+   "A linked worktree's git directory and shared git history directories are added as read-write
+   grants and its git common directory as a read-only grant when discovery finds them outside that
+   scope, so local git writes work in the sandbox without write access to the shared git
+   configuration; a git directory without a `commondir` file keeps a single read-only grant.
+   Failed discovery adds nothing and never refuses the opening."
 
 3. Replace `const gitReadDirectories = await resolveGitReadDirectories(scope);` with
-   `const gitDirectoryGrants = await resolveGitDirectoryGrants(scope);` and the input field
-   `gitReadDirectories,` with `gitDirectoryGrants,`.
-
-No other source files reference the removed names (`grep -rn "resolveGitReadDirectories\|gitReadDirectories" src test`
-must return no matches after Step 3; the test files edited above no longer use them).
+   `const gitDirectories = await resolveGitDirectories(scope);` and the input field
+   `gitReadDirectories,` with `gitDirectories,`.
 
 - [ ] **Step 4: Format, then verify tests, types, and the full unit suite pass**
 
 Run: `pnpm run format`
 
-Expected: Prettier lists the edited files (formatting applied); no other files change.
+Expected: Prettier rewrites only files edited in this task.
 
 Run: `node --test test/runtime-security/profile-application/git-directory.test.ts test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/apply-profile.test.ts`
 
-Expected: exit 0, all tests pass — including the linked-worktree launch granting `--allow` to the
-git directory and shared history with `--read` only for the git common directory, the
-standalone read-only launch, the symlinked/missing shared-history omissions, and every
-pre-existing discovery failure expecting two empty lists.
+Expected: exit 0, all tests pass.
 
 Run: `pnpm run typecheck`
 
-Expected: exit 0, no output (the two `@ts-expect-error` contract helpers in `nono.test.ts` remain
-consumed: raw strings are still rejected in both grant lists).
+Expected: exit 0, no output. Both `@ts-expect-error` helpers in `nono.test.ts` stay consumed: raw
+strings are rejected as a git directory and as a shared git history directory.
 
 Run: `pnpm test`
 
@@ -854,9 +861,14 @@ Run: `pnpm run format:check`
 
 Expected: exit 0, "All matched files use Prettier code style!".
 
-Run: `grep -rn "resolveGitReadDirectories\|gitReadDirectories" src test`
+Run: `grep -rn "resolveGitReadDirectories\|gitReadDirectories\|createGitReadDirectories" src test`
 
 Expected: exit code 1, no matches.
+
+Changed-code audit (per `docs/CODING_GUIDELINES.md`), reported in the task handoff:
+`nono.ts` already exceeds about 250 lines and grows by about 35; retain it as one file because the
+added helpers render one more input of the same launch vector, and report that justification.
+No changed function body exceeds 40 lines.
 
 - [ ] **Step 5: Commit**
 

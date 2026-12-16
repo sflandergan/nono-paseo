@@ -9,18 +9,16 @@ without access to sibling worktree content (issue #3).
 
 **Architecture:** Git discovery in
 `src/runtime-security/profile-application/git-directory.ts` keeps ADR 0002's link-back and
-structure validation unchanged, classifies the linked shape (a `commondir` file names a distinct
-git common directory) versus the standalone shape (no `commondir` file), and returns a structured
-grant set: a read-only directory list and a read-write directory list. Linked shape: read list is
-the git common directory; write list is the per-worktree git directory followed by each existing
-shared git history subdirectory (`objects`, `refs`, `logs`, `reftable`, in that order) of the git
-common directory. Standalone shape: read list is the single git directory, write list empty. Any
-directory inside the workspace scope is dropped from its list; any discovery failure yields two
-empty lists and never refuses the opening. `nono.ts` renders the grant set in the spec's fixed
-order — first write (git directory), then reads (git common directory), then remaining writes
-(shared git history) — as `--allow`/`--read` arguments; argument order does not affect enforcement
-(grants form a union), it is fixed only for deterministic launch vectors. `apply-profile.ts`
-passes the grant set through and carries the updated contract comment.
+structure validation unchanged and only resolves git directories: it returns `GitDirectories` by
+role — linked shape (a `commondir` file names a distinct git common directory) with the git
+directory, git common directory, and existing shared git history directories (`objects`, `refs`,
+`logs`, `reftable`, in that order), or standalone shape (no `commondir` file) with the git
+directory alone. Any discovery failure returns `undefined` and never refuses the opening.
+`nono.ts` decides launch access: in linked shape `--allow` git directory, `--read` git common
+directory, `--allow` each shared git history directory; in standalone shape `--read` git directory;
+any directory inside the workspace scope gets no argument. Argument order does not affect
+enforcement (grants form a union); it is fixed for deterministic launch vectors. `apply-profile.ts`
+passes the discovered directories through and carries the updated contract comment.
 
 **Tech Stack:** TypeScript (ESM, NodeNext, `node:` builtins only); `node --test` unit tests;
 Linux Docker integration suite (`pnpm test:integration`) driving a real sandboxed OpenCode turn
@@ -35,17 +33,17 @@ Every task's requirements implicitly include this section. Values are copied fro
   `--read GIT_COMMON_DIRECTORY`, `--allow GIT_COMMON_DIRECTORY/objects`,
   `--allow GIT_COMMON_DIRECTORY/refs`, `--allow GIT_COMMON_DIRECTORY/logs`,
   `--allow GIT_COMMON_DIRECTORY/reftable`.
-- Each shared git history subdirectory is granted only when it is a real directory: not a symbolic
-  link, and its canonical path equals `GIT_COMMON_DIRECTORY/<name>`. Otherwise that single grant
-  is omitted.
-- The git common directory's root — `config`, `hooks/`, `info/`, `packed-refs`, root files, and
-  `worktrees/<other>` — stays read-only. No `deny` rule is used, so the grants enforce identically
-  under Seatbelt (macOS) and Landlock (Linux).
+- Each shared git history directory (`objects`, `refs`, `logs`, `reftable` under the git common
+  directory) is granted only when it is a real directory: not a symbolic link, and its canonical
+  path equals `GIT_COMMON_DIRECTORY/<name>`. Otherwise that single grant is omitted.
+- The git common directory's root stays read-only: the shared git configuration (`config`,
+  `hooks/`, `info/`), `packed-refs`, other root files, and `worktrees/<other>`. No `deny` rule is
+  used, so the grants enforce identically under Seatbelt (macOS) and Landlock (Linux).
 - A git directory without a `commondir` file is its own common directory and holds its own
   `config` and `hooks/`; it keeps today's single `--read GIT_DIRECTORY` grant.
 - Any directory already inside the scope gets no argument.
 - Any malformed or missing input, failed check, or IO error yields no git grants at all and never
-  refuses the opening. A single missing or symlinked shared git history subdirectory omits only
+  refuses the opening. A single missing or symlinked shared git history directory omits only
   that grant.
 - Access is on by default for every qualifying opening; no setting turns it off.
 - No fetch, push, remote credentials, branch deletion, `gc`, or `pack-refs` support; no change
@@ -59,19 +57,19 @@ Every task's requirements implicitly include this section. Values are copied fro
 
 | Glossary term (`docs/contexts/runtime-security/CONTEXT.md`) | Implementing modules and types |
 |---|---|
-| Git directory | `src/runtime-security/profile-application/git-directory.ts`: `resolveGitDirectory`, `resolveGitDirectoryGrants`; write list head (linked shape) / read list (standalone shape). Validated as `DirectoryPath` (`directory-path.ts`). |
-| Git common directory | `git-directory.ts`: `resolveGitShape` (linked branch), `GitDirectoryGrants.readDirectories`; read-only in linked shape. |
-| Shared git history | `git-directory.ts`: `SHARED_GIT_HISTORY_FOLDER_NAMES` (`objects`, `refs`, `logs`, `reftable`), `resolveSharedGitHistoryDirectories`; write list tail in linked shape. |
-| Profile application | `apply-profile.ts`: `applyProfile` contract; `nono.ts`: `BuildNonoLaunchCommandInput.gitDirectoryGrants`, `buildNonoArguments`, `gitGrantArguments`. |
+| Git directory | `src/runtime-security/profile-application/git-directory.ts`: `GitDirectories.gitDirectory`, `resolveGitDirectories`; validated as `DirectoryPath` (`directory-path.ts`). |
+| Git common directory | `git-directory.ts`: `GitDirectories.gitCommonDirectory` (linked shape); rendered read-only by `nono.ts`. |
+| Shared git history | `git-directory.ts`: `SHARED_GIT_HISTORY_FOLDER_NAMES` (`objects`, `refs`, `logs`, `reftable`), `GitDirectories.sharedGitHistoryDirectories`, `resolveSharedGitHistoryDirectories`; `directory-path.ts`: `DirectoryRole` literal `"shared git history directory"`; rendered read-write by `nono.ts`. |
+| Shared git configuration | Not modelled in code: it is what the read-only git common directory grant protects. Named in `nono.ts` and `apply-profile.ts` contract comments and in the Task 3 docs. |
+| Profile application | `apply-profile.ts`: `applyProfile` contract; `nono.ts`: `BuildNonoLaunchCommandInput.gitDirectories`, `buildNonoArguments`, `gitDirectoryArguments`, `grantOutsideScope`. |
 
-New value/type introduced: `GitDirectoryGrants` (`{ readonly readDirectories; readonly
-writeDirectories }`) in `git-directory.ts` — an effect-named mechanic describing the launch
-grants discovery hands to the renderer; it introduces no new glossary term. `DirectoryPath`
-remains the only validated-path value object; every path inside both lists is a `DirectoryPath`.
-`DirectoryRole` gains the literal `"shared git history directory"` (glossary term) for diagnostics
-while validating shared history subdirectories. The glossary term **Shared git history** was
-committed with the spec (`675df9f`); this plan does not edit the glossary. No grilling pass: the
-plan introduces no new domain language and no decision beyond the approved spec.
+New type: `GitDirectories` in `git-directory.ts` — the discovered git directories by glossary role,
+with a `shape` discriminant (`"linked"` / `"standalone"`) naming whether a `commondir` file exists.
+It carries no launch-access decision; `nono.ts` owns the mapping to `--allow`/`--read`, as it does
+for the scope and the OpenCode runtime directory. `DirectoryPath` remains the only validated-path
+value object. The glossary terms **Shared git history** and **Shared git configuration** were
+settled during plan review (PR #28 feedback) and are committed before implementation; this plan
+does not edit the glossary.
 
 ## Docs used
 
@@ -82,7 +80,7 @@ plan introduces no new domain language and no decision beyond the approved spec.
 - `docs/ARCHITECTURE.md` — ownership lines edited by Task 3.
 - `CONTEXT-MAP.md`, `docs/contexts/README.md`,
   `docs/contexts/runtime-security/CONTEXT.md` — bounded context and glossary check: Git directory,
-  Git common directory, and Shared git history already defined.
+  Git common directory, Shared git history, and Shared git configuration defined.
 - `docs/adr/index.md` and `docs/adr/0002-read-only-git-access-for-linked-worktrees.md` — current
   read-only decision rewritten in place by Task 3.
 - `docs/features/index.md`, `docs/features/profile-application.md` — capability map edited by
@@ -112,25 +110,22 @@ not contradict the spec content.
 
 Resolved during planning; the tasks below carry them as exact content:
 
-- **Two-list grant set (user-approved).** `resolveGitDirectoryGrants` returns
-  `GitDirectoryGrants { readDirectories, writeDirectories }` instead of today's read-only list;
-  `resolveGitReadDirectories` is removed (its only production caller is `apply-profile.ts`).
-  `nono.ts` renders first write, then reads, then remaining writes. Enforcement note, stated
-  plainly: nono grants form a union, so argument order never changes what the sandbox permits. In
-  the one layout where the git directory is inside scope while the git common directory is
-  outside, the first write is `objects/`, so it renders before the common-directory read. Same
-  access; only the spec's fixed sequence differs there. Task 1 pins this behavior in unit tests.
+- **Discovery resolves, `nono.ts` grants (PR #28 review).** `resolveGitDirectories` returns
+  `GitDirectories` by role instead of today's read-only list; `resolveGitReadDirectories` is
+  removed (its only production caller is `apply-profile.ts`). Scope filtering moves from discovery
+  to `nono.ts`, so the rendered order always follows the spec's fixed order, including when the git
+  directory alone is inside the scope. Task 1 pins this in `nono.test.ts`.
 - **Discovery precondition reading.** ADR 0002's validation is unchanged: linked-shape discovery
   still requires `objects/` and `refs/` to exist in the git common directory (checked with
   `stat`, which follows links), and standalone discovery still requires them in the git directory.
-  A missing `objects/` therefore still yields no grants at all, preserving every existing
-  discovery-failure test as an empty-grant-set assertion. A symlinked `objects/` passes that
-  `stat` precondition but fails the per-grant `lstat` check, so only its write grant is omitted —
+  A missing `objects/` therefore still yields no git directories at all, preserving every existing
+  discovery-failure test as an `undefined` assertion. A symlinked `objects/` passes that `stat`
+  precondition but fails the per-directory `lstat` check, so only its write grant is omitted —
   likewise for `logs/` and `reftable/`, which discovery does not pre-check.
 - **Shared-history validation.** Each candidate is checked with `lstat` (must be a directory, not
   a symbolic link), then `realpath` must equal the textual `join(common, name)` path (the common
   directory is already canonical), then `resolveDirectoryPath` constructs the `DirectoryPath`
-  with the new `"shared git history directory"` role. Any failure omits only that grant.
+  with the new `"shared git history directory"` role. Any failure omits only that directory.
   `DirectoryRole` is used only as a diagnostic label (`directory-path.ts`), so adding the literal
   is safe.
 - **Task split is three tasks.** Task 1 (discovery + rendering + `applyProfile` wiring + unit
@@ -139,8 +134,9 @@ Resolved during planning; the tasks below carry them as exact content:
   independently of Task 1's unit contract. Task 3 rewrites ADR 0002 and the three docs that
   describe the grants; wording is reviewable independently of code. ADR 0002 keeps its filename
   and number; only its title, status date, and body change, so existing links keep resolving. The
-  depended-on glossary term is already committed with the spec, satisfying `docs/agents/planner.md`;
-  the ADR rewrite itself is a Task 3 deliverable, as the spec's Documentation changes list it.
+  depended-on glossary terms are committed before implementation, satisfying
+  `docs/agents/planner.md`; the ADR rewrite itself is a Task 3 deliverable, as the spec's
+  Documentation changes list it.
 - **Reftable integration branch resolved by verification.** `test/integration/Dockerfile` pins
   `ghcr.io/getpaseo/paseo:0.21.1@sha256:240bf…`. During planning,
   `docker run --rm --entrypoint git ghcr.io/getpaseo/paseo:0.21.1 --version` printed
@@ -167,8 +163,8 @@ version (spec).
 
 | # | Title | Objective | Primary files touched | Task-local verification | Task file |
 |---|---|---|---|---|---|
-| 1 | Grant bounded git access in linked worktrees | Discovery returns read/write grant lists; rendering and `applyProfile` wiring use them | `src/runtime-security/profile-application/git-directory.ts`, `nono.ts`, `apply-profile.ts`, `directory-path.ts`; three unit-test files | Focused `node --test` on the three profile-application test files passes; `pnpm run typecheck`; `pnpm test`; `pnpm run format:check` | [tasks/01-grant-bounded-git-access.md](tasks/01-grant-bounded-git-access.md) |
-| 2 | Prove bounded git writes in a sandboxed turn | Extend the linked-worktree integration scenario: writes succeed, shared config/hooks/root files and sibling content stay denied | `test/integration/scenarios/linked-worktree-git.ts`, `test/integration/support/fixture-worktree.ts`, `test/integration/profile-application.test.ts` | `pnpm run typecheck`; `pnpm build`; `pnpm test:integration` passes | [tasks/02-prove-bounded-git-access.md](tasks/02-prove-bounded-git-access.md) |
+| 1 | Grant bounded git access in linked worktrees | Discovery returns git directories by role; `nono.ts` renders them as bounded grants; `applyProfile` wires them | `src/runtime-security/profile-application/git-directory.ts`, `nono.ts`, `apply-profile.ts`, `directory-path.ts`; three unit-test files | Focused `node --test` on the three profile-application test files passes; `pnpm run typecheck`; `pnpm test`; `pnpm run format:check` | [tasks/01-grant-bounded-git-access.md](tasks/01-grant-bounded-git-access.md) |
+| 2 | Prove bounded git writes in a sandboxed turn | Extend the linked-worktree integration scenario (writes succeed; shared git configuration, `packed-refs`, and sibling content stay denied) and update the launch-grant assertion | `test/integration/scenarios/linked-worktree-git.ts`, `test/integration/support/fixture-worktree.ts`, `test/integration/support/nono-policy.ts`, `test/integration/profile-application.test.ts` | `pnpm run typecheck`; `pnpm run format:check`; `pnpm build`; `pnpm test:integration` passes | [tasks/02-prove-bounded-git-access.md](tasks/02-prove-bounded-git-access.md) |
 | 3 | Document bounded git access for linked worktrees | Rewrite ADR 0002 in place; update index, README, architecture ownership, and feature map | `docs/adr/0002-read-only-git-access-for-linked-worktrees.md`, `docs/adr/index.md`, `README.md`, `docs/ARCHITECTURE.md`, `docs/features/profile-application.md` | Grep checks: old read-only wording gone, new bounded wording present; edited links resolve; scope limited to the five files | [tasks/03-document-bounded-git-access.md](tasks/03-document-bounded-git-access.md) |
 
 Task 2 depends on Task 1 (it exercises the built plugin end to end). Task 3 depends on Tasks 1–2

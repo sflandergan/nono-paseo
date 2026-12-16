@@ -26,7 +26,7 @@ architecture ownership line, and profile-application feature map in line with Ta
   feature-map wording. Later work links ADR 0002 by its existing path.
 
 Unchanged on purpose (do not edit): `docs/contexts/runtime-security/CONTEXT.md` (the **Shared git
-history** term was committed with the spec), `docs/features/index.md`, `docs/features/docker-access.md`,
+history** and **Shared git configuration** terms are already committed), `docs/features/index.md`, `docs/features/docker-access.md`,
 ADRs 0001 and 0003, and all `src/` and `test/` files.
 
 - [ ] **Step 1: Verify the old wording is present and the new wording absent**
@@ -43,7 +43,7 @@ Expected: exit code 1, no matches.
 
 Replace the entire contents of `docs/adr/0002-read-only-git-access-for-linked-worktrees.md` with:
 
-```markdown
+````markdown
 # ADR 0002 — Grant bounded git access for linked worktrees
 
 Status: Accepted 2026-12-16. This rewrites the read-only grant recorded here on 2026-12-11 in
@@ -85,10 +85,12 @@ order:
 --allow GIT_COMMON_DIRECTORY/reftable
 ```
 
-Each shared git history subdirectory is granted only when it is a real directory — not a symbolic
-link, with its canonical path equal to `GIT_COMMON_DIRECTORY/<name>` — and that single grant is
-omitted otherwise. The git common directory's root (`config`, `hooks/`, `info/`, `packed-refs`,
-root files, and `worktrees/<other>`) stays read-only, and no `deny` rule is used, so the grants
+The `objects`, `refs`, `logs`, and `reftable` subdirectories hold the shared git history; each is
+granted only when it is a real directory — not a symbolic link, with its canonical path equal to
+`GIT_COMMON_DIRECTORY/<name>` — and that single grant is omitted otherwise. The git common
+directory's root stays read-only: the shared git configuration (`config`, `hooks/`, `info/`),
+`packed-refs` (shared git history that git updates through lock files in the root), other root
+files, and the other worktrees' git directories under `worktrees/`. No `deny` rule is used, so the grants
 enforce identically under Seatbelt (macOS) and Landlock (Linux): Landlock cannot deny inside an
 allowed directory, and nono refuses to start on such a profile. Without a `commondir` file the git
 directory is its own common directory holding its own `config` and `hooks/`, and keeps the single
@@ -125,19 +127,19 @@ Rejected alternatives:
   sibling worktree — for example by writing a branch ref file directly, even though
   `git branch -f` refuses a branch checked out elsewhere. This is integrity risk, not host code
   execution; it matches the exposure a repo-root workspace already has via its scope grant.
-- Held: no config or hook planting in the shared git common directory. `config`, `hooks/`,
-  `info/`, and `packed-refs` stay read-only, and `git config core.fsmonitor …` fails in the
-  sandbox.
-- Unchanged: read access to the repository's history and shared configuration, including
+- Held: no writes to the shared git configuration. `config`, `hooks/`, and `info/` stay
+  read-only, and `git config core.fsmonitor …` fails in the sandbox; `packed-refs` stays read-only
+  too.
+- Unchanged: read access to the shared git history and shared git configuration, including
   credential-bearing remote URLs.
 - Limitations (also in the README): branch deletion, `gc`, and `pack-refs` fail because they need
   lock files in the git common directory's root; recent git versions may print a harmless
   `packed-refs.lock` error line on ref updates while the operation still succeeds; a missing
-  shared git history subdirectory (for example no `logs/`) is not created, so operations needing
+  shared git history directory (for example no `logs/`) is not created, so operations needing
   it fail; a git directory without a `commondir` file stays read-only.
 - Rollback is a plain revert. Discovery writes no state; existing openings gain the write grants
   on their next opening and already-running agents keep their launch grants until reopened.
-```
+````
 
 - [ ] **Step 3a: Update the ADR index row**
 
@@ -159,26 +161,27 @@ the existing path unchanged.
 2. Effective-access bullet for linked worktrees (currently lines 82–85): replace it with:
 
    ```markdown
-   - For a linked-worktree workspace whose git directory links back to it, bounded git access to
-     `GIT_DIRECTORY` and the existing shared git history (`objects`, `refs`, `logs`, and `reftable`
-     when present) outside `ROOT`, with read-only access to the root of `GIT_COMMON_DIRECTORY`
-     (the bracketed grants in the launch prefix). A git directory without a `commondir` file gains
+   - For a linked-worktree workspace whose git directory links back to it, bounded git access
+     outside `ROOT`: write access to `GIT_DIRECTORY` and to the existing shared git history
+     directories of `GIT_COMMON_DIRECTORY` (`objects`, `refs`, `logs`, and `reftable` when
+     present), and read-only access to the root of `GIT_COMMON_DIRECTORY` (the bracketed grants in
+     the launch prefix). A git directory without a `commondir` file gains
      the single read-only `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
    ```
 
-3. Additive-grants paragraph (currently lines 90–94): replace its final sentence ("The same holds
-   for `GIT_DIRECTORY` and `GIT_COMMON_DIRECTORY`: they are never included in a write grant added
-   for git access.") with:
+3. Additive-grants paragraph (currently lines 90–94, beginning "The read-only launch grants are
+   additive."): its claim "They add no write access" is false once git grants add write access.
+   Replace the whole paragraph with:
 
    ```markdown
-   For git access the write grants are narrower: only the per-worktree `GIT_DIRECTORY` and each
-   existing shared git history subdirectory gain write access, while the `GIT_COMMON_DIRECTORY`
-   root — `config`, `hooks/`, `info/`, `packed-refs`, and other worktrees' git directories —
-   stays read-only.
+   The launch grants are additive: they never remove write access already granted by the
+   workspace, `/tmp`, or the pack. The `--read` grants add no write access, so write denial inside
+   the OpenCode runtime directory holds only when that directory lies outside every write-capable
+   grant; the tested ordinary layout places it outside them. The git `--allow` grants are bounded:
+   only `GIT_DIRECTORY` and the existing shared git history directories gain write access, while
+   the `GIT_COMMON_DIRECTORY` root — the shared git configuration (`config`, `hooks/`, `info/`),
+   `packed-refs`, and other worktrees' git directories — stays read-only.
    ```
-
-   Keep the paragraph's preceding sentences about additive grants and the OpenCode runtime
-   directory unchanged.
 
 4. Git-operations paragraph (currently lines 96–100, beginning "Git write operations (`add`,
    `commit`, checkout, stash, …) stay denied…"): replace the whole paragraph with:
@@ -187,15 +190,15 @@ the existing path unchanged.
    Inside the sandbox, a linked-worktree agent can run local git write operations (`add`,
    `commit`, branch create/switch, `stash`, `tag`, `reset`, `rebase`, merge) through those bounded
    grants; read operations such as `rev-parse`, `log`, and `diff` work as before, and `git status`
-   also succeeds. Writing the shared git common directory's root stays denied — `config`, files in
-   `hooks/`, `info/attributes`, and `packed-refs` cannot be written, and `git config` writes fail
-   — so the agent cannot plant hooks or configuration that execute later on the host. The accepted
+   also succeeds. Writing the shared git configuration stays denied — `config`, files in `hooks/`, and
+   `info/attributes` cannot be written, and `git config` writes fail — so the agent cannot plant
+   hooks or configuration that execute later on the host; `packed-refs` stays read-only too. The accepted
    trade-off is shared write access to history: the agent can create, move, or delete refs and
    create or corrupt objects shared with the main checkout and sibling worktrees, the same
    exposure a repo-root workspace already has. Limitations: branch deletion, `gc`, and
    `pack-refs` fail because they need lock files in the common directory's root; recent git
    versions may print a harmless `packed-refs.lock` error line on ref updates while the operation
-   still succeeds; a missing shared git history subdirectory is not created, so operations that
+   still succeeds; a missing shared git history directory is not created, so operations that
    need it fail; and a git directory without a `commondir` file stays read-only. A normal
    repo-root workspace keeps today's broader access, because its `.git` directory already sits
    inside `ROOT`.
@@ -205,8 +208,9 @@ the existing path unchanged.
 
 In `docs/ARCHITECTURE.md`, in the nono-paseo ownership bullet, replace
 `and linked-worktree git directories (read-only);` with
-`and bounded linked-worktree git access (per-worktree git directory and shared git history
-read-write, git common directory read-only);` (rewrapped to the file's line width).
+`and bounded git access for linked worktrees (git directory and shared git history directories
+read-write, git common directory read-only);`, rewrapped to the file's 100-character line width
+without splitting the phrase `bounded git access` across lines.
 
 - [ ] **Step 3d: Update the profile-application feature map**
 
@@ -215,12 +219,12 @@ In `docs/features/profile-application.md`:
 1. Replace the linked-worktree sentences of the intro paragraph with:
 
    ```markdown
-   For a linked-worktree workspace whose git directory links back to it, it also grants bounded git
-   access outside the scope — read-write to the git directory and each existing shared git history
-   subdirectory (`objects`, `refs`, `logs`, `reftable`), read-only to the git common directory
-   root — so local git writes work while shared configuration and hooks stay unwritable; a git
-   directory without a `commondir` file keeps a single read-only grant. Failed discovery grants
-   nothing and never refuses the launch.
+   For a linked-worktree workspace whose git directory links back to it, it also grants
+   bounded git access outside the scope — read-write to the git directory and the existing shared
+   git history directories (`objects`, `refs`, `logs`, `reftable`), read-only to the git common
+   directory root — so local git writes work while the shared git configuration stays unwritable;
+   a git directory without a `commondir` file keeps a single read-only grant. Failed discovery
+   grants nothing and never refuses the launch.
    ```
 
    Keep the paragraph's first sentences (official profile, validated scope, OpenCode runtime
@@ -230,10 +234,10 @@ In `docs/features/profile-application.md`:
 
    ```markdown
    - [ADR 0002](../adr/0002-read-only-git-access-for-linked-worktrees.md) — a linked worktree's git
-     directory and existing shared git history are granted read-write and its git common directory
-     root read-only, only when the git directory links back to the workspace, so the agent can
-     commit without planting shared configuration or hooks; failed discovery grants nothing rather
-     than refusing the launch.
+     directory and existing shared git history directories are granted read-write and its git
+     common directory root read-only, only when the git directory links back to the workspace, so
+     the agent can commit without writing the shared git configuration; failed discovery grants
+     nothing rather than refusing the launch.
    ```
 
 - [ ] **Step 4: Verify wording, links, and scope**
@@ -244,11 +248,17 @@ Expected: exit code 1, no matches (old ADR title gone from ADR and index; no oth
 
 Run: `grep -rn "bounded git access" docs/adr/0002-read-only-git-access-for-linked-worktrees.md docs/adr/index.md README.md docs/ARCHITECTURE.md docs/features/profile-application.md`
 
-Expected: exit code 0 with at least one match in each of the five files.
+Expected: exit code 0 with at least one match in each of the five files (each prescribed text
+keeps the phrase on one line). If a file has no match, fix that file's wrapping; do not change the
+check.
 
 Run: `grep -n "stay denied inside the sandbox for a" README.md`
 
 Expected: exit code 1, no matches (the old read-only limitations paragraph is gone).
+
+Run: `grep -n "They add no write access" README.md`
+
+Expected: exit code 1, no matches (the old additive-grants claim is gone).
 
 Run: `test -f docs/adr/0002-read-only-git-access-for-linked-worktrees.md && test -f docs/TESTING.md`
 
