@@ -117,8 +117,10 @@ function forwardRequest(
     if (clientLeft || res.destroyed || res.writableEnded) return;
     failRequest(res, context, error);
   };
-  // Piping unpipes on a closed response but leaves its daemon request open, so a client that
-  // leaves before the reply finishes ends the daemon request (and any piped reply) explicitly.
+  // When `res` closes, `daemonResponse.pipe(res)` only detaches the daemon reply from it; it does
+  // not destroy the daemon reply or request, so the daemon connection (for example a followed log
+  // or event stream) stays open. A client that leaves before the reply finishes therefore has the
+  // daemon request destroyed explicitly.
   res.on("close", () => {
     if (res.writableFinished) return;
     clientLeft = true;
