@@ -25,7 +25,7 @@ export interface AgentProxyRegistry {
   /** Stops the agent's proxy, whether it is starting or listening. */
   stop(agentId: AgentId): Promise<void>;
   /** Stops every agent's proxy. */
-  closeAll(): Promise<void>;
+  stopAll(): Promise<void>;
 }
 
 /** What the agent proxy registry needs from the plugin process. */
@@ -66,11 +66,11 @@ export function createAgentProxyRegistry(deps: AgentProxyRegistryDependencies): 
     await proxy?.close();
   }
 
-  async function closeAll(): Promise<void> {
+  async function stopAll(): Promise<void> {
     await Promise.all([...proxies.keys()].map((agentId) => stop(agentId)));
   }
 
-  return { open, stop, closeAll };
+  return { open, stop, stopAll };
 }
 
 /**

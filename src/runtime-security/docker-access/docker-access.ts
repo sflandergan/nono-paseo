@@ -89,7 +89,7 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       await removal.remove(agentId);
     },
     async shutdown() {
-      await proxyRegistry.closeAll();
+      await proxyRegistry.stopAll();
       await cleanUp.finish();
     },
   };
