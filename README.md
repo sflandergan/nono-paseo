@@ -68,7 +68,7 @@ directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--read GIT_DIRECTORY --read GIT_COMMON_DIRECTORY] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
+  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_DIRECTORY --read GIT_COMMON_DIRECTORY --allow GIT_COMMON_DIRECTORY/objects --allow GIT_COMMON_DIRECTORY/refs --allow GIT_COMMON_DIRECTORY/logs --allow GIT_COMMON_DIRECTORY/reftable] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
 ```
 
 Effective filesystem access is the union of:
@@ -79,25 +79,39 @@ Effective filesystem access is the union of:
 - Recursive read/write access to `ROOT` and to all of `/tmp`.
 - Read-only access to `OPENCODE_RUNTIME_DIRECTORY`, Paseo's
   `<PASEO_HOME>/runtime/opencode` directory.
-- For a linked-worktree workspace whose git directory links back to it, read-only access to
-  `GIT_DIRECTORY` and `GIT_COMMON_DIRECTORY`, its git directory and git common directory outside
-  `ROOT` (the bracketed grants in the launch prefix). A git directory without a `commondir` file
-  gains the single `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
+- For a linked-worktree workspace whose git directory links back to it, bounded git access
+  outside `ROOT`: write access to `GIT_DIRECTORY` and to the existing shared git history
+  directories of `GIT_COMMON_DIRECTORY` (`objects`, `refs`, `logs`, and `reftable` when
+  present), and read-only access to the root of `GIT_COMMON_DIRECTORY` (the bracketed grants in
+  the launch prefix). A git directory without a `commondir` file gains
+  the single read-only `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
 - When Docker access is available for the agent (see below), a connect-only grant for that agent's
   Docker daemon proxy socket. Without a usable daemon socket the prefix is exactly as shown without
   the bracketed grant.
 
-The read-only launch grants are additive. They add no write access and do not remove write access
-already granted by the workspace, `/tmp`, or the pack. Write denial inside the OpenCode runtime
-directory therefore holds only when that directory lies outside every write-capable grant; the
-tested ordinary layout places it outside them. The same holds for `GIT_DIRECTORY` and
-`GIT_COMMON_DIRECTORY`: they are never included in a write grant added for git access.
+The launch grants are additive: they never remove write access already granted by the
+workspace, `/tmp`, or the pack. The `--read` grants add no write access, so write denial inside
+the OpenCode runtime directory holds only when that directory lies outside every write-capable
+grant; the tested ordinary layout places it outside them. The git `--allow` grants are bounded:
+only `GIT_DIRECTORY` and the existing shared git history directories gain write access, while
+the `GIT_COMMON_DIRECTORY` root — the shared git configuration (`config`, `hooks/`, `info/`),
+`packed-refs`, and other worktrees' git directories — stays read-only.
 
-Git write operations (`add`, `commit`, checkout, stash, …) stay denied inside the sandbox for a
-linked-worktree workspace, because its git directory and git common directory are granted
-read-only; read operations such as `rev-parse`, `log`, and `diff` work. `git status` also succeeds
-under the read-only grants. A normal repo-root workspace keeps today's broader access, because its
-`.git` directory already sits inside `ROOT`.
+Inside the sandbox, a linked-worktree agent can run local git write operations (`add`,
+`commit`, branch create/switch, `stash`, `tag`, `reset`, `rebase`, merge) through those bounded
+grants; read operations such as `rev-parse`, `log`, and `diff` work as before, and `git status`
+also succeeds. Writing the shared git configuration stays denied — `config`, files in `hooks/`, and
+`info/attributes` cannot be written, and `git config` writes fail — so the agent cannot plant
+hooks or configuration that execute later on the host; `packed-refs` stays read-only too. The accepted
+trade-off is shared write access to history: the agent can create, move, or delete refs and
+create or corrupt objects shared with the main checkout and sibling worktrees, the same
+exposure a repo-root workspace already has. Limitations: branch deletion, `gc`, and
+`pack-refs` fail because they need lock files in the common directory's root; recent git
+versions may print a harmless `packed-refs.lock` error line on ref updates while the operation
+still succeeds; a missing shared git history directory is not created, so operations that
+need it fail; and a git directory without a `commondir` file stays read-only. A normal
+repo-root workspace keeps today's broader access, because its `.git` directory already sits
+inside `ROOT`.
 
 `/tmp` and the pack's temporary paths are shared, not private to an agent. The sandbox covers the
 OpenCode server process and its descendants; Paseo host tools, provider probes, and orchestration

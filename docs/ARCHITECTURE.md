@@ -13,7 +13,8 @@ context](contexts/runtime-security/CONTEXT.md).
   lifecycle, plugin enable/disable.
 - **nono:** Pack download and installation, profile resolution, pack preparation, OS enforcement.
 - **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
-  OpenCode runtime directory, and linked-worktree git directories (read-only); checking
+  OpenCode runtime directory, and bounded git access for linked worktrees (git directory and
+  shared git history directories read-write, git common directory read-only); checking
   prerequisites; pulling the missing official pack once; running the per-agent Docker daemon proxy
   and its Docker request policy.
 
