@@ -36,8 +36,10 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   await runStep(t, "opening an OpenCode agent applies the official profile", () =>
     scenarioAllowedWorktree(t, environment, agent),
   );
-  await runStep(t, "a linked worktree agent can run read-only git commands", () =>
-    scenarioLinkedWorktreeGit(t, environment, agent),
+  await runStep(
+    t,
+    "a linked worktree agent can record git history without writing shared git configuration",
+    () => scenarioLinkedWorktreeGit(t, environment, agent),
   );
   await runStep(t, "denied paths outside the workspace stay denied", () =>
     scenarioDeniedPaths(t, environment, agent),

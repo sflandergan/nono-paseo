@@ -94,21 +94,30 @@ function expandHome(path: string): string {
 }
 
 /**
- * Asserts that the captured launch grants keep the OpenCode runtime directory and the linked
- * worktree's git directories read-only: read grants for exactly those three directories, in
- * launch order, and no write grant that contains any of them.
+ * Asserts that the captured launch grants bound the linked worktree's git access: read-only grants
+ * for exactly the OpenCode runtime directory and the git common directory; write grants for exactly
+ * the workspace, `/tmp`, the git directory, and the shared git history directories the fixture
+ * repository has (`objects`, `refs`, `logs`; the image git creates no `reftable`); and no write
+ * grant that contains a read-only directory.
  */
 export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAssetProbe): void {
-  const readOnlyDirectories = [probe.runtimeDirectory, GIT_DIRECTORY, GIT_COMMON_DIRECTORY];
+  const readOnlyDirectories = [probe.runtimeDirectory, GIT_COMMON_DIRECTORY];
   assert.deepEqual(
     grants.readOnlyLaunchGrants,
     readOnlyDirectories,
-    `the launch must add read-only grants for the OpenCode runtime directory, the git directory, ` +
-      `and the git common directory: ${grants.command}`,
+    `the launch must add read-only grants for the OpenCode runtime directory and the git common ` +
+      `directory: ${grants.command}`,
   );
   assert.deepEqual(
     grants.writeGrants,
-    [WORKTREE, "/tmp"],
+    [
+      WORKTREE,
+      "/tmp",
+      GIT_DIRECTORY,
+      `${GIT_COMMON_DIRECTORY}/objects`,
+      `${GIT_COMMON_DIRECTORY}/refs`,
+      `${GIT_COMMON_DIRECTORY}/logs`,
+    ],
     `unexpected write grants: ${grants.command}`,
   );
   for (const writeGrant of grants.writeGrants) {
