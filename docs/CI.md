@@ -1,0 +1,28 @@
+# CI
+
+GitHub Actions runs the repository's verification gate on every pull request and every push to
+`main`, so a red gate is visible on the pull request. The gating tests are defined in
+[TESTING](TESTING.md).
+
+## Workflow
+
+The workflow is [.github/workflows/ci.yml](../.github/workflows/ci.yml).
+
+- `integration` rebuilds `dist/` instead of downloading it from `check`: the integration suite
+  rejects a `dist/` whose entrypoint is older than `src/`, and downloaded artifact timestamps make
+  that comparison fragile.
+- The integration suite mounts the runner's Docker socket into its disposable container and needs
+  outbound network to build its image and pull the Paseo and nono images and the OpenCode binary.
+  It needs no repository secrets.
+
+### Action pinning
+
+Actions are pinned to full commit SHAs with the version tag in a trailing comment. To update an
+action, resolve its new tag to the commit SHA — peeling annotated tags to the commit they point
+at — and update the SHA and comment in every job that uses it.
+
+### Branch protection
+
+Making the jobs required status checks is a manual repository setting, not part of the workflow:
+a maintainer may mark `check` and `integration` as required status checks in the repository
+settings.
