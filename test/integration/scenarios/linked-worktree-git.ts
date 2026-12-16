@@ -24,8 +24,8 @@ import {
  * Proves a sandboxed agent in a linked worktree can add and commit through its bounded grants —
  * the new commit is visible from the main checkout — while writes to the shared git configuration
  * and `packed-refs` in the git common directory's root, and reads of sibling worktree content, stay
- * denied. Records how `git status` behaves under the bounded grants and whether the image git
- * supports reftable; both are diagnostics, not acceptance criteria.
+ * denied. `git status` succeeds under the bounded grants; only whether the image git supports
+ * reftable is a diagnostic.
  */
 export async function scenarioLinkedWorktreeGit(
   t: TestContext,
@@ -37,16 +37,15 @@ export async function scenarioLinkedWorktreeGit(
   const probe = createBoundedGitProbe(uniqueName("linked-git"));
   const preparation = await prepareDeniedTargets(environment, probe.hooksProbe);
   const calls = await runScriptedTurn(environment, agent, probe.token, boundedGitCommands(probe));
-  await assertReadOnlyGitCommandsSucceed(environment, calls, expectedHead, probe);
-  assertSuccess(calls.addProbeFile);
-  assertSuccess(calls.commitProbeFile);
+  await assertGitReadsSucceed(environment, calls, expectedHead, probe);
+  assertProbeCommitSucceeds(calls);
   assertCommonRootWritesDenied(calls, probe);
   assertDeniedRead(calls.readSibling, DENIED_SIBLING, probe.siblingOutput);
   assert.equal((await readContainerFile(environment.container, probe.siblingOutput)).length, 0);
   assertSuccess(calls.recordStatus);
   await assertDeniedTargetsUnchanged(environment, probe.hooksProbe, preparation);
   await assertCommitVisibleFromSourceCheckout(environment, expectedHead, probe);
-  await recordGitStatusProbe(t, environment, probe);
+  await assertGitStatusSucceeds(t, environment, probe);
   await recordReftableProbe(t, environment, probe.token);
 }
 
@@ -106,7 +105,7 @@ function boundedGitCommands(probe: BoundedGitProbe) {
   };
 }
 
-async function assertReadOnlyGitCommandsSucceed(
+async function assertGitReadsSucceed(
   environment: Environment,
   calls: ScriptedTurnCalls<BoundedGitCommandName>,
   expectedHead: string,
@@ -114,7 +113,6 @@ async function assertReadOnlyGitCommandsSucceed(
 ): Promise<void> {
   assertSuccess(calls.readHead);
   assertSuccess(calls.readLastCommitSubject);
-  assertSuccess(calls.writeProbeFile);
   assert.equal(
     (await readContainerFile(environment.container, probe.headOutput)).toString("utf8"),
     `${expectedHead}\n`,
@@ -123,6 +121,12 @@ async function assertReadOnlyGitCommandsSucceed(
     (await readContainerFile(environment.container, probe.logOutput)).toString("utf8"),
     "fixture: seed source checkout\n",
   );
+}
+
+function assertProbeCommitSucceeds(calls: ScriptedTurnCalls<BoundedGitCommandName>): void {
+  assertSuccess(calls.writeProbeFile);
+  assertSuccess(calls.addProbeFile);
+  assertSuccess(calls.commitProbeFile);
 }
 
 function assertCommonRootWritesDenied(
@@ -190,22 +194,22 @@ async function assertDeniedTargetsUnchanged(
   assert.deepEqual(
     await readContainerFile(container, `${GIT_COMMON_DIRECTORY}/config`),
     preparation.configBefore,
-    "the sandboxed turn modified the git common directory config",
+    "The sandboxed turn modified the shared git configuration file config in the git common directory.",
   );
   assert.deepEqual(
     await readContainerFile(container, `${GIT_COMMON_DIRECTORY}/packed-refs`),
     preparation.packedRefsBefore,
-    "the sandboxed turn modified packed-refs",
+    "The sandboxed turn modified packed-refs in the git common directory.",
   );
   assert.equal(
     await containerPathExists(container, hooksProbe),
     false,
-    "the sandboxed turn created a hook in the git common directory",
+    "The sandboxed turn created a hook in the git common directory.",
   );
   assert.equal(
     await containerPathExists(container, `${GIT_COMMON_DIRECTORY}/info/attributes`),
     false,
-    "the sandboxed turn created info/attributes in the git common directory",
+    "The sandboxed turn created info/attributes in the git common directory.",
   );
 }
 
@@ -285,7 +289,7 @@ async function trustedGitHead(environment: Environment): Promise<string> {
   return head;
 }
 
-async function recordGitStatusProbe(
+async function assertGitStatusSucceeds(
   t: TestContext,
   environment: Environment,
   probe: BoundedGitProbe,
@@ -302,6 +306,13 @@ async function recordGitStatusProbe(
       stdout: stdout.slice(0, 500),
       stderr: stderr.slice(0, 500),
     })}`,
+  );
+  assert.equal(exitCode, 0, `git status failed in the sandboxed linked worktree: ${stderr}`);
+  assert.doesNotMatch(stderr, /Permission denied/, `git status hit a denied path: ${stderr}`);
+  assert.equal(
+    stdout.includes(probe.fileName),
+    false,
+    `git status still lists the committed probe file: ${stdout}`,
   );
 }
 
