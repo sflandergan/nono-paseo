@@ -7,11 +7,13 @@ import {
 } from "../../../../src/runtime-security/docker-access/docker-api-version.ts";
 import type { DockerFieldPolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy.ts";
 import {
+  isDeny,
   type Allow,
   type DenialStatus,
   type Deny,
   type DockerPolicyDecision,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
+import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import {
   parseContainerId,
   parseExecId,
@@ -21,7 +23,10 @@ import {
   type NetworkId,
 } from "../../../../src/runtime-security/docker-access/docker-object-id.ts";
 import {
+  type AgentDockerObjectChange,
+  type DaemonResponseContext,
   type DockerRequestBody,
+  type DockerRequest,
   type DockerRoutePolicy,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import {
@@ -36,7 +41,8 @@ import {
 
 /**
  * Fixtures shared by the Docker request policy tests: value-object IDs, an agent snapshot, the
- * daemon's answers, fake route policies, and forwarding and denial assertions.
+ * daemon's answers, fake route policies, the request-policy pipeline, and forwarding and denial
+ * assertions.
  */
 
 export const AGENT_CONTAINER_ID = containerIdFixture("c");
@@ -219,4 +225,127 @@ export function assertDenies(decision: DockerPolicyDecision, expected: DenialExp
   if (typeof expected.reason === "string") assert.equal(decision.reason, expected.reason);
   else assert.match(decision.reason, expected.reason);
   return decision;
+}
+
+export interface RequestOptions {
+  readonly method?: string;
+  readonly path: string;
+  readonly query?: string;
+  readonly bodyText?: string | null;
+  readonly daemonApiVersion?: DockerApiVersion;
+}
+
+/**
+ * The request-policy pipeline over one route-policy registry: `read` fails the test on a denial,
+ * `decide` returns it, and the reply helpers invoke a route's response handling. `daemonApiVersion`
+ * defaults to the test version 1.56.
+ */
+export function requestPolicyFor(policies: readonly DockerRoutePolicy[]): {
+  readonly read: (request: RequestOptions) => DockerRequest;
+  readonly decide: (
+    request: RequestOptions,
+    resolved?: ResolvedDockerObjects,
+  ) => DockerPolicyDecision;
+  readonly routePolicy: (name: string) => DockerRoutePolicy;
+  readonly replyBody: (
+    name: string,
+    daemonBody: unknown,
+    request: DockerRequest,
+    version?: DockerApiVersion,
+  ) => unknown;
+  readonly replyChanges: (
+    name: string,
+    daemonBody: unknown,
+    request: DockerRequest,
+  ) => readonly AgentDockerObjectChange[];
+} {
+  const policy = createDockerRequestPolicy(policies);
+  return {
+    read: (request) => readRequestOrFail(policy, request),
+    decide: (request, resolved = resolvedObjects()) => decideRequest(policy, request, resolved),
+    routePolicy: (name) => routePolicyNamed(policies, name),
+    replyBody: (name, daemonBody, request, version) =>
+      replyBodyWith(policies, name, daemonBody, request, version),
+    replyChanges: (name, daemonBody, request) =>
+      replyChangesWith(policies, name, daemonBody, request),
+  };
+}
+
+/** The query string after `URLSearchParams` re-encodes it for forwarding. */
+export function forwardedQuery(query: string): string {
+  return new URLSearchParams(query).toString();
+}
+
+function readRequestOrFail(
+  policy: ReturnType<typeof createDockerRequestPolicy>,
+  request: RequestOptions,
+): DockerRequest {
+  const dockerRequest = matchAndReadRequest(policy, request);
+  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
+  return dockerRequest;
+}
+
+function decideRequest(
+  policy: ReturnType<typeof createDockerRequestPolicy>,
+  request: RequestOptions,
+  resolved: ResolvedDockerObjects,
+): DockerPolicyDecision {
+  const dockerRequest = matchAndReadRequest(policy, request);
+  return isDeny(dockerRequest)
+    ? dockerRequest
+    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
+}
+
+function matchAndReadRequest(
+  policy: ReturnType<typeof createDockerRequestPolicy>,
+  request: RequestOptions,
+): DockerRequest | Deny {
+  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
+  if (isDeny(matched)) return matched;
+  return policy.readDockerRequest(matched, {
+    query: new URLSearchParams(request.query ?? ""),
+    bodyText: request.bodyText ?? null,
+    daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
+  });
+}
+
+function routePolicyNamed(policies: readonly DockerRoutePolicy[], name: string): DockerRoutePolicy {
+  const found = policies.find((entry) => entry.route.name === name);
+  assert.ok(found !== undefined, `missing route policy ${name}`);
+  return found;
+}
+
+function replyBodyWith(
+  policies: readonly DockerRoutePolicy[],
+  name: string,
+  daemonBody: unknown,
+  request: DockerRequest,
+  version: DockerApiVersion = testApiVersion("1.56"),
+): unknown {
+  const handler = routePolicyNamed(policies, name).daemonResponse?.body;
+  assert.ok(handler !== undefined);
+  return handler(daemonBody, snapshot(), responseContext(request, version));
+}
+
+function replyChangesWith(
+  policies: readonly DockerRoutePolicy[],
+  name: string,
+  daemonBody: unknown,
+  request: DockerRequest,
+): readonly AgentDockerObjectChange[] {
+  const handler = routePolicyNamed(policies, name).daemonResponse?.changes;
+  assert.ok(handler !== undefined);
+  return handler(daemonBody, responseContext(request));
+}
+
+function responseContext(
+  request: DockerRequest,
+  version: DockerApiVersion = testApiVersion("1.56"),
+): DaemonResponseContext {
+  return {
+    request,
+    dockerObjects: resolvedObjects(),
+    daemonApiVersion: version,
+    reservedVolumeNames: [],
+  };
 }

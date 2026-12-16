@@ -1,77 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { DockerApiVersion } from "../../../../src/runtime-security/docker-access/docker-api-version.ts";
-import {
-  isDeny,
-  type DockerPolicyDecision,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
-import type {
-  DaemonResponseContext,
-  DockerRequest,
-  DockerRoutePolicy,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
-import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { daemonRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/daemon-route-policies.ts";
 import {
   assertAllowsForwarding,
   assertDenies,
+  requestPolicyFor,
   resolvedObjects,
-  snapshot,
   testApiVersion,
 } from "./request-policy-test-support.ts";
 
 /** The daemon route policies, proved through the Docker request policy pipeline. */
 
-const policy = createDockerRequestPolicy(daemonRoutePolicies);
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly daemonApiVersion?: DockerApiVersion;
-}
-
-function parse(request: RequestOptions): DockerRequest {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: null,
-    daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
-  });
-  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
-  return dockerRequest;
-}
-
-function decide(
-  request: RequestOptions,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DockerPolicyDecision {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) return matched;
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: null,
-    daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
-  });
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
-}
-
-function routePolicy(name: string): DockerRoutePolicy {
-  const found = daemonRoutePolicies.find((entry) => entry.route.name === name);
-  assert.ok(found !== undefined, `missing route policy ${name}`);
-  return found;
-}
-
-function responseContext(
-  request: DockerRequest,
-  daemonApiVersion: DockerApiVersion,
-): DaemonResponseContext {
-  return { request, dockerObjects: resolvedObjects(), daemonApiVersion, reservedVolumeNames: [] };
-}
+const { decide, read, replyBody, routePolicy } = requestPolicyFor(daemonRoutePolicies);
 
 function eventQuery(requestQuery: string, filters: unknown): string {
   const query = new URLSearchParams(requestQuery);
@@ -91,7 +31,12 @@ test("[ping] the reply caps a newer daemon's API version and advertises the lega
   const daemonApiVersion = testApiVersion("1.57");
   const forwarded = headers(
     { "content-type": "text/plain", "api-version": "1.57", "builder-version": "2" },
-    responseContext(parse({ path: "/_ping", daemonApiVersion }), daemonApiVersion),
+    {
+      request: read({ path: "/_ping", daemonApiVersion }),
+      dockerObjects: resolvedObjects(),
+      daemonApiVersion,
+      reservedVolumeNames: [],
+    },
   );
   assert.equal(forwarded["api-version"], "1.56");
   assert.equal(forwarded["builder-version"], "1");
@@ -104,7 +49,12 @@ test("[ping] the reply advertises an older daemon's API version", () => {
   const daemonApiVersion = testApiVersion("1.47");
   const forwarded = headers(
     {},
-    responseContext(parse({ path: "/_ping", daemonApiVersion }), daemonApiVersion),
+    {
+      request: read({ path: "/_ping", daemonApiVersion }),
+      dockerObjects: resolvedObjects(),
+      daemonApiVersion,
+      reservedVolumeNames: [],
+    },
   );
   assert.equal(forwarded["api-version"], "1.47");
 });
@@ -121,39 +71,36 @@ test("[version] a daemon read is allowed at the reviewed version", () => {
 });
 
 test("[version] a newer daemon's version reply is capped without changing the daemon's reply", () => {
-  const body = routePolicy("version").daemonResponse?.body;
-  assert.ok(body !== undefined);
   const daemonApiVersion = testApiVersion("1.57");
   const daemonBody = { ApiVersion: "1.57", Version: "29.0" };
-  const capped = body(
+  const capped = replyBody(
+    "version",
     daemonBody,
-    snapshot(),
-    responseContext(parse({ path: "/version", daemonApiVersion }), daemonApiVersion),
+    read({ path: "/version", daemonApiVersion }),
+    daemonApiVersion,
   );
   assert.deepEqual(capped, { ApiVersion: "1.56", Version: "29.0" });
   assert.deepEqual(daemonBody, { ApiVersion: "1.57", Version: "29.0" });
 });
 
 test("[version] an older daemon's version reply keeps its version", () => {
-  const body = routePolicy("version").daemonResponse?.body;
-  assert.ok(body !== undefined);
   const daemonApiVersion = testApiVersion("1.47");
-  const capped = body(
+  const capped = replyBody(
+    "version",
     { ApiVersion: "1.47" },
-    snapshot(),
-    responseContext(parse({ path: "/version", daemonApiVersion }), daemonApiVersion),
+    read({ path: "/version", daemonApiVersion }),
+    daemonApiVersion,
   );
   assert.deepEqual(capped, { ApiVersion: "1.47" });
 });
 
 test("[version] a version reply that is not an object is unchanged", () => {
-  const body = routePolicy("version").daemonResponse?.body;
-  assert.ok(body !== undefined);
   const daemonApiVersion = testApiVersion("1.57");
-  const unchanged = body(
+  const unchanged = replyBody(
+    "version",
     "pong",
-    snapshot(),
-    responseContext(parse({ path: "/version", daemonApiVersion }), daemonApiVersion),
+    read({ path: "/version", daemonApiVersion }),
+    daemonApiVersion,
   );
   assert.equal(unchanged, "pong");
 });

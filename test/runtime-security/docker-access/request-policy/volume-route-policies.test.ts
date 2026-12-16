@@ -1,104 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  isDeny,
-  type DockerPolicyDecision,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
-import type {
-  AgentDockerObjectChange,
-  DaemonResponseContext,
-  DockerRequest,
-  DockerRoutePolicy,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
-import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { volumeRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/volume-route-policies.ts";
 import { parseVolumeName } from "../../../../src/runtime-security/docker-access/volume-name.ts";
 import {
   AGENT_VOLUME_NAME,
   assertAllowsForwarding,
   assertDenies,
+  forwardedQuery,
+  requestPolicyFor,
   resolvedObjects,
-  snapshot,
-  testApiVersion,
 } from "./request-policy-test-support.ts";
 
 /** The volume route policies, proved through the Docker request policy pipeline. */
 
-const policy = createDockerRequestPolicy(volumeRoutePolicies);
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly bodyText?: string | null;
-}
-
-function parse(request: RequestOptions): DockerRequest {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
-  return dockerRequest;
-}
-
-function decide(
-  request: RequestOptions,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DockerPolicyDecision {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) return matched;
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
-}
-
-function routePolicy(name: string): DockerRoutePolicy {
-  const found = volumeRoutePolicies.find((entry) => entry.route.name === name);
-  assert.ok(found !== undefined, `missing route policy ${name}`);
-  return found;
-}
-
-function responseContext(
-  request: DockerRequest,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DaemonResponseContext {
-  return {
-    request,
-    dockerObjects: resolved,
-    daemonApiVersion: testApiVersion("1.56"),
-    reservedVolumeNames: [],
-  };
-}
-
-function body(name: string, daemonBody: unknown, request: DockerRequest): unknown {
-  const handler = routePolicy(name).daemonResponse?.body;
-  assert.ok(handler !== undefined);
-  return handler(daemonBody, snapshot(), responseContext(request));
-}
-
-function changes(
-  name: string,
-  daemonBody: unknown,
-  request: DockerRequest,
-): readonly AgentDockerObjectChange[] {
-  const handler = routePolicy(name).daemonResponse?.changes;
-  assert.ok(handler !== undefined);
-  return handler(daemonBody, responseContext(request));
-}
-
-function forwardedQuery(query: string): string {
-  return new URLSearchParams(query).toString();
-}
+const { decide, read, replyBody, replyChanges } = requestPolicyFor(volumeRoutePolicies);
 
 test("[volume-create] a name the daemon already knows that another agent owns is refused", () => {
   assertDenies(
@@ -258,43 +173,43 @@ test("[volume-create] a query parameter is denied forbidden", () => {
 });
 
 test("[volume-create] the reply Name becomes a created change", () => {
-  const request = parse({
+  const request = read({
     method: "POST",
     path: "/volumes/create",
     bodyText: '{"Name":"new-data"}',
   });
-  assert.deepEqual(changes("volume-create", { Name: "agent-data" }, request), [
+  assert.deepEqual(replyChanges("volume-create", { Name: "agent-data" }, request), [
     { change: "created", object: { kind: "volume", name: AGENT_VOLUME_NAME } },
   ]);
 });
 
 test("[volume-create] a reply without a usable Name changes nothing", () => {
-  const request = parse({
+  const request = read({
     method: "POST",
     path: "/volumes/create",
     bodyText: '{"Name":"new-data"}',
   });
   for (const daemonBody of [{}, { Name: "not a name" }, { Name: 42 }, "created", null]) {
-    assert.deepEqual(changes("volume-create", daemonBody, request), []);
+    assert.deepEqual(replyChanges("volume-create", daemonBody, request), []);
   }
 });
 
 test("[volume-list] keeps only the agent's volumes", () => {
-  const request = parse({ path: "/volumes" });
+  const request = read({ path: "/volumes" });
   const rows = [
     { Name: "agent-data", Driver: "local" },
     { Name: "other-data", Driver: "local" },
   ];
-  assert.deepEqual(body("volume-list", { Volumes: rows, Warnings: [] }, request), {
+  assert.deepEqual(replyBody("volume-list", { Volumes: rows, Warnings: [] }, request), {
     Volumes: [{ Name: "agent-data", Driver: "local" }],
     Warnings: [],
   });
 });
 
 test("[volume-list] leaves a non-matching body shape unchanged", () => {
-  const request = parse({ path: "/volumes" });
+  const request = read({ path: "/volumes" });
   for (const daemonBody of ["pong", { Volumes: "not a list" }, null]) {
-    assert.deepEqual(body("volume-list", daemonBody, request), daemonBody);
+    assert.deepEqual(replyBody("volume-list", daemonBody, request), daemonBody);
   }
 });
 
@@ -356,15 +271,15 @@ test("[volume-remove] another agent's volume is denied forbidden", () => {
 });
 
 test("[volume-remove] the removal is a removed change", () => {
-  const request = parse({ method: "DELETE", path: "/volumes/agent-data" });
-  assert.deepEqual(changes("volume-remove", {}, request), [
+  const request = read({ method: "DELETE", path: "/volumes/agent-data" });
+  assert.deepEqual(replyChanges("volume-remove", {}, request), [
     { change: "removed", object: { kind: "volume", name: AGENT_VOLUME_NAME } },
   ]);
 });
 
 test("[volume-remove] a path that is not a volume name changes nothing", () => {
-  const request = parse({ method: "DELETE", path: "/volumes/not%20a%20name" });
-  assert.deepEqual(changes("volume-remove", {}, request), []);
+  const request = read({ method: "DELETE", path: "/volumes/not%20a%20name" });
+  assert.deepEqual(replyChanges("volume-remove", {}, request), []);
 });
 
 test("[volume-remove] an unknown parameter is denied forbidden", () => {

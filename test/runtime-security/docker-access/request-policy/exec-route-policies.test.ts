@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  isDeny,
-  type DockerPolicyDecision,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { execRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/exec-route-policies.ts";
 import {
@@ -15,41 +10,14 @@ import {
   UNKNOWN_EXEC_ID,
   assertAllowsForwarding,
   assertDenies,
+  forwardedQuery,
+  requestPolicyFor,
   resolvedObjects,
-  snapshot,
-  testApiVersion,
 } from "./request-policy-test-support.ts";
 
 /** The exec route policies, proved through the Docker request policy pipeline. */
 
-const policy = createDockerRequestPolicy(execRoutePolicies);
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly bodyText?: string | null;
-}
-
-function decide(
-  request: RequestOptions,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DockerPolicyDecision {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) return matched;
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
-}
-
-function forwardedQuery(query: string): string {
-  return new URLSearchParams(query).toString();
-}
+const { decide } = requestPolicyFor(execRoutePolicies);
 
 interface ExecOperationRoute {
   readonly name: string;

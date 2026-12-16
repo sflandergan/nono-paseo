@@ -1,17 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  isDeny,
-  type DockerPolicyDecision,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
-import type {
-  AgentDockerObjectChange,
-  DaemonResponseContext,
-  DockerRequest,
-  DockerRoutePolicy,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
-import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { networkRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/network-route-policies.ts";
 import {
   AGENT_CONTAINER_ID,
@@ -23,87 +11,13 @@ import {
   OTHER_NETWORK_ID,
   assertAllowsForwarding,
   assertDenies,
-  resolvedObjects,
-  snapshot,
-  testApiVersion,
+  forwardedQuery,
+  requestPolicyFor,
 } from "./request-policy-test-support.ts";
 
 /** The network route policies, proved through the Docker request policy pipeline. */
 
-const policy = createDockerRequestPolicy(networkRoutePolicies);
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly bodyText?: string | null;
-}
-
-function parse(request: RequestOptions): DockerRequest {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
-  return dockerRequest;
-}
-
-function decide(
-  request: RequestOptions,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DockerPolicyDecision {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) return matched;
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
-}
-
-function routePolicy(name: string): DockerRoutePolicy {
-  const found = networkRoutePolicies.find((entry) => entry.route.name === name);
-  assert.ok(found !== undefined, `missing route policy ${name}`);
-  return found;
-}
-
-function responseContext(
-  request: DockerRequest,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DaemonResponseContext {
-  return {
-    request,
-    dockerObjects: resolved,
-    daemonApiVersion: testApiVersion("1.56"),
-    reservedVolumeNames: [],
-  };
-}
-
-function body(name: string, daemonBody: unknown, request: DockerRequest): unknown {
-  const handler = routePolicy(name).daemonResponse?.body;
-  assert.ok(handler !== undefined);
-  return handler(daemonBody, snapshot(), responseContext(request));
-}
-
-function changes(
-  name: string,
-  daemonBody: unknown,
-  request: DockerRequest,
-): readonly AgentDockerObjectChange[] {
-  const handler = routePolicy(name).daemonResponse?.changes;
-  assert.ok(handler !== undefined);
-  return handler(daemonBody, responseContext(request));
-}
-
-function forwardedQuery(query: string): string {
-  return new URLSearchParams(query).toString();
-}
+const { decide, read, replyBody, replyChanges } = requestPolicyFor(networkRoutePolicies);
 
 const CLI_NETWORK_CREATE_BODY = JSON.stringify({
   Name: "agent-net-2",
@@ -286,24 +200,24 @@ test("[network-create] a query parameter is denied forbidden", () => {
 });
 
 test("[network-create] the reply Id becomes a created change", () => {
-  const request = parse({
+  const request = read({
     method: "POST",
     path: "/networks/create",
     bodyText: '{"Name":"new-net"}',
   });
-  assert.deepEqual(changes("network-create", { Id: String(AGENT_NETWORK_ID) }, request), [
+  assert.deepEqual(replyChanges("network-create", { Id: String(AGENT_NETWORK_ID) }, request), [
     { change: "created", object: { kind: "network", id: AGENT_NETWORK_ID } },
   ]);
 });
 
 test("[network-create] a reply without a usable Id changes nothing", () => {
-  const request = parse({
+  const request = read({
     method: "POST",
     path: "/networks/create",
     bodyText: '{"Name":"new-net"}',
   });
   for (const daemonBody of [{}, { Id: "not an id" }, { Id: 42 }, "created", null]) {
-    assert.deepEqual(changes("network-create", daemonBody, request), []);
+    assert.deepEqual(replyChanges("network-create", daemonBody, request), []);
   }
 });
 
@@ -341,7 +255,7 @@ test("[network-inspect] a network the daemon does not know is denied not-found",
 });
 
 test("[network-inspect] the reply Containers are reduced to the agent's containers", () => {
-  const request = parse({ path: "/networks/bridge" });
+  const request = read({ path: "/networks/bridge" });
   const daemonBody = {
     Id: BRIDGE_NETWORK_ID,
     Name: "bridge",
@@ -350,7 +264,7 @@ test("[network-inspect] the reply Containers are reduced to the agent's containe
       [OTHER_CONTAINER_ID]: { Name: "other-db" },
     },
   };
-  assert.deepEqual(body("network-inspect", daemonBody, request), {
+  assert.deepEqual(replyBody("network-inspect", daemonBody, request), {
     Id: BRIDGE_NETWORK_ID,
     Name: "bridge",
     Containers: { [AGENT_CONTAINER_ID]: { Name: "agent-db" } },
@@ -358,9 +272,9 @@ test("[network-inspect] the reply Containers are reduced to the agent's containe
 });
 
 test("[network-inspect] a reply without a Containers object is unchanged", () => {
-  const request = parse({ path: "/networks/bridge" });
+  const request = read({ path: "/networks/bridge" });
   for (const daemonBody of [{ Id: BRIDGE_NETWORK_ID, Containers: null }, "pong", null]) {
-    assert.deepEqual(body("network-inspect", daemonBody, request), daemonBody);
+    assert.deepEqual(replyBody("network-inspect", daemonBody, request), daemonBody);
   }
 });
 
@@ -380,16 +294,16 @@ test("[network-inspect] an unknown parameter is denied forbidden", () => {
 });
 
 test("[network-list] keeps the agent's networks and the predefined networks with only the agent's containers", () => {
-  const request = parse({ path: "/networks" });
+  const request = read({ path: "/networks" });
   const daemonBody = structuredClone(NETWORK_LIST_ROWS);
-  assert.deepEqual(body("network-list", daemonBody, request), LISTED_NETWORK_ROWS);
+  assert.deepEqual(replyBody("network-list", daemonBody, request), LISTED_NETWORK_ROWS);
   assert.deepEqual(daemonBody, NETWORK_LIST_ROWS);
 });
 
 test("[network-list] leaves a body that is not a list unchanged", () => {
-  const request = parse({ path: "/networks" });
+  const request = read({ path: "/networks" });
   for (const daemonBody of [{ Networks: [] }, "pong", null]) {
-    assert.deepEqual(body("network-list", daemonBody, request), daemonBody);
+    assert.deepEqual(replyBody("network-list", daemonBody, request), daemonBody);
   }
 });
 
@@ -658,8 +572,8 @@ test("[network-remove] a network the daemon does not know is denied not-found", 
 });
 
 test("[network-remove] the removal is a removed change", () => {
-  const request = parse({ method: "DELETE", path: "/networks/agent-net" });
-  assert.deepEqual(changes("network-remove", {}, request), [
+  const request = read({ method: "DELETE", path: "/networks/agent-net" });
+  assert.deepEqual(replyChanges("network-remove", {}, request), [
     { change: "removed", object: { kind: "network", id: AGENT_NETWORK_ID } },
   ]);
 });

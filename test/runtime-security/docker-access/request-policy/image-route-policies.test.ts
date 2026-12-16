@@ -1,51 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  isDeny,
-  type DockerPolicyDecision,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
-import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { imageRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/image-route-policies.ts";
 import {
   AGENT_NETWORK_ID,
   assertAllowsForwarding,
   assertDenies,
-  resolvedObjects,
-  snapshot,
-  testApiVersion,
+  forwardedQuery,
+  requestPolicyFor,
 } from "./request-policy-test-support.ts";
 
 /** The registry, image, and build route policies, proved through the Docker request policy pipeline. */
 
-const policy = createDockerRequestPolicy(imageRoutePolicies);
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly bodyText?: string | null;
-}
-
-function decide(
-  request: RequestOptions,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DockerPolicyDecision {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) return matched;
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
-}
-
-function forwardedQuery(query: string): string {
-  return new URLSearchParams(query).toString();
-}
+const { decide } = requestPolicyFor(imageRoutePolicies);
 
 test("[registry-login] credentials are forwarded as JSON", () => {
   assertAllowsForwarding(

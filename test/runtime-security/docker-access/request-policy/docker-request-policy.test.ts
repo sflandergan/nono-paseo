@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentDockerObjectsSnapshot } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
-import type { DockerApiVersion } from "../../../../src/runtime-security/docker-access/docker-api-version.ts";
 import type { DockerFieldPolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy.ts";
 import {
   MAX_STRICT_JSON_BODY_BYTES,
@@ -26,6 +25,7 @@ import type { ResolvedDockerObjects } from "../../../../src/runtime-security/doc
 import {
   AGENT_CONTAINER_ID,
   AGENT_NETWORK_ID,
+  type RequestOptions,
   UNKNOWN_EXEC_ID,
   assertAllowsForwarding,
   assertDenies,
@@ -36,14 +36,6 @@ import {
 } from "./request-policy-test-support.ts";
 
 /** The three-stage Docker request pipeline, proved with fake route policies. */
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly bodyText?: string | null;
-  readonly daemonApiVersion?: DockerApiVersion;
-}
 
 interface PipelineResult {
   readonly decision: DockerPolicyDecision;

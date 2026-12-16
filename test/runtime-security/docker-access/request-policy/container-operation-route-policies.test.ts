@@ -1,104 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-  isDeny,
-  type DockerPolicyDecision,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
-import type {
-  AgentDockerObjectChange,
-  DaemonResponseContext,
-  DockerRequest,
-  DockerRoutePolicy,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
-import type { ResolvedDockerObjects } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
 import { containerOperationRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/route-policies/container-operation-route-policies.ts";
 import {
   AGENT_CONTAINER_ID,
   OTHER_CONTAINER_ID,
   assertAllowsForwarding,
   assertDenies,
-  resolvedObjects,
-  snapshot,
-  testApiVersion,
+  forwardedQuery,
+  requestPolicyFor,
 } from "./request-policy-test-support.ts";
 
 /** The container operation and container list route policies, proved through the request policy pipeline. */
 
-const policy = createDockerRequestPolicy(containerOperationRoutePolicies);
-
-interface RequestOptions {
-  readonly method?: string;
-  readonly path: string;
-  readonly query?: string;
-  readonly bodyText?: string | null;
-}
-
-function parse(request: RequestOptions): DockerRequest {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) assert.fail(JSON.stringify(matched));
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
-  return dockerRequest;
-}
-
-function decide(
-  request: RequestOptions,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DockerPolicyDecision {
-  const matched = policy.matchDockerRoute(request.method ?? "GET", request.path);
-  if (isDeny(matched)) return matched;
-  const dockerRequest = policy.readDockerRequest(matched, {
-    query: new URLSearchParams(request.query ?? ""),
-    bodyText: request.bodyText ?? null,
-    daemonApiVersion: testApiVersion("1.56"),
-  });
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
-}
-
-function routePolicy(name: string): DockerRoutePolicy {
-  const found = containerOperationRoutePolicies.find((entry) => entry.route.name === name);
-  assert.ok(found !== undefined, `missing route policy ${name}`);
-  return found;
-}
-
-function responseContext(
-  request: DockerRequest,
-  resolved: ResolvedDockerObjects = resolvedObjects(),
-): DaemonResponseContext {
-  return {
-    request,
-    dockerObjects: resolved,
-    daemonApiVersion: testApiVersion("1.56"),
-    reservedVolumeNames: [],
-  };
-}
-
-function body(name: string, daemonBody: unknown, request: DockerRequest): unknown {
-  const handler = routePolicy(name).daemonResponse?.body;
-  assert.ok(handler !== undefined);
-  return handler(daemonBody, snapshot(), responseContext(request));
-}
-
-function changes(
-  name: string,
-  daemonBody: unknown,
-  request: DockerRequest,
-): readonly AgentDockerObjectChange[] {
-  const handler = routePolicy(name).daemonResponse?.changes;
-  assert.ok(handler !== undefined);
-  return handler(daemonBody, responseContext(request));
-}
-
-function forwardedQuery(query: string): string {
-  return new URLSearchParams(query).toString();
-}
+const { decide, read, replyBody, replyChanges, routePolicy } = requestPolicyFor(
+  containerOperationRoutePolicies,
+);
 
 interface ContainerOperationRoute {
   readonly name: string;
@@ -250,7 +166,7 @@ for (const route of CONTAINER_OPERATION_ROUTES) {
 
 test("[container-archive-upload] the request body is a stream", () => {
   assert.equal(routePolicy("container-archive-upload").requestBody.kind, "stream");
-  const request = parse({
+  const request = read({
     method: "PUT",
     path: "/containers/agent-db/archive",
     query: "path=/data",
@@ -260,8 +176,8 @@ test("[container-archive-upload] the request body is a stream", () => {
 });
 
 test("[container-remove] a removed change names the resolved ID", () => {
-  const request = parse({ method: "DELETE", path: "/containers/agent-db" });
-  assert.deepEqual(changes("container-remove", {}, request), [
+  const request = read({ method: "DELETE", path: "/containers/agent-db" });
+  assert.deepEqual(replyChanges("container-remove", {}, request), [
     { change: "removed", object: { kind: "container", id: AGENT_CONTAINER_ID } },
   ]);
 });
@@ -374,12 +290,12 @@ const OTHER_ROW = {
 };
 
 test("[container-list] the agent's rows are whole and other rows keep only the visible fields", () => {
-  const request = parse({
+  const request = read({
     path: "/containers/json",
     query: "all=1&limit=10&size=1&filters=%7B%7D",
   });
   const daemonBody = structuredClone([AGENT_ROW, OTHER_ROW]);
-  const filtered = body("container-list", daemonBody, request) as readonly unknown[];
+  const filtered = replyBody("container-list", daemonBody, request) as readonly unknown[];
   assert.deepEqual(filtered[0], AGENT_ROW);
   assert.deepEqual(Object.keys(filtered[0] as object), Object.keys(AGENT_ROW));
   assert.deepEqual(filtered[1], {
@@ -402,8 +318,8 @@ test("[container-list] the agent's rows are whole and other rows keep only the v
 });
 
 test("[container-list] an other row keeps only the visible fields it has", () => {
-  const request = parse({ path: "/containers/json" });
-  const filtered = body(
+  const request = read({ path: "/containers/json" });
+  const filtered = replyBody(
     "container-list",
     [{ Id: OTHER_CONTAINER_ID, Names: ["/other-db"], Command: "secret" }],
     request,
@@ -413,8 +329,8 @@ test("[container-list] an other row keeps only the visible fields it has", () =>
 });
 
 test("[container-list] a non-object row becomes an empty object", () => {
-  const request = parse({ path: "/containers/json" });
-  const filtered = body(
+  const request = read({ path: "/containers/json" });
+  const filtered = replyBody(
     "container-list",
     [AGENT_ROW, "not a row", null],
     request,
@@ -424,9 +340,9 @@ test("[container-list] a non-object row becomes an empty object", () => {
 });
 
 test("[container-list] a non-array body is unchanged", () => {
-  const request = parse({ path: "/containers/json" });
+  const request = read({ path: "/containers/json" });
   for (const daemonBody of [{ message: "daemon error" }, "pong", null]) {
-    assert.deepEqual(body("container-list", daemonBody, request), daemonBody);
+    assert.deepEqual(replyBody("container-list", daemonBody, request), daemonBody);
   }
 });
 
