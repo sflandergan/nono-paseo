@@ -28,10 +28,14 @@ The shared git state directory for a repository and its linked worktrees, as rep
 and configuration shared by every worktree.
 
 **Shared git history**:
-The parts of the git common directory that every worktree commits into: `objects/`, `refs/`,
-`logs/`, and `reftable/` when present. It excludes the common directory's configuration, hooks,
-`info/`, `packed-refs`, and the other worktrees' git directories.
+The commits, branches, tags, and their reflogs that a repository and all of its linked worktrees
+record into the git common directory.
 _Avoid_: Shared metadata, git metadata
+
+**Shared git configuration**:
+The settings, hooks, and attributes in the git common directory that decide how git behaves, and
+what it runs, for every worktree of a repository.
+_Avoid_: Git metadata, repository settings
 
 **Harness**:
 The coding-agent runtime that manages model interaction and tool execution, such as OpenCode,
