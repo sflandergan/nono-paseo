@@ -284,6 +284,12 @@ test("a git directory not pointing back to the workspace yields no git directori
           await writeFile(join(fixture.directory, "gitdir"), `${join(other, ".git")}\n`, "utf8");
         },
       },
+      {
+        situation: "the back-pointer is empty",
+        arrange: async (fixture) => {
+          await writeFile(join(fixture.directory, "gitdir"), "\n", "utf8");
+        },
+      },
     ],
     discoversNothing,
   );
@@ -336,19 +342,82 @@ test("a git directory lacking git's worktree structure yields no git directories
           await mkdir(join(fixture.directory, "refs"), { recursive: true });
         },
       },
+      {
+        situation: "the commondir file names a missing directory",
+        arrange: async (fixture) => {
+          await writeFile(
+            join(fixture.directory, "commondir"),
+            `${join(fixture.root, "missing")}\n`,
+            "utf8",
+          );
+        },
+      },
+      {
+        situation: "the commondir file is empty",
+        arrange: async (fixture) => {
+          await writeFile(join(fixture.directory, "commondir"), "\n", "utf8");
+        },
+      },
+      {
+        situation: "the git common directory's objects entry is a regular file",
+        arrange: async (fixture) => {
+          await rm(join(fixture.commonDirectory, "objects"), { recursive: true });
+          await writeFile(join(fixture.commonDirectory, "objects"), "not a directory\n", "utf8");
+        },
+      },
+      {
+        situation: "the git common directory's refs entry is a regular file",
+        arrange: async (fixture) => {
+          await rm(join(fixture.commonDirectory, "refs"), { recursive: true });
+          await writeFile(join(fixture.commonDirectory, "refs"), "not a directory\n", "utf8");
+        },
+      },
     ],
     discoversNothing,
   );
 });
 
-test("a linked worktree's logs and reftable directories are discovered after objects and refs", async () => {
+// Reftable is absent here, so it is not listed.
+test("a linked worktree's logs directory is discovered after objects and refs", async () => {
   await withFixture(async (fixture) => {
     const logsDirectory = await createDirectory(
       join(fixture.commonDirectory, "logs"),
       "shared git history directory",
     );
+
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+      ...discoversLinkedWorktree(fixture),
+      sharedGitHistoryDirectories: [fixture.objectsDirectory, fixture.refsDirectory, logsDirectory],
+    });
+  });
+});
+
+test("a linked worktree's reftable directory is discovered after objects and refs", async () => {
+  await withFixture(async (fixture) => {
     const reftableDirectory = await createDirectory(
       join(fixture.commonDirectory, "reftable"),
+      "shared git history directory",
+    );
+
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+      ...discoversLinkedWorktree(fixture),
+      sharedGitHistoryDirectories: [
+        fixture.objectsDirectory,
+        fixture.refsDirectory,
+        reftableDirectory,
+      ],
+    });
+  });
+});
+
+test("logs and reftable directories are discovered in fixed order after objects and refs", async () => {
+  await withFixture(async (fixture) => {
+    const reftableDirectory = await createDirectory(
+      join(fixture.commonDirectory, "reftable"),
+      "shared git history directory",
+    );
+    const logsDirectory = await createDirectory(
+      join(fixture.commonDirectory, "logs"),
       "shared git history directory",
     );
 

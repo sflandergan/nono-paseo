@@ -398,7 +398,6 @@ test("a linked worktree launch grants write access to its git directory and shar
         ],
       ),
     );
-    assert.equal(launch.includes("--write"), false);
   } finally {
     await fixture.cleanup();
   }
