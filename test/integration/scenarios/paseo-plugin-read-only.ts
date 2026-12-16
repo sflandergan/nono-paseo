@@ -130,7 +130,11 @@ async function probePaseoPluginPolicy(
   probe: PaseoPluginAssetProbe,
 ): Promise<void> {
   const launched = await runNonoProbe(container, [
-    "--read", probe.runtimeDirectory, "--", "cat", probe.assetPath,
+    "--read",
+    probe.runtimeDirectory,
+    "--",
+    "cat",
+    probe.assetPath,
   ]);
   assert.equal(
     launched.exitCode,

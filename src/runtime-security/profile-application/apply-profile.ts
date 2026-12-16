@@ -1,30 +1,49 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { isSupportedProvider } from "../supported-provider.ts";
+import type { UnixSocketPath } from "../docker-access/unix-socket-path.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { resolveGitReadDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
 
-const OPENCODE_PROVIDER = "opencode";
+/**
+ * Applies the nono OpenCode profile to an agent opening: workspace scope, OpenCode runtime and
+ * git grants, and the optional Docker daemon proxy socket grant.
+ */
+
+/** Optional additions an opening of a supported provider may carry. */
+export interface ApplyProfileOptions {
+  /**
+   * The agent's Docker daemon proxy socket, when Docker access is listening for this agent.
+   * Supplied together with its environment or not at all; `null`/absent leaves the launch
+   * vector and environment exactly as without it.
+   */
+  readonly dockerDaemonProxySocket?: UnixSocketPath | null;
+}
 
 /**
  * Applies nono's official OpenCode profile to an `agent.open.before` request.
  *
- * Only openings of the built-in `opencode` provider are changed. The workspace attached to the
- * request supplies the filesystem scope, or the requested directory does when the agent has no
+ * Only openings of a supported provider are changed. The workspace attached to the request
+ * supplies the filesystem scope, or the requested directory does when the agent has no
  * workspace. The OpenCode runtime directory is resolved beneath the trusted Paseo home directory
  * and added as a read-only launch grant. A linked worktree's git directory and git common
  * directory are added as read-only grants when discovery finds them outside that scope, so
  * read-only git works in the sandbox; failed discovery adds nothing and never refuses the
  * opening. A missing workspace, an inconsistent Paseo home path, a Paseo home without an
- * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. Other
- * providers, and every unrelated request field, pass through unchanged.
+ * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. When a
+ * Docker daemon proxy socket is supplied for this agent, the launch also gains a connect-only
+ * grant for that socket and the matching `DOCKER_HOST` environment; without one, the launch is
+ * byte-identical to a profile-only opening. Other providers, and every unrelated request field,
+ * pass through unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
   context: PluginHookContext,
+  options: ApplyProfileOptions = {},
 ): Promise<PluginSessionOpenRequest> {
-  if (request.provider !== OPENCODE_PROVIDER) {
+  if (!isSupportedProvider(request)) {
     return request;
   }
 
@@ -33,10 +52,17 @@ export async function applyProfile(
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitReadDirectories = await resolveGitReadDirectories(scope);
+  const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
   const launch = await buildNonoLaunchCommand(
-    { scope, openCodeRuntimeDirectory, gitReadDirectories },
+    {
+      scope,
+      openCodeRuntimeDirectory,
+      gitReadDirectories,
+      dockerProxySocketPath: dockerDaemonProxySocket,
+    },
     { signal: context.signal },
   );
+  const dockerEnvironment = dockerEnvironmentForSocket(dockerDaemonProxySocket ?? null);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
   // to return the same wrap or fail the opening.
@@ -47,10 +73,10 @@ export async function applyProfile(
           "Close and reopen the agent without the conflicting launch arguments.",
       );
     }
-    return request;
+    return { ...request, env: { ...request.env, ...dockerEnvironment } };
   }
 
-  return { ...request, wrap: launch };
+  return { ...request, wrap: launch, env: { ...request.env, ...dockerEnvironment } };
 }
 
 async function resolveWorkspaceDirectory(
@@ -77,4 +103,15 @@ function launchWrapsMatch(existing: readonly string[], launch: readonly string[]
     existing.length === launch.length &&
     existing.every((argument, index) => argument === launch[index])
   );
+}
+
+function dockerEnvironmentForSocket(socketPath: string | null): Readonly<Record<string, string>> {
+  if (socketPath === null) {
+    return {};
+  }
+  return {
+    DOCKER_HOST: `unix://${socketPath}`,
+    TESTCONTAINERS_RYUK_DISABLED: "true",
+    DOCKER_BUILDKIT: "0",
+  };
 }

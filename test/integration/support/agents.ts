@@ -19,10 +19,7 @@ export async function createAgent(
   return agent;
 }
 
-export async function archiveAgent(
-  environment: Environment,
-  agentId: string,
-): Promise<void> {
+export async function archiveAgent(environment: Environment, agentId: string): Promise<void> {
   await withTimeout(
     environment.client.agents.ref(agentId).archive(),
     30_000,

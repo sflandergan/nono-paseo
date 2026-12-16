@@ -10,21 +10,23 @@ You install these host prerequisites; the plugin resolves and checks them:
 - A Paseo installation that satisfies the bundled manifest's requirements.
 - A `nono` executable on the Paseo daemon's `PATH`; the plugin resolves it there.
 - An OpenCode binary available to Paseo's built-in OpenCode provider.
+- A Docker daemon reachable at a unix socket (`DOCKER_HOST=unix://…` or `/var/run/docker.sock`).
+  Optional: without a usable socket the agent still opens, just without Docker access.
 
-The official `nolabs-ai/opencode` pack does not need a separate setup step. On the first covered
-OpenCode launch where the profile is missing, the plugin runs a full
+The official `nolabs-ai/opencode` pack does not need a separate setup step. On the first launch of
+a supported provider where the profile is missing, the plugin runs a full
 `nono pull nolabs-ai/opencode` and rechecks before starting the agent. It does not update an
 already installed pack.
 
 Enabling the plugin therefore authorizes a trusted host operation: `nono pull` fetches the signed
 pack, and its installation and preparation can run hooks and add OpenCode plugin/skill wiring in
-user configuration. Review the upstream pack before the first covered launch. The decision to
-bootstrap it automatically is recorded in
+user configuration. Review the upstream pack before the first launch of a supported provider. The
+decision to bootstrap it automatically is recorded in
 [ADR 0001](docs/adr/0001-automatic-official-pack-bootstrap.md).
 
 A missing `nono` executable, a failed pull or recheck, or another unusable prerequisite refuses the
-covered launch and reports the failed check with a corrective action. The plugin never installs
-nono or OpenCode or retries unsandboxed.
+launch and reports the failed check with a corrective action. The plugin never installs nono or
+OpenCode or retries unsandboxed.
 
 ## Build and install
 
@@ -60,12 +62,13 @@ proves neither that prerequisites are usable nor that an agent launch stayed und
 
 ## Effective filesystem access
 
-For a covered opening the plugin adds this launch prefix, where `ROOT` is the canonical workspace
-scope and `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime directory:
+For an opening of a supported provider the plugin adds this launch prefix, where `ROOT` is the
+canonical workspace scope and `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime
+directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--read GIT_DIRECTORY --read GIT_COMMON_DIRECTORY] --
+  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--read GIT_DIRECTORY --read GIT_COMMON_DIRECTORY] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
 ```
 
 Effective filesystem access is the union of:
@@ -80,12 +83,15 @@ Effective filesystem access is the union of:
   `GIT_DIRECTORY` and `GIT_COMMON_DIRECTORY`, its git directory and git common directory outside
   `ROOT` (the bracketed grants in the launch prefix). A git directory without a `commondir` file
   gains the single `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
+- When Docker access is available for the agent (see below), a connect-only grant for that agent's
+  Docker daemon proxy socket. Without a usable daemon socket the prefix is exactly as shown without
+  the bracketed grant.
 
 The read-only launch grants are additive. They add no write access and do not remove write access
 already granted by the workspace, `/tmp`, or the pack. Write denial inside the OpenCode runtime
 directory therefore holds only when that directory lies outside every write-capable grant; the
 tested ordinary layout places it outside them. The same holds for `GIT_DIRECTORY` and
-`GIT_COMMON_DIRECTORY`: they are never covered by a write grant added for git access.
+`GIT_COMMON_DIRECTORY`: they are never included in a write grant added for git access.
 
 Git write operations (`add`, `commit`, checkout, stash, …) stay denied inside the sandbox for a
 linked-worktree workspace, because its git directory and git common directory are granted
@@ -97,6 +103,67 @@ under the read-only grants. A normal repo-root workspace keeps today's broader a
 OpenCode server process and its descendants; Paseo host tools, provider probes, and orchestration
 run outside it. Credentials reachable through the workspace, `/tmp`, inherited pack grants, or the
 process environment remain readable by the sandboxed server.
+
+## Docker access
+
+Openings of supported providers always have Docker access through a per-agent Docker daemon proxy
+that runs inside the Paseo daemon process. The sandboxed agent never receives the real daemon
+socket: it gets a connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`,
+plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, and
+`DOCKER_BUILDKIT=0`.
+The Docker daemon proxy is default-deny and checks every request body, so Docker cannot widen the
+file access nono enforces:
+
+- Works: image pull/list/inspect/tag/remove/load/save, legacy-builder `docker build` with a
+  client-sent context, creating and operating containers the agent itself created, `docker exec`
+  into those containers, copying files into and out of the agent's containers (`docker cp`), and
+  networks and named volumes the agent created. Anonymous volumes become generated agent volumes
+  (`nono-paseo-<hash>-anon-<n>`).
+- Refused with a `nono-paseo:` error: host bind mounts of any kind, including the workspace (files
+  reach containers through the build context or `docker cp`), `--privileged`, added capabilities,
+  devices, host namespaces (`--network host`, `--pid host`, …), exec into containers the agent did
+  not create, builds from a remote context or with `--network host`, prune/commit/export/push
+  operations, plugins, swarm/services/secrets, and BuildKit (`/session`, `/grpc`). A test suite that
+  itself bind-mounts a host directory into a container is therefore refused.
+
+Streaming and held responses (`docker logs`, `docker events`, `docker wait`, and `docker run`)
+are relayed as they arrive rather than buffered.
+
+Containers, networks, and volumes an agent creates are its agent Docker objects: the Docker daemon
+proxy recognises containers and networks by full ID and volumes by name, they survive the agent
+closing and reopening (the proxy keeps listening until the agent is archived), they are shown in
+full only to that agent (other containers appear as reduced listing rows), and they are removed
+when the agent is archived. An exec instance belongs to whoever owns its container. If no usable
+daemon socket exists, or the Docker daemon proxy cannot start, the agent still opens — without
+Docker access — and the reason is logged.
+The decision is recorded in
+[ADR 0003](docs/adr/0003-docker-access-through-filtering-proxy.md).
+
+Limitations:
+
+- **Linux:** nono does not mediate pathname unix-socket connects by default, so a sandbox whose
+  user can reach `/var/run/docker.sock` (for example through the `docker` group) can bypass the
+  proxy and reach the daemon directly. This gap predates Docker access and is out of scope. On
+  macOS, Seatbelt already denies connecting to the raw daemon socket, so the proxy is the only
+  path.
+- Only the legacy builder is supported; BuildKit builds are refused (tracked in
+  [#20](https://github.com/sflandergan/nono-paseo/issues/20)).
+- There is no per-project or per-workspace switch; Docker access is always on for openings of
+  supported providers (tracked in [#19](https://github.com/sflandergan/nono-paseo/issues/19)).
+- Containers keep the sandbox's network reach, plus `host.docker.internal`, which on Docker
+  Desktop also reaches services listening on the host's loopback interface; the image cache is
+  shared between agents.
+
+### Removing the plugin
+
+Removing or downgrading the plugin stops the Docker daemon proxy, but containers, networks, and
+volumes agents created stay in Docker. Leftover agent Docker objects carry the `nono-paseo.agent`
+label and can be removed with
+`docker rm -f $(docker ps -aq --filter label=nono-paseo.agent)`,
+`docker network rm $(docker network ls -q --filter label=nono-paseo.agent)`, and
+`docker volume rm $(docker volume ls -q --filter label=nono-paseo.agent)`; generated anonymous
+volumes are named `nono-paseo-*-anon-*`. The files under
+`<PASEO_HOME>/nono-paseo/docker/agents/` that keep each agent's Docker objects can then be deleted.
 
 ## Paseo home and the OpenCode runtime directory
 
@@ -127,9 +194,9 @@ such a plugin, disable one of the two and reopen the agent.
 
 ## Verification
 
-For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm build`, and
-`pnpm test:integration` in that order. See [Testing and Verification](docs/TESTING.md) for the gate
-and test layout.
+For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`,
+and `pnpm test:integration` in that order. See [Testing and Verification](docs/TESTING.md) for the
+gate and test layout.
 
 ## Issues
 

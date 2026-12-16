@@ -3,17 +3,9 @@ import { createPaseoClient } from "@getpaseo/client";
 import type { PaseoClient, PaseoWorkspaceHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
-import {
-  execInContainer,
-  waitFor,
-} from "./commands.ts";
+import { execInContainer, waitFor } from "./commands.ts";
 import type { ContainerHandle } from "./container.ts";
-import {
-  FIXTURE_MODEL_PORT,
-  HOME_LINK,
-  TMP_LINK,
-  WORKTREE,
-} from "./fixture-worktree.ts";
+import { FIXTURE_MODEL_PORT, HOME_LINK, TMP_LINK, WORKTREE } from "./fixture-worktree.ts";
 import { logEffectivePackPolicy } from "./nono-policy.ts";
 import { PROCESS_TIMEOUT_MS } from "./opencode-server-processes.ts";
 import { inspectOpenCodeRuntimeDirectory } from "./paseo-opencode-plugin.ts";
@@ -97,29 +89,47 @@ async function startModelServer(container: StartedTestContainer): Promise<void> 
   await waitFor(
     "fixture model endpoint",
     async () =>
-      (await execInContainer(container, [
-        "curl", "-sf", `http://127.0.0.1:${FIXTURE_MODEL_PORT}/health`,
-      ])).exitCode === 0,
+      (
+        await execInContainer(container, [
+          "curl",
+          "-sf",
+          `http://127.0.0.1:${FIXTURE_MODEL_PORT}/health`,
+        ])
+      ).exitCode === 0,
     PROCESS_TIMEOUT_MS,
   );
 }
 
-async function installPlugin(
-  t: TestContext,
-  container: StartedTestContainer,
-): Promise<void> {
+async function installPlugin(t: TestContext, container: StartedTestContainer): Promise<void> {
   const install = await execInContainer(container, [
-    "paseo", "plugin", "install", "/fixtures/plugin", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "install",
+    "/fixtures/plugin",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(install.exitCode, 0, `plugin install failed: ${install.stderr}`);
   const reload = await execInContainer(container, [
-    "paseo", "plugin", "reload", "nono-paseo", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "reload",
+    "nono-paseo",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(reload.exitCode, 0, `plugin reload failed: ${reload.stderr}`);
   const reloadStatus = JSON.parse(reload.stdout) as { status?: unknown };
   assert.equal(reloadStatus.status, "running");
   const listed = await execInContainer(container, [
-    "paseo", "plugin", "ls", "--home", PASEO_HOME, "--json",
+    "paseo",
+    "plugin",
+    "ls",
+    "--home",
+    PASEO_HOME,
+    "--json",
   ]);
   assert.equal(listed.exitCode, 0, `plugin status failed: ${listed.stderr}`);
   const plugins = JSON.parse(listed.stdout) as Array<{

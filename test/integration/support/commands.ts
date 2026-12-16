@@ -18,6 +18,18 @@ const EXISTS_SCRIPT =
 const MODEL_SERVER_PID_FILE = "/work/model-logs/model-server.pid";
 
 /**
+ * The unprivileged container user trusted commands run as. Linux lets a process read another
+ * same-uid process's `/proc` entries only when their groups also match, so this must be the
+ * daemon's exact `user:group` (the daemon carries the mounted Docker socket's group).
+ */
+let trustedUser = "paseo";
+
+/** Sets the user trusted commands run as; `startContainer` supplies the daemon's. */
+export function setTrustedContainerUser(user: string): void {
+  trustedUser = user;
+}
+
+/**
  * Runs a command in the disposable container as the unprivileged fixture user.
  *
  * Tests must inspect and modify container state through this trusted driver rather than the
@@ -28,7 +40,7 @@ export async function execInContainer(
   command: readonly string[],
   options: { readonly env?: Record<string, string> } = {},
 ): Promise<CommandResult> {
-  return container.exec([...command], { user: "paseo", ...options });
+  return container.exec([...command], { user: trustedUser, ...options });
 }
 
 export async function readContainerFile(
@@ -36,7 +48,11 @@ export async function readContainerFile(
   path: string,
 ): Promise<Buffer> {
   const result = await execInContainer(container, [
-    "node", "--input-type=module", "-e", READ_FILE_SCRIPT, path,
+    "node",
+    "--input-type=module",
+    "-e",
+    READ_FILE_SCRIPT,
+    path,
   ]);
   if (result.exitCode !== 0) {
     throw new Error(`could not read ${path}: ${result.stderr}`);
@@ -50,7 +66,12 @@ export async function writeContainerFile(
   content: string,
 ): Promise<void> {
   const result = await execInContainer(container, [
-    "node", "--input-type=module", "-e", WRITE_FILE_SCRIPT, path, content,
+    "node",
+    "--input-type=module",
+    "-e",
+    WRITE_FILE_SCRIPT,
+    path,
+    content,
   ]);
   if (result.exitCode !== 0) {
     throw new Error(`could not write ${path}: ${result.stderr}`);
@@ -62,7 +83,11 @@ export async function containerPathExists(
   path: string,
 ): Promise<boolean> {
   const result = await execInContainer(container, [
-    "node", "--input-type=module", "-e", EXISTS_SCRIPT, path,
+    "node",
+    "--input-type=module",
+    "-e",
+    EXISTS_SCRIPT,
+    path,
   ]);
   if (result.exitCode !== 0) {
     throw new Error(`could not inspect ${path}: ${result.stderr}`);
@@ -99,7 +124,7 @@ export async function removeContainerPathsQuietly(
 export async function stopModelServer(container: StartedTestContainer): Promise<void> {
   const command =
     `pid=$(cat ${MODEL_SERVER_PID_FILE} 2>/dev/null || true); ` +
-    "if [ -n \"$pid\" ]; then kill \"$pid\" 2>/dev/null || true; fi";
+    'if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi';
   const result = await execInContainer(container, ["bash", "-c", command]);
   if (result.exitCode !== 0) {
     throw new Error(`could not stop the model server: ${result.stderr}`);

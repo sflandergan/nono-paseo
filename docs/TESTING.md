@@ -6,8 +6,9 @@ For code changes, run these package scripts in order:
 
 1. `pnpm run typecheck`
 2. `pnpm test`
-3. `pnpm build`
-4. `pnpm test:integration`
+3. `pnpm run format:check`
+4. `pnpm build`
+5. `pnpm test:integration`
 
 Documentation-only changes need no application checks.
 
@@ -23,7 +24,7 @@ it is never a skip or a substitute run.
 
 ## Where tests live
 
-- Unit tests: `test/runtime-security/profile-application/`
+- Unit tests: `test/runtime-security/`
 - Integration suite, scenarios, and fixtures: `test/integration/`
 
 ## Rules

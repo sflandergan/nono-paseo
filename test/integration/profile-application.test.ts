@@ -6,6 +6,7 @@ import { createEnvironment, type Environment } from "./support/environment.ts";
 import { scenarioAllowedWorktree } from "./scenarios/allowed-worktree.ts";
 import { scenarioLinkedWorktreeGit } from "./scenarios/linked-worktree-git.ts";
 import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
+import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
@@ -33,32 +34,43 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   const marker = "enabled-agent";
   const agent = await createAgent(environment, marker, "profile application integration");
   await runStep(t, "opening an OpenCode agent applies the official profile", () =>
-    scenarioAllowedWorktree(t, environment, agent));
+    scenarioAllowedWorktree(t, environment, agent),
+  );
   await runStep(t, "a linked worktree agent can run read-only git commands", () =>
-    scenarioLinkedWorktreeGit(t, environment, agent));
+    scenarioLinkedWorktreeGit(t, environment, agent),
+  );
   await runStep(t, "denied paths outside the workspace stay denied", () =>
-    scenarioDeniedPaths(t, environment, agent));
+    scenarioDeniedPaths(t, environment, agent),
+  );
   await runStep(t, "Paseo launches the dedicated OpenCode server through nono", () =>
-    scenarioNonoServer(t, environment, agent, marker));
+    scenarioNonoServer(t, environment, agent, marker),
+  );
   await runStep(t, "the Paseo OpenCode plugin loads inside the sandbox", () =>
-    scenarioPaseoOpenCodePluginLoads(t, environment, agent, marker));
+    scenarioPaseoOpenCodePluginLoads(t, environment, agent, marker),
+  );
   await runStep(t, "the Paseo OpenCode plugin asset is readable but not writable", () =>
-    scenarioPaseoOpenCodePluginReadOnly(t, environment, agent, marker));
+    scenarioPaseoOpenCodePluginReadOnly(t, environment, agent, marker),
+  );
   await runStep(t, "reopening an agent preserves filesystem restrictions", () =>
-    scenarioReopen(t, environment, agent, marker));
+    scenarioReopen(t, environment, agent, marker),
+  );
+  await runStep(t, "a sandboxed agent uses Docker without host access", () =>
+    scenarioDockerAccess(t, environment),
+  );
   await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
-    scenarioMissingNonoPack(t, environment, agent));
-  await runStep(t, "disabling the plugin removes profile application and re-enabling restores it", () =>
-    scenarioDisableEnable(t, environment));
+    scenarioMissingNonoPack(t, environment, agent),
+  );
+  await runStep(
+    t,
+    "disabling the plugin removes profile application and re-enabling restores it",
+    () => scenarioDisableEnable(t, environment),
+  );
   await runStep(t, "agents and the disposable daemon stop cleanly", () =>
-    scenarioTeardown(t, environment));
+    scenarioTeardown(t, environment),
+  );
 }
 
-async function runStep(
-  t: TestContext,
-  name: string,
-  action: () => Promise<void>,
-): Promise<void> {
+async function runStep(t: TestContext, name: string, action: () => Promise<void>): Promise<void> {
   let failure: unknown = null;
   await t.test(name, async () => {
     try {

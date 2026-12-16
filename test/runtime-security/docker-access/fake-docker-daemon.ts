@@ -1,0 +1,398 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import {
+  createServer,
+  STATUS_CODES,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { join } from "node:path";
+import type { Duplex } from "node:stream";
+
+/**
+ * In-process stand-in for the host Docker daemon on a unix socket, serving the Docker access tests
+ * with forwarded requests, held replies, and upgrades.
+ */
+
+/** A request that reached the daemon on a versioned path, as the proxy forwards it. */
+export interface ForwardedRequest {
+  readonly method: string;
+  readonly path: string;
+  readonly headers: IncomingHttpHeaders;
+  readonly body: string;
+}
+
+/**
+ * An in-process stand-in for the Docker daemon on a unix socket. Name lookups and pings arrive on
+ * unversioned paths and are not listed in `forwarded`; requests the proxy forwards carry `/vX.Y`.
+ */
+export interface FakeDockerDaemon {
+  readonly socketPath: string;
+  readonly forwarded: ForwardedRequest[];
+  /** Every request the daemon received, versioned or not. */
+  readonly received: ForwardedRequest[];
+  readonly upgrades: ForwardedRequest[];
+  /** An ordinary reply to an upgrade request instead of accepting it; `null` accepts upgrades. */
+  upgradeReply: { readonly status: number; readonly body: unknown } | null;
+  /** How many sockets accepted through the daemon's `upgrade` event have closed. */
+  readonly closedUpgrades: number;
+  /** Container-wait responses whose headers are sent while their bodies are held. */
+  readonly heldWaits: Array<() => void>;
+  /** How many held container-wait responses closed before their body was sent. */
+  readonly closedHeldWaits: number;
+  /** Sends the body of every held container-wait response. */
+  releaseWaits(): void;
+  /** Makes `GET /exec/{id}/json` answers wait for `releaseExecLookups()`. */
+  holdExecLookups: boolean;
+  /** Exec lookups whose answer is withheld while `holdExecLookups` is true. */
+  readonly heldExecLookups: Array<() => void>;
+  /** Answers every held exec lookup. */
+  releaseExecLookups(): void;
+  /** The API version the daemon reports from `/_ping` and `/version`. */
+  apiVersion: string;
+  /** The status a container create answers with. */
+  createStatus: number;
+  /** Overrides a successful container create reply; `null` answers with the created container's JSON. */
+  createReply: {
+    readonly status: number;
+    readonly body: string;
+    /** Sends the headers and part of the body, then destroys the socket. */
+    readonly breaksOff?: boolean;
+  } | null;
+  /** The status a volume remove answers with. */
+  volumeRemoveStatus: number;
+  /** Extra bytes padding the `GET /volumes` reply body. */
+  volumeListPaddingBytes: number;
+  /** Makes an unversioned lookup at `path` answer `status` with `body` instead of its usual reply. */
+  failLookup(path: string, status: number, body: unknown): void;
+  addContainer(name: string, id: string): void;
+  hasContainer(id: string): boolean;
+  /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
+  addVolume(name: string): void;
+  close(): Promise<void>;
+}
+
+interface FakeContainer {
+  readonly id: string;
+  readonly name: string;
+}
+
+interface FakeExec {
+  readonly id: string;
+  readonly containerId: string;
+}
+
+export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
+
+export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
+  const containers = new Map<string, FakeContainer>();
+  const execs = new Map<string, FakeExec>();
+  const volumes = new Set<string>();
+  const failedLookups = new Map<string, { readonly status: number; readonly body: unknown }>();
+  const upgraded = new Set<Duplex>();
+  let closedUpgrades = 0;
+  let closedHeldWaits = 0;
+  const heldWaits: Array<() => void> = [];
+  const heldExecLookups: Array<() => void> = [];
+  const server = createServer((req, res) => {
+    void readText(req).then((body) =>
+      answer(daemon, containers, execs, volumes, failedLookups, req, res, body, () => {
+        closedHeldWaits += 1;
+      }),
+    );
+  });
+  const daemon: FakeDockerDaemon = {
+    socketPath: join(directory, "docker.sock"),
+    forwarded: [],
+    received: [],
+    upgrades: [],
+    upgradeReply: null,
+    get closedUpgrades() {
+      return closedUpgrades;
+    },
+    heldWaits,
+    get closedHeldWaits() {
+      return closedHeldWaits;
+    },
+    releaseWaits: () => {
+      for (const release of heldWaits.splice(0)) release();
+    },
+    holdExecLookups: false,
+    heldExecLookups,
+    releaseExecLookups: () => {
+      for (const release of heldExecLookups.splice(0)) release();
+    },
+    apiVersion: "1.56",
+    createStatus: 201,
+    createReply: null,
+    volumeRemoveStatus: 204,
+    volumeListPaddingBytes: 0,
+    failLookup: (path, status, body) => {
+      failedLookups.set(path, { status, body });
+    },
+    addContainer: (name, id) => {
+      containers.set(name, { id, name });
+      containers.set(id, { id, name });
+    },
+    hasContainer: (id) => containers.has(id),
+    addVolume: (name) => {
+      volumes.add(name);
+    },
+    close: async () => {
+      daemon.releaseWaits();
+      daemon.releaseExecLookups();
+      for (const socket of upgraded) socket.destroy();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+  server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    upgraded.add(socket);
+    daemon.upgrades.push({
+      method: req.method ?? "",
+      path: req.url ?? "",
+      headers: req.headers,
+      body: head.toString("utf8"),
+    });
+    socket.once("close", () => {
+      upgraded.delete(socket);
+      closedUpgrades += 1;
+    });
+    socket.on("end", () => socket.destroy());
+    if (daemon.upgradeReply !== null) {
+      const { status, body } = daemon.upgradeReply;
+      const text = JSON.stringify(body);
+      socket.end(
+        `HTTP/1.1 ${status} ${STATUS_CODES[status] ?? ""}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(text, "utf8")}\r\nConnection: close\r\n\r\n${text}`,
+      );
+      return;
+    }
+    socket.write(
+      "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
+    );
+    socket.on("data", (chunk: Buffer) => socket.write(chunk));
+  });
+  server.listen(daemon.socketPath);
+  await once(server, "listening");
+  return daemon;
+}
+
+/** Answers the few daemon routes the proxy tests use; `:ref` stands for the second path segment. */
+function answer(
+  daemon: FakeDockerDaemon,
+  containers: Map<string, FakeContainer>,
+  execs: Map<string, FakeExec>,
+  volumes: Set<string>,
+  failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
+  req: IncomingMessage,
+  res: ServerResponse,
+  body: string,
+  onWaitClosed: () => void,
+): void {
+  const url = new URL(req.url ?? "/", "http://docker");
+  const versioned = /^\/v\d+\.\d+(?=\/)/.exec(url.pathname);
+  daemon.received.push({
+    method: req.method ?? "",
+    path: url.pathname + url.search,
+    headers: req.headers,
+    body,
+  });
+  if (versioned !== null)
+    daemon.forwarded.push({
+      method: req.method ?? "",
+      path: url.pathname + url.search,
+      headers: req.headers,
+      body,
+    });
+  const path = versioned === null ? url.pathname : url.pathname.slice(versioned[0].length);
+  const failedLookup = versioned === null ? failedLookups.get(path) : undefined;
+  if (failedLookup !== undefined) return reply(res, failedLookup.status, failedLookup.body);
+  const [, first = "", reference = "", action = ""] = path.split("/");
+  const container = containers.get(decodeURIComponent(reference));
+  switch (
+    `${req.method} ${first}${reference === "" ? "" : "/:ref"}${action === "" ? "" : `/${action}`}`
+  ) {
+    case "GET _ping":
+    case "HEAD _ping":
+      return reply(res, 200, "OK", { "Api-Version": daemon.apiVersion, "Builder-Version": "2" });
+    case "GET version":
+      return reply(res, 200, {
+        ApiVersion: daemon.apiVersion,
+        MinAPIVersion: "1.24",
+        Version: "29.0.0",
+      });
+    case "GET containers/:ref": // GET /containers/json lists all containers
+      return reply(res, 200, [...new Set(containers.values())].map(listRow));
+    case "POST containers/:ref": // POST /containers/create
+      return createContainer(daemon, url, res);
+    case "GET containers/:ref/json":
+      return container === undefined
+        ? reply(res, 404, { message: "No such container" })
+        : reply(res, 200, { Id: container.id, Name: `/${container.name}` });
+    case "DELETE containers/:ref":
+      return removeContainer(containers, container, res);
+    case "POST containers/:ref/exec":
+      return createExec(execs, container, res);
+    case "GET exec/:ref/json": {
+      const exec = execs.get(decodeURIComponent(reference));
+      if (exec === undefined) return reply(res, 404, { message: "No such exec instance" });
+      const answerExec = (): void =>
+        reply(res, 200, { ID: exec.id, ContainerID: exec.containerId });
+      if (daemon.holdExecLookups) daemon.heldExecLookups.push(answerExec);
+      else answerExec();
+      return;
+    }
+    case "POST containers/:ref/wait":
+      return holdContainerWait(daemon, res, onWaitClosed);
+    case "GET networks/:ref":
+      return reference === "bridge" || reference === BRIDGE_NETWORK.Id
+        ? reply(res, 200, { ...BRIDGE_NETWORK, Containers: {} })
+        : reply(res, 404, { message: "network not found" });
+    case "DELETE networks/:ref":
+      return reply(res, 204, "");
+    case "GET volumes":
+      return reply(
+        res,
+        200,
+        daemon.volumeListPaddingBytes === 0
+          ? { Volumes: [] }
+          : { Volumes: [], Warning: "x".repeat(daemon.volumeListPaddingBytes) },
+      );
+    case "POST volumes/:ref":
+      return reference === "create"
+        ? createVolume(volumes, res, body)
+        : reply(res, 404, { message: "page not found" });
+    case "GET volumes/:ref": {
+      const name = decodeURIComponent(reference);
+      return volumes.has(name)
+        ? reply(res, 200, { Name: name, Driver: "local", Labels: {} })
+        : reply(res, 404, { message: "no such volume" });
+    }
+    case "DELETE volumes/:ref":
+      return reply(
+        res,
+        daemon.volumeRemoveStatus,
+        daemon.volumeRemoveStatus === 204 ? "" : { message: "volume is in use" },
+      );
+    default:
+      return reply(res, 404, { message: "page not found" });
+  }
+}
+
+function holdContainerWait(
+  daemon: FakeDockerDaemon,
+  res: ServerResponse,
+  onWaitClosed: () => void,
+): void {
+  res.writeHead(200, { "Content-Type": "application/json" });
+  res.flushHeaders();
+  res.once("close", () => {
+    if (!res.writableFinished) onWaitClosed();
+  });
+  daemon.heldWaits.push(() => res.end(JSON.stringify({ StatusCode: 0 })));
+}
+
+function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse): void {
+  if (daemon.createStatus !== 201)
+    return reply(res, daemon.createStatus, { message: "create failed" });
+  const id = randomBytes(32).toString("hex");
+  daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
+  if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
+  reply(res, 201, { Id: id, Warnings: [] });
+}
+
+function replyCreateOverride(
+  override: NonNullable<FakeDockerDaemon["createReply"]>,
+  res: ServerResponse,
+): void {
+  const body = Buffer.from(override.body, "utf8");
+  res.writeHead(override.status, {
+    "Content-Type": "application/json",
+    "Content-Length": String(body.length),
+  });
+  if (override.breaksOff !== true) {
+    res.end(body);
+    return;
+  }
+  res.write(body.subarray(0, Math.max(1, Math.floor(body.length / 2))), () =>
+    res.socket?.destroy(),
+  );
+}
+
+/** Creates a volume from the reviewed create body; Docker names an unnamed volume itself. */
+function createVolume(volumes: Set<string>, res: ServerResponse, body: string): void {
+  const request = requestBody(body);
+  const name =
+    typeof request["Name"] === "string" && request["Name"] !== ""
+      ? request["Name"]
+      : randomBytes(16).toString("hex");
+  volumes.add(name);
+  reply(res, 201, { Name: name, Labels: request["Labels"] ?? {} });
+}
+
+function requestBody(body: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function createExec(
+  execs: Map<string, FakeExec>,
+  container: FakeContainer | undefined,
+  res: ServerResponse,
+): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  const id = randomBytes(32).toString("hex");
+  execs.set(id, { id, containerId: container.id });
+  reply(res, 201, { Id: id });
+}
+
+function removeContainer(
+  containers: Map<string, FakeContainer>,
+  container: FakeContainer | undefined,
+  res: ServerResponse,
+): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  containers.delete(container.id);
+  containers.delete(container.name);
+  reply(res, 204, "");
+}
+
+function listRow(container: FakeContainer): Record<string, unknown> {
+  return {
+    Id: container.id,
+    Names: [`/${container.name}`],
+    Image: "alpine",
+    State: "running",
+    Status: "Up",
+    Ports: [],
+    Mounts: [{ Source: "/secret" }],
+  };
+}
+
+function reply(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  headers: Record<string, string> = {},
+): void {
+  const text = typeof body === "string" ? body : JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Content-Length": String(Buffer.byteLength(text)),
+    ...headers,
+  });
+  res.end(text);
+}
+
+async function readText(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of req) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+}

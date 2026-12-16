@@ -1,5 +1,11 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute, relative, sep } from "node:path";
+import { describeError } from "../error-description.ts";
+
+/**
+ * The validated canonical directory path value object, its directory roles, and directory
+ * containment checks.
+ */
 
 declare const directoryPathBrand: unique symbol;
 
@@ -67,9 +73,7 @@ export async function resolveDirectoryPath(
     );
   });
   if (!entry.isDirectory()) {
-    throw new Error(
-      `The ${directoryRole} "${directory}" is not a directory. Choose a directory.`,
-    );
+    throw new Error(`The ${directoryRole} "${directory}" is not a directory. Choose a directory.`);
   }
   return canonical as DirectoryPath;
 }
@@ -93,8 +97,4 @@ function isMissingPathError(error: unknown): boolean {
     return false;
   }
   return error.code === "ENOENT" || error.code === "ENOTDIR";
-}
-
-function describeError(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
