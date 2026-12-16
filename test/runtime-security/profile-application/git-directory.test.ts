@@ -119,7 +119,7 @@ async function assertDiscovery(
 }
 
 const discoversLinkedWorktree = (fixture: GitFixture): GitDirectories => ({
-  shape: "linked",
+  worktree: "linked",
   gitDirectory: fixture.directory,
   gitCommonDirectory: fixture.commonDirectory,
   sharedGitHistoryDirectories: [fixture.objectsDirectory, fixture.refsDirectory],
@@ -171,7 +171,7 @@ test("a git directory without a commondir file is discovered as its own git comm
     await mkdir(join(fixture.directory, "refs"), { recursive: true });
 
     assert.deepEqual(await resolveGitDirectories(fixture.scope), {
-      shape: "standalone",
+      worktree: "main",
       gitDirectory: fixture.directory,
     });
   });

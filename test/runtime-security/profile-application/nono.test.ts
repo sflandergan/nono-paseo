@@ -121,7 +121,7 @@ async function createLinkedGitDirectories(root: string): Promise<LinkedGitDirect
   );
   return {
     gitDirectories: {
-      shape: "linked",
+      worktree: "linked",
       gitDirectory,
       gitCommonDirectory,
       sharedGitHistoryDirectories: [objectsDirectory, refsDirectory],
@@ -413,7 +413,7 @@ test("a git directory without a commondir file launches with read access to it o
     const linked = await createLinkedGitDirectories(fixture.root);
 
     const launch = await launchWithGitDirectories(fixture, scope, {
-      shape: "standalone",
+      worktree: "main",
       gitDirectory: linked.gitDirectory,
     });
 
@@ -812,7 +812,7 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
     scope: directory as DirectoryPath,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: {
-      shape: "standalone",
+      worktree: "main",
       // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
       gitDirectory: directory,
     },
@@ -824,7 +824,7 @@ function assertUncheckedSharedGitHistoryDirectoryStringIsRejected(directory: str
     scope: directory as DirectoryPath,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: {
-      shape: "linked",
+      worktree: "linked",
       gitDirectory: directory as DirectoryPath,
       gitCommonDirectory: directory as DirectoryPath,
       // @ts-expect-error Raw shared git history directory strings must be validated with resolveDirectoryPath.

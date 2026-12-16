@@ -109,12 +109,18 @@ function buildNonoArguments(
 
 /**
  * Renders a worktree's git directories as launch grants in the fixed order git directory, git
- * common directory, then shared git history directories. In linked shape the git directory and
- * the shared git history directories are read-write and the git common directory is read-only,
- * so the sandbox can record shared git history but cannot write the shared git configuration in
- * the git common directory's root. In standalone shape the git directory holds its own shared
- * git configuration, so its single grant stays read-only. A directory inside the scope gets no
- * argument.
+ * common directory, then shared git history directories. A directory inside the scope gets no
+ * argument; the scope's read-write grant already covers it.
+ *
+ * For a linked worktree the git directory and the shared git history directories are read-write
+ * and the git common directory is read-only, so the sandbox can record shared git history but
+ * cannot write the shared git configuration that host git runs for every worktree.
+ *
+ * A main worktree reaches this only when its `.git` file names a git directory elsewhere, such
+ * as a submodule's `.git/modules/<name>` or a separate git directory. That git directory holds
+ * its own shared git configuration (`config`, `hooks/`) next to its history, so it cannot be
+ * split, and it may serve linked worktrees of its own. Its single grant therefore stays
+ * read-only and git writes there fail by design (issue #31 tracks revisiting this).
  */
 function gitDirectoryArguments(
   scope: DirectoryPath,
@@ -123,7 +129,7 @@ function gitDirectoryArguments(
   if (gitDirectories === undefined) {
     return [];
   }
-  if (gitDirectories.shape === "standalone") {
+  if (gitDirectories.worktree === "main") {
     return grantOutsideScope(scope, "--read", gitDirectories.gitDirectory);
   }
   return [

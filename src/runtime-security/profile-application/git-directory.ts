@@ -8,21 +8,23 @@ import { type DirectoryPath, type DirectoryRole, resolveDirectoryPath } from "./
  */
 
 /**
- * The git directories discovered for a worktree, by role. In linked shape a `commondir` file names
- * a git common directory distinct from the git directory, and `sharedGitHistoryDirectories` lists
- * which of its `objects`, `refs`, `logs`, and `reftable` subdirectories exist as real directories,
- * in that order. In standalone shape there is no `commondir` file and the git directory is its own
- * git common directory. Every path is canonical; discovery does not consider the workspace scope.
+ * The git directories discovered for a worktree, by role. A linked worktree's `commondir` file
+ * names a git common directory distinct from its git directory, and `sharedGitHistoryDirectories`
+ * lists which of that directory's `objects`, `refs`, `logs`, and `reftable` subdirectories exist as
+ * real directories, in that order. A main worktree whose `.git` file names a git directory
+ * elsewhere (a submodule or a separate git directory) has no `commondir` file; its git directory is
+ * its own git common directory. Every path is canonical; discovery does not consider the workspace
+ * scope.
  */
 export type GitDirectories =
   | {
-      readonly shape: "linked";
+      readonly worktree: "linked";
       readonly gitDirectory: DirectoryPath;
       readonly gitCommonDirectory: DirectoryPath;
       readonly sharedGitHistoryDirectories: readonly DirectoryPath[];
     }
   | {
-      readonly shape: "standalone";
+      readonly worktree: "main";
       readonly gitDirectory: DirectoryPath;
     };
 
@@ -75,7 +77,7 @@ async function discoverGitDirectories(
   if (!(await linksBack(gitDirectory, worktreeDirectory))) {
     return undefined;
   }
-  return resolveGitShape(gitDirectory);
+  return classifyWorktree(gitDirectory);
 }
 
 async function resolveGitDirectory(
@@ -110,11 +112,11 @@ async function linksBack(
   }
 }
 
-/** Classifies a linked-back git directory as linked or standalone, checking git's structure. */
-async function resolveGitShape(gitDirectory: DirectoryPath): Promise<GitDirectories | undefined> {
+/** Classifies a linked-back git directory as a linked or main worktree's, checking git's structure. */
+async function classifyWorktree(gitDirectory: DirectoryPath): Promise<GitDirectories | undefined> {
   if (!(await entryExists(gitDirectory, "commondir"))) {
     return (await hasFolders(gitDirectory, ["objects", "refs"]))
-      ? { shape: "standalone", gitDirectory }
+      ? { worktree: "main", gitDirectory }
       : undefined;
   }
   const pointer = await readFirstLine(gitDirectory, "commondir");
@@ -136,7 +138,7 @@ async function resolveGitShape(gitDirectory: DirectoryPath): Promise<GitDirector
     return undefined;
   }
   return {
-    shape: "linked",
+    worktree: "linked",
     gitDirectory,
     gitCommonDirectory,
     sharedGitHistoryDirectories: await resolveSharedGitHistoryDirectories(gitCommonDirectory),
@@ -169,6 +171,8 @@ async function resolveSharedGitHistoryDirectory(
     if (entry.isSymbolicLink() || !entry.isDirectory()) {
       return null;
     }
+    // Defense in depth: the git common directory is canonical and lstat rejected a symbolic
+    // link, so this only trips if a parent is swapped between the checks.
     if ((await realpath(candidate)) !== candidate) {
       return null;
     }
@@ -229,8 +233,8 @@ async function isPlainFile(directory: DirectoryPath, name: GitFileName): Promise
 
 /**
  * True for any entry, including a dangling symbolic link. Discovery uses it for `commondir`,
- * whose presence selects the linked shape: a dangling link must count as present so that
- * discovery finds nothing, instead of falling back to the shape without a `commondir` file.
+ * whose presence selects a linked worktree: a dangling link must count as present so that
+ * discovery finds nothing, instead of falling back to a main worktree.
  */
 async function entryExists(directory: DirectoryPath, name: GitFileName): Promise<boolean> {
   try {
