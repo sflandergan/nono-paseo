@@ -33,8 +33,11 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   its request and upgrade relays.
 - `src/runtime-security/docker-access/request-policy/` — the default-deny Docker request policy and
   its route and field policies.
-- `src/runtime-security/docker-access/agent-docker-objects.ts` — the agent Docker objects record
-  saved across openings.
+- `src/runtime-security/docker-access/agent-docker-objects.ts` — an agent's Docker objects and the
+  anonymous volume names it reserved.
+- `src/runtime-security/docker-access/agent-docker-objects-file.ts` — saves each agent's Docker
+  objects under `<PASEO_HOME>/nono-paseo/docker/agents/` so they survive openings and plugin
+  restarts.
 
 ## Non-obvious Decisions
 

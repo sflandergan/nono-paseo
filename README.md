@@ -116,15 +116,15 @@ file access nono enforces:
 
 - Works: image pull/list/inspect/tag/remove/load/save, legacy-builder `docker build` with a
   client-sent context, creating and operating containers the agent itself created, `docker exec`
-  into those containers, and networks and named volumes the agent created. Anonymous volumes become
-  generated agent volumes (`nono-paseo-<hash>-anon-<n>`).
-- Refused with a `nono-paseo:` error: host bind mounts of any kind (including the workspace —
-  files enter containers through the build context, `docker cp`, or archive uploads that the
-  sandboxed client reads under nono), `--privileged`, added capabilities, devices, host
-  namespaces (`--network host`, `--pid host`, …), exec into containers the agent did not create,
-  builds from a remote context or with `--network host`, prune/commit/export/push operations,
-  plugins, swarm/services/secrets, and BuildKit (`/session`, `/grpc`). A test suite that itself
-  bind-mounts a host directory into a container is therefore refused.
+  into those containers, copying files into and out of the agent's containers (`docker cp`), and
+  networks and named volumes the agent created. Anonymous volumes become generated agent volumes
+  (`nono-paseo-<hash>-anon-<n>`).
+- Refused with a `nono-paseo:` error: host bind mounts of any kind, including the workspace (files
+  reach containers through the build context or `docker cp`), `--privileged`, added capabilities,
+  devices, host namespaces (`--network host`, `--pid host`, …), exec into containers the agent did
+  not create, builds from a remote context or with `--network host`, prune/commit/export/push
+  operations, plugins, swarm/services/secrets, and BuildKit (`/session`, `/grpc`). A test suite that
+  itself bind-mounts a host directory into a container is therefore refused.
 
 Streaming and held responses (`docker logs`, `docker events`, `docker wait`, and `docker run`)
 are relayed as they arrive rather than buffered.
@@ -154,8 +154,11 @@ Limitations:
   Desktop also reaches services listening on the host's loopback interface; the image cache is
   shared between agents.
 
-Rollback: reverting the plugin version removes the Docker daemon proxy. Leftover agent Docker
-objects carry the `nono-paseo.agent` label and can be removed with
+### Removing the plugin
+
+Removing or downgrading the plugin stops the Docker daemon proxy, but containers, networks, and
+volumes agents created stay in Docker. Leftover agent Docker objects carry the `nono-paseo.agent`
+label and can be removed with
 `docker rm -f $(docker ps -aq --filter label=nono-paseo.agent)`,
 `docker network rm $(docker network ls -q --filter label=nono-paseo.agent)`, and
 `docker volume rm $(docker volume ls -q --filter label=nono-paseo.agent)`; generated anonymous
