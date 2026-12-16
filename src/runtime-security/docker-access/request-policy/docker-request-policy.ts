@@ -36,8 +36,8 @@ import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
 /**
  * The Docker request policy pipeline: match a request to a route policy, read its path, query, and
- * body, then judge it with the daemon's answers and the agent's Docker objects. Pure; the proxy
- * performs all I/O.
+ * body, then judge it with the daemon's API version, the daemon's answers, and the agent's Docker
+ * objects. Pure; the proxy performs all I/O.
  */
 
 /** Maximum byte size of a strict-JSON request body. */
@@ -59,31 +59,37 @@ export function createDockerRequestPolicy(policies: readonly DockerRoutePolicy[]
     request: {
       readonly query: URLSearchParams;
       readonly bodyText: string | null;
-      readonly daemonApiVersion: DockerApiVersion;
     },
   ) => DockerRequest | Deny;
   readonly judgeDockerRequest: (
     request: DockerRequest,
     agent: AgentDockerObjectsSnapshot,
     dockerObjects: ResolvedDockerObjects,
+    daemonApiVersion: DockerApiVersion,
   ) => DockerPolicyDecision;
 } {
   assertNoOverlappingRoutePolicies(policies);
   return {
     matchDockerRoute: (method, pathname) => matchRouteIn(policies, method, pathname),
     readDockerRequest: (matched, request) => readRequestIn(matched, request),
-    judgeDockerRequest: (request, agent, dockerObjects) =>
-      judgeRequestIn(request.routeMatch.policy, request, agent, dockerObjects),
+    judgeDockerRequest: (request, agent, dockerObjects, daemonApiVersion) =>
+      judgeRequestIn(request.routeMatch.policy, request, agent, dockerObjects, daemonApiVersion),
   };
 }
 
 /** Matches a method and pathname to a reviewed Docker route policy, or denies the request. */
 export const matchDockerRoute = defaultRequestPolicy.matchDockerRoute;
 
-/** Reads a matched request's query, body, and Docker object references, or denies it. */
+/**
+ * Reads a matched request's query, body, and Docker object references, or denies it; it needs
+ * nothing from the daemon, so invalid requests are refused even when the daemon is unreachable.
+ */
 export const readDockerRequest = defaultRequestPolicy.readDockerRequest;
 
-/** Judges a parsed request with the agent's Docker objects and the daemon's answers. */
+/**
+ * Judges a parsed request with the agent's Docker objects, the daemon's answers, and its API
+ * version; an unversioned request is forwarded at the daemon's version when it is older.
+ */
 export const judgeDockerRequest = defaultRequestPolicy.judgeDockerRequest;
 
 function matchRouteIn(
@@ -129,7 +135,6 @@ function readRequestIn(
   request: {
     readonly query: URLSearchParams;
     readonly bodyText: string | null;
-    readonly daemonApiVersion: DockerApiVersion;
   },
 ): DockerRequest | Deny {
   const unknown = firstUnknownQueryParameter(matched.policy.queryParameters, request.query);
@@ -146,9 +151,6 @@ function readRequestIn(
   ]);
   return {
     routeMatch: matched,
-    forwardVersion:
-      matched.version ??
-      olderDockerApiVersion(REVIEWED_DOCKER_API_VERSION, request.daemonApiVersion),
     query: new URLSearchParams(request.query),
     body,
     references,
@@ -160,6 +162,7 @@ function judgeRequestIn(
   request: DockerRequest,
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
+  daemonApiVersion: DockerApiVersion,
 ): DockerPolicyDecision {
   const unknown = firstUnknownReference(request.references, dockerObjects);
   if (unknown !== null) return deny(unknown, "not-found");
@@ -170,8 +173,13 @@ function judgeRequestIn(
     request.body !== null && policy.requestBody.kind === "json"
       ? forwardFields(policy.requestBody.fields, request.body, dockerObjects)
       : null;
+  // An unversioned request is forwarded at the daemon's API version when that is older than the
+  // Reviewed Docker API version; a versioned request keeps the version the client asked for.
+  const forwardVersion =
+    request.routeMatch.version ??
+    olderDockerApiVersion(REVIEWED_DOCKER_API_VERSION, daemonApiVersion);
   const forward: DockerRequestToForward = {
-    path: forwardPath(request.routeMatch, request.forwardVersion, dockerObjects),
+    path: forwardPath(request.routeMatch, forwardVersion, dockerObjects),
     query,
     body: body === null ? null : JSON.stringify(body),
   };

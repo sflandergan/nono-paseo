@@ -32,7 +32,7 @@ test("[ping] the reply caps a newer daemon's API version and advertises the lega
   const forwarded = headers(
     { "content-type": "text/plain", "api-version": "1.57", "builder-version": "2" },
     {
-      request: read({ path: "/_ping", daemonApiVersion }),
+      request: read({ path: "/_ping" }),
       dockerObjects: resolvedObjects(),
       daemonApiVersion,
       reservedVolumeNames: [],
@@ -50,7 +50,7 @@ test("[ping] the reply advertises an older daemon's API version", () => {
   const forwarded = headers(
     {},
     {
-      request: read({ path: "/_ping", daemonApiVersion }),
+      request: read({ path: "/_ping" }),
       dockerObjects: resolvedObjects(),
       daemonApiVersion,
       reservedVolumeNames: [],
@@ -66,12 +66,7 @@ test("[version] a daemon read is allowed at the Reviewed Docker API version", ()
 test("[version] a newer daemon's version reply is capped without changing the daemon's reply", () => {
   const daemonApiVersion = testApiVersion("1.57");
   const daemonBody = { ApiVersion: "1.57", Version: "29.0" };
-  const capped = replyBody(
-    "version",
-    daemonBody,
-    read({ path: "/version", daemonApiVersion }),
-    daemonApiVersion,
-  );
+  const capped = replyBody("version", daemonBody, read({ path: "/version" }), daemonApiVersion);
   assert.deepEqual(capped, { ApiVersion: "1.56", Version: "29.0" });
   assert.deepEqual(daemonBody, { ApiVersion: "1.57", Version: "29.0" });
 });
@@ -81,7 +76,7 @@ test("[version] an older daemon's version reply keeps its version", () => {
   const capped = replyBody(
     "version",
     { ApiVersion: "1.47" },
-    read({ path: "/version", daemonApiVersion }),
+    read({ path: "/version" }),
     daemonApiVersion,
   );
   assert.deepEqual(capped, { ApiVersion: "1.47" });
@@ -89,12 +84,7 @@ test("[version] an older daemon's version reply keeps its version", () => {
 
 test("[version] a version reply that is not an object is unchanged", () => {
   const daemonApiVersion = testApiVersion("1.57");
-  const unchanged = replyBody(
-    "version",
-    "pong",
-    read({ path: "/version", daemonApiVersion }),
-    daemonApiVersion,
-  );
+  const unchanged = replyBody("version", "pong", read({ path: "/version" }), daemonApiVersion);
   assert.equal(unchanged, "pong");
 });
 

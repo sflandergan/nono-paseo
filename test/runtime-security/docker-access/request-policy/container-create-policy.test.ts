@@ -70,7 +70,6 @@ function parseCreate(bodyText: string | null, options: CreateRequestOptions = {}
   const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(options.query ?? "name=work"),
     bodyText,
-    daemonApiVersion: testApiVersion("1.56"),
   });
   if (isDeny(dockerRequest)) assert.fail(JSON.stringify(dockerRequest));
   return dockerRequest;
@@ -86,11 +85,10 @@ function decideCreate(
   const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(options.query ?? "name=work"),
     bodyText,
-    daemonApiVersion: testApiVersion("1.56"),
   });
   return isDeny(dockerRequest)
     ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
+    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved, testApiVersion("1.56"));
 }
 
 function requiredVolumeName(name: string): VolumeName {
@@ -822,7 +820,12 @@ test("judging a create does not change the parsed request body", () => {
     }),
   );
   const before = structuredClone(request.body);
-  const decision = policy.judgeDockerRequest(request, snapshot(), resolvedObjects());
+  const decision = policy.judgeDockerRequest(
+    request,
+    snapshot(),
+    resolvedObjects(),
+    testApiVersion("1.56"),
+  );
   assert.equal(decision.decision, "allow", JSON.stringify(decision));
   assert.deepEqual(request.body, before);
 });

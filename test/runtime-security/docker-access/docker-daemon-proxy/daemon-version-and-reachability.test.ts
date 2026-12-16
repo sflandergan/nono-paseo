@@ -53,6 +53,22 @@ test("an unreachable Docker daemon is answered with a 502 naming the failure rea
   assert.match(message, /ENOENT|ECONNREFUSED/);
 });
 
+test("a malformed request body is rejected with malformed status even when the Docker daemon is unreachable", async (t) => {
+  const fixture = await startFixture(t);
+  await fixture.daemon.close();
+  const reply = await send(fixture, "POST", "/v1.56/containers/create", '{"Image":');
+  assert.equal(reply.status, 400);
+  assert.equal(messageOf(reply), "nono-paseo: malformed JSON request body");
+});
+
+test("an unknown query parameter is rejected with forbidden status even when the Docker daemon is unreachable", async (t) => {
+  const fixture = await startFixture(t);
+  await fixture.daemon.close();
+  const reply = await send(fixture, "GET", "/v1.56/containers/json?unlisted=1");
+  assert.equal(reply.status, 403);
+  assert.equal(messageOf(reply), 'nono-paseo: unknown parameter "unlisted" is not allowed');
+});
+
 test("the advertised API version never exceeds the Reviewed Docker API version and only the legacy builder is offered", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.apiVersion = "1.99";

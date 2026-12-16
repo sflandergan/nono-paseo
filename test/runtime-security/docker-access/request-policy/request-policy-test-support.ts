@@ -238,18 +238,21 @@ export interface RequestOptions {
   readonly path: string;
   readonly query?: string;
   readonly bodyText?: string | null;
+}
+
+export interface DecideOptions extends RequestOptions {
+  /** The daemon's API version used to judge the request; defaults to the test version 1.56. */
   readonly daemonApiVersion?: DockerApiVersion;
 }
 
 /**
  * The request-policy pipeline over one route-policy registry: `read` fails the test on a denial,
- * `decide` returns it, and the reply helpers invoke a route's response handling. `daemonApiVersion`
- * defaults to the test version 1.56.
+ * `decide` returns it, and the reply helpers invoke a route's response handling.
  */
 export function requestPolicyFor(policies: readonly DockerRoutePolicy[]): {
   readonly read: (request: RequestOptions) => DockerRequest;
   readonly decide: (
-    request: RequestOptions,
+    request: DecideOptions,
     resolved?: ResolvedDockerObjects,
   ) => DockerPolicyDecision;
   readonly routePolicy: (name: string) => DockerRoutePolicy;
@@ -293,13 +296,17 @@ function readRequestOrFail(
 
 function decideRequest(
   policy: ReturnType<typeof createDockerRequestPolicy>,
-  request: RequestOptions,
+  request: DecideOptions,
   resolved: ResolvedDockerObjects,
 ): DockerPolicyDecision {
   const dockerRequest = matchAndReadRequest(policy, request);
-  return isDeny(dockerRequest)
-    ? dockerRequest
-    : policy.judgeDockerRequest(dockerRequest, snapshot(), resolved);
+  if (isDeny(dockerRequest)) return dockerRequest;
+  return policy.judgeDockerRequest(
+    dockerRequest,
+    snapshot(),
+    resolved,
+    request.daemonApiVersion ?? testApiVersion("1.56"),
+  );
 }
 
 function matchAndReadRequest(
@@ -311,7 +318,6 @@ function matchAndReadRequest(
   return policy.readDockerRequest(matched, {
     query: new URLSearchParams(request.query ?? ""),
     bodyText: request.bodyText ?? null,
-    daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
   });
 }
 

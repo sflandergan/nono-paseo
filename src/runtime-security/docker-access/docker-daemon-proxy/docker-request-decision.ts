@@ -15,7 +15,7 @@ import type { VolumeName } from "../volume-name.ts";
 import { deniedReply, unreachableReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
 
 /**
- * Decides what the Docker daemon proxy does with one matched Docker request: reads it with the
+ * Decides what the Docker daemon proxy does with one matched Docker request: reads it, looks up the
  * daemon's API version, resolves its references, judges it, and reserves anonymous volume names.
  * Derives the daemon target path and body text for an allowed request.
  */
@@ -41,8 +41,10 @@ export interface ForwardedDockerRequest {
 }
 
 /**
- * Reads the daemon version, then reads, resolves, and judges the request; an allowed request is
- * returned with its anonymous volume names reserved, and anything else is the proxy's error reply.
+ * Reads the request before contacting the daemon, so an invalid request is refused on its own
+ * merits; then reads the daemon version, resolves references, and judges the request. An allowed
+ * request is returned with its anonymous volume names reserved, and anything else is the proxy's
+ * error reply.
  */
 export async function decideRequest(
   matched: DockerRouteMatch,
@@ -50,18 +52,23 @@ export async function decideRequest(
   bodyText: string | null,
   context: DockerProxyContext,
 ): Promise<ForwardedDockerRequest | ProxyErrorReply> {
+  const request = readDockerRequest(matched, { query, bodyText });
+  if (isDeny(request)) return deniedReply(request);
   const versionLookup = await daemonApiVersionOf(context);
   if (versionLookup.version === null) {
     return unreachableReply(context.daemon.socketPath, context.logger, versionLookup.reason);
   }
   const daemonApiVersion = versionLookup.version;
-  const request = readDockerRequest(matched, { query, bodyText, daemonApiVersion });
-  if (isDeny(request)) return deniedReply(request);
   const resolution = await resolveDockerObjectReferences(context.daemon, request.references);
   if (!resolution.reachable) {
     return unreachableReply(context.daemon.socketPath, context.logger, resolution.reason);
   }
-  const judged = judgeDockerRequest(request, context.objects.snapshot(), resolution.resolved);
+  const judged = judgeDockerRequest(
+    request,
+    context.objects.snapshot(),
+    resolution.resolved,
+    daemonApiVersion,
+  );
   if (isDeny(judged)) return deniedReply(judged);
   const completed = reserveAnonymousVolumeNames(judged, context.objects);
   return {

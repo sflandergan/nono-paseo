@@ -25,7 +25,7 @@ import type { ResolvedDockerObjects } from "../../../../src/runtime-security/doc
 import {
   AGENT_CONTAINER_ID,
   AGENT_NETWORK_ID,
-  type RequestOptions,
+  type DecideOptions,
   UNKNOWN_EXEC_ID,
   assertAllowsForwarding,
   assertDenies,
@@ -45,7 +45,7 @@ interface PipelineResult {
 
 function runPipeline(
   policies: readonly DockerRoutePolicy[],
-  request: RequestOptions,
+  request: DecideOptions,
   agent: AgentDockerObjectsSnapshot = snapshot(),
   resolved: ResolvedDockerObjects = resolvedObjects(),
 ): PipelineResult {
@@ -55,19 +55,23 @@ function runPipeline(
   const dockerRequest = policy.readDockerRequest(matched, {
     query: new URLSearchParams(request.query ?? ""),
     bodyText: request.bodyText ?? null,
-    daemonApiVersion: request.daemonApiVersion ?? testApiVersion("1.56"),
   });
   if (isDeny(dockerRequest)) return { decision: dockerRequest, request: null, bodyBefore: null };
   const bodyBefore = dockerRequest.body === null ? null : structuredClone(dockerRequest.body);
   return {
-    decision: policy.judgeDockerRequest(dockerRequest, agent, resolved),
+    decision: policy.judgeDockerRequest(
+      dockerRequest,
+      agent,
+      resolved,
+      request.daemonApiVersion ?? testApiVersion("1.56"),
+    ),
     request: dockerRequest,
     bodyBefore,
   };
 }
 
 function decide(
-  request: RequestOptions,
+  request: DecideOptions,
   policies: readonly DockerRoutePolicy[],
   agent: AgentDockerObjectsSnapshot = snapshot(),
   resolved: ResolvedDockerObjects = resolvedObjects(),

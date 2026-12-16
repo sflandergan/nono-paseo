@@ -125,11 +125,10 @@ function decideClientRequest(clientRequest: ClientRequest): DockerPolicyDecision
   const request = policy.readDockerRequest(matched, {
     query: url.searchParams,
     bodyText: clientRequest.body,
-    daemonApiVersion: testApiVersion("1.56"),
   });
   if (isDeny(request)) assert.fail(JSON.stringify(request));
   return completeAnonymousVolumes(
-    policy.judgeDockerRequest(request, snapshot(), resolvedObjects()),
+    policy.judgeDockerRequest(request, snapshot(), resolvedObjects(), testApiVersion("1.56")),
   );
 }
 

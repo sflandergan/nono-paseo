@@ -96,11 +96,9 @@ export interface DockerRouteMatch {
   readonly target: TargetDockerObject | null;
 }
 
-/** A request after the first policy stage: matched route, forward version, query, body, and references. */
+/** A request after the first policy stage: matched route, query, body, and references. */
 export interface DockerRequest {
   readonly routeMatch: DockerRouteMatch;
-  /** The API version the request is forwarded at. */
-  readonly forwardVersion: DockerApiVersion;
   readonly query: URLSearchParams;
   /** The strictly parsed JSON body, or `null` when the route has none. */
   readonly body: Record<string, unknown> | null;
