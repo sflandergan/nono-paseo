@@ -16,4 +16,4 @@ loaded authorities do not document; do not infer or fabricate the decision.
 
 ## Area Docs
 
-<!-- Add project-specific area docs here. -->
+- `docs/CI.md` when the work touches `.github/` workflows or CI behavior
