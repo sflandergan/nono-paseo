@@ -74,10 +74,17 @@ The per-agent mediator, outside the sandbox, through which all of an agent's Doc
 _Avoid_: Docker proxy, socket proxy, Docker gateway
 
 **Agent Docker object**:
-A container, network, or volume created through an agent's Docker daemon proxy, belonging to that
-agent across openings until it is archived; an exec instance belongs to whoever owns its container.
+A container, network, or volume created through an agent's Docker daemon proxy or by the plugin on
+the agent's behalf, belonging to that agent across openings until it is archived; an exec instance
+belongs to whoever owns its container.
 The host-side set of an agent's Docker objects, never labels, decides what the agent may reach.
 _Avoid_: Owned object, agent Docker resource, Docker ownership, labelled container
+
+**Docker builder**:
+A BuildKit daemon that runs an agent's image builds. Each agent has its own Docker builder, running
+in a container the plugin creates on the agent's behalf, which is one of the agent's Agent Docker
+objects.
+_Avoid_: Builder, buildx container, BuildKit container, agent builder
 
 **Docker request policy**:
 The default-deny rules by which an agent's Docker daemon proxy judges each Docker request.
