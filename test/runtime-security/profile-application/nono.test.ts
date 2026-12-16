@@ -16,6 +16,7 @@ import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import type { GitDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
 
@@ -91,16 +92,59 @@ async function createOpenCodeRuntimeDirectory(root: string): Promise<DirectoryPa
   return resolveDirectoryPath(openCodeRuntimeDirectory, "OpenCode runtime directory");
 }
 
-async function createGitReadDirectories(root: string): Promise<readonly DirectoryPath[]> {
-  const gitDirectory = join(root, "main repo $draft; & cache", ".git", "worktrees", "agent");
-  const gitCommonDirectory = join(root, "main repo $draft; & cache", ".git");
-  await mkdir(gitDirectory, { recursive: true });
-  await mkdir(join(gitCommonDirectory, "objects"), { recursive: true });
-  await mkdir(join(gitCommonDirectory, "refs"), { recursive: true });
-  return [
-    await resolveDirectoryPath(gitDirectory, "git directory"),
-    await resolveDirectoryPath(gitCommonDirectory, "git common directory"),
-  ];
+interface LinkedGitDirectoriesFixture {
+  readonly gitDirectories: GitDirectories;
+  readonly gitDirectory: DirectoryPath;
+  readonly gitCommonDirectory: DirectoryPath;
+  readonly objectsDirectory: DirectoryPath;
+  readonly refsDirectory: DirectoryPath;
+}
+
+async function createLinkedGitDirectories(root: string): Promise<LinkedGitDirectoriesFixture> {
+  const gitCommonDirectoryPath = join(root, "main repo $draft; & cache", ".git");
+  const gitDirectoryPath = join(gitCommonDirectoryPath, "worktrees", "agent");
+  await mkdir(gitDirectoryPath, { recursive: true });
+  await mkdir(join(gitCommonDirectoryPath, "objects"), { recursive: true });
+  await mkdir(join(gitCommonDirectoryPath, "refs"), { recursive: true });
+  const gitDirectory = await resolveDirectoryPath(gitDirectoryPath, "git directory");
+  const gitCommonDirectory = await resolveDirectoryPath(
+    gitCommonDirectoryPath,
+    "git common directory",
+  );
+  const objectsDirectory = await resolveDirectoryPath(
+    join(gitCommonDirectoryPath, "objects"),
+    "shared git history directory",
+  );
+  const refsDirectory = await resolveDirectoryPath(
+    join(gitCommonDirectoryPath, "refs"),
+    "shared git history directory",
+  );
+  return {
+    gitDirectories: {
+      shape: "linked",
+      gitDirectory,
+      gitCommonDirectory,
+      sharedGitHistoryDirectories: [objectsDirectory, refsDirectory],
+    },
+    gitDirectory,
+    gitCommonDirectory,
+    objectsDirectory,
+    refsDirectory,
+  };
+}
+
+function launchWithGitDirectories(
+  fixture: NonoFixture,
+  scope: DirectoryPath,
+  gitDirectories: GitDirectories,
+) {
+  return withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+    buildNonoLaunchCommand({
+      scope,
+      openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+      gitDirectories,
+    }),
+  );
 }
 
 async function readArgumentLog(path: string): Promise<string[]> {
@@ -234,9 +278,8 @@ function buildExpectedLaunchVector(
   executable: string,
   scope: DirectoryPath,
   openCodeRuntimeDirectory: DirectoryPath,
-  gitReadDirectories: readonly DirectoryPath[] = [],
+  gitArguments: readonly string[] = [],
 ): readonly string[] {
-  const gitReads = gitReadDirectories.flatMap((directory) => ["--read", directory]);
   return [
     executable,
     "run",
@@ -251,7 +294,7 @@ function buildExpectedLaunchVector(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
-    ...gitReads,
+    ...gitArguments,
     "--",
   ];
 }
@@ -327,21 +370,15 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
   }
 });
 
-test("a linked worktree launch grants its git directories read-only", async () => {
+test("a linked worktree launch grants write access to its git directory and shared git history and read access to its git common directory", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scopeDirectory = join(fixture.root, "workspace");
     await mkdir(scopeDirectory, { recursive: true });
     const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
-    const gitReadDirectories = await createGitReadDirectories(fixture.root);
+    const linked = await createLinkedGitDirectories(fixture.root);
 
-    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-      buildNonoLaunchCommand({
-        scope,
-        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitReadDirectories,
-      }),
-    );
+    const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
 
     assert.deepEqual(
       launch,
@@ -349,19 +386,99 @@ test("a linked worktree launch grants its git directories read-only", async () =
         await realpath(fixture.executable),
         scope,
         fixture.openCodeRuntimeDirectory,
-        gitReadDirectories,
+        [
+          "--allow",
+          linked.gitDirectory,
+          "--read",
+          linked.gitCommonDirectory,
+          "--allow",
+          linked.objectsDirectory,
+          "--allow",
+          linked.refsDirectory,
+        ],
       ),
     );
-    assert.deepEqual(grantedDirectories(launch), [
-      scope,
-      "/tmp",
-      fixture.openCodeRuntimeDirectory,
-      ...gitReadDirectories,
-    ]);
-    for (const directory of gitReadDirectories) {
-      assert.equal(launch[launch.indexOf(directory) - 1], "--read");
-    }
     assert.equal(launch.includes("--write"), false);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a git directory without a commondir file launches with read access to it only", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scopeDirectory = join(fixture.root, "workspace");
+    await mkdir(scopeDirectory, { recursive: true });
+    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
+    const linked = await createLinkedGitDirectories(fixture.root);
+
+    const launch = await launchWithGitDirectories(fixture, scope, {
+      shape: "standalone",
+      gitDirectory: linked.gitDirectory,
+    });
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+        ["--read", linked.gitDirectory],
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("git directories inside the workspace launch without git grants", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+    const linked = await createLinkedGitDirectories(fixture.root);
+
+    const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a git directory inside the workspace still launches with bounded git common directory access", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const linked = await createLinkedGitDirectories(fixture.root);
+    const scope = await resolveDirectoryPath(
+      join(linked.gitCommonDirectory, "worktrees"),
+      "agent working directory",
+    );
+
+    const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+        [
+          "--read",
+          linked.gitCommonDirectory,
+          "--allow",
+          linked.objectsDirectory,
+          "--allow",
+          linked.refsDirectory,
+        ],
+      ),
+    );
   } finally {
     await fixture.cleanup();
   }
@@ -376,7 +493,6 @@ test("a workspace without git directories keeps the launch vector unchanged", as
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitReadDirectories: [],
       }),
     );
 
@@ -691,11 +807,28 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
   });
 }
 
-function assertUncheckedGitReadDirectoryStringIsRejected(directory: string): void {
+function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     scope: directory as DirectoryPath,
     openCodeRuntimeDirectory: directory as DirectoryPath,
-    // @ts-expect-error Raw git read directory strings must be validated with resolveDirectoryPath.
-    gitReadDirectories: [directory],
+    gitDirectories: {
+      shape: "standalone",
+      // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
+      gitDirectory: directory,
+    },
+  });
+}
+
+function assertUncheckedSharedGitHistoryDirectoryStringIsRejected(directory: string): void {
+  void buildNonoLaunchCommand({
+    scope: directory as DirectoryPath,
+    openCodeRuntimeDirectory: directory as DirectoryPath,
+    gitDirectories: {
+      shape: "linked",
+      gitDirectory: directory as DirectoryPath,
+      gitCommonDirectory: directory as DirectoryPath,
+      // @ts-expect-error Raw shared git history directory strings must be validated with resolveDirectoryPath.
+      sharedGitHistoryDirectories: [directory],
+    },
   });
 }

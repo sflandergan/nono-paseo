@@ -25,7 +25,8 @@ export type DirectoryRole =
   | "Paseo home directory"
   | "OpenCode runtime directory"
   | "git directory"
-  | "git common directory";
+  | "git common directory"
+  | "shared git history directory";
 
 /** A candidate directory tested for containment within a scope directory. */
 export interface DirectoryContainment {

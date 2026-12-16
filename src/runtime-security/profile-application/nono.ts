@@ -3,7 +3,8 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
-import type { DirectoryPath } from "./directory-path.ts";
+import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
+import type { GitDirectories } from "./git-directory.ts";
 
 /**
  * Builds the nono launch command for an OpenCode agent: locates nono, ensures its official
@@ -17,10 +18,10 @@ export interface BuildNonoLaunchCommandInput {
   /** Paseo's OpenCode runtime directory, which receives read access only. */
   readonly openCodeRuntimeDirectory: DirectoryPath;
   /**
-   * Git directories outside the scope, which receive read access only. Omitted or empty means
-   * no git grants, producing exactly the vector without them.
+   * The worktree's discovered git directories. Each one outside the scope gains a launch grant;
+   * omitted means no git grants, producing exactly the vector without them.
    */
-  readonly gitReadDirectories?: readonly DirectoryPath[];
+  readonly gitDirectories?: GitDirectories;
   /**
    * The per-agent Docker daemon proxy socket path. When present, the launch gains a connect-only
    * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
@@ -50,7 +51,7 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, plus a read-only grant for each git directory and, when one is
+ * each as one literal argument, plus bounded grants for the git directories outside the scope and, when one is
  * supplied, a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded
  * by the Paseo hook budget.
  */
@@ -82,7 +83,7 @@ function buildNonoArguments(
   {
     scope,
     openCodeRuntimeDirectory,
-    gitReadDirectories = [],
+    gitDirectories,
     dockerProxySocketPath,
   }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
@@ -100,10 +101,46 @@ function buildNonoArguments(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
-    ...gitReadDirectories.flatMap((directory) => ["--read", directory]),
+    ...gitDirectoryArguments(scope, gitDirectories),
     ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
   ];
+}
+
+/**
+ * Renders a worktree's git directories as launch grants in the fixed order git directory, git
+ * common directory, then shared git history directories. In linked shape the git directory and
+ * the shared git history directories are read-write and the git common directory is read-only,
+ * so the sandbox can record shared git history but cannot write the shared git configuration in
+ * the git common directory's root. In standalone shape the git directory holds its own shared
+ * git configuration, so its single grant stays read-only. A directory inside the scope gets no
+ * argument.
+ */
+function gitDirectoryArguments(
+  scope: DirectoryPath,
+  gitDirectories: GitDirectories | undefined,
+): readonly string[] {
+  if (gitDirectories === undefined) {
+    return [];
+  }
+  if (gitDirectories.shape === "standalone") {
+    return grantOutsideScope(scope, "--read", gitDirectories.gitDirectory);
+  }
+  return [
+    ...grantOutsideScope(scope, "--allow", gitDirectories.gitDirectory),
+    ...grantOutsideScope(scope, "--read", gitDirectories.gitCommonDirectory),
+    ...gitDirectories.sharedGitHistoryDirectories.flatMap((directory) =>
+      grantOutsideScope(scope, "--allow", directory),
+    ),
+  ];
+}
+
+function grantOutsideScope(
+  scope: DirectoryPath,
+  flag: "--allow" | "--read",
+  directory: DirectoryPath,
+): readonly string[] {
+  return isWithinDirectory({ scope, candidate: directory }) ? [] : [flag, directory];
 }
 
 async function findNonoExecutable(): Promise<string> {

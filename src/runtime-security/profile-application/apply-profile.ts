@@ -2,7 +2,7 @@ import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plug
 import { isSupportedProvider } from "../supported-provider.ts";
 import type { UnixSocketPath } from "../docker-access/unix-socket-path.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
-import { resolveGitReadDirectories } from "./git-directory.ts";
+import { resolveGitDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
@@ -28,10 +28,12 @@ export interface ApplyProfileOptions {
  * Only openings of a supported provider are changed. The workspace attached to the request
  * supplies the filesystem scope, or the requested directory does when the agent has no
  * workspace. The OpenCode runtime directory is resolved beneath the trusted Paseo home directory
- * and added as a read-only launch grant. A linked worktree's git directory and git common
- * directory are added as read-only grants when discovery finds them outside that scope, so
- * read-only git works in the sandbox; failed discovery adds nothing and never refuses the
- * opening. A missing workspace, an inconsistent Paseo home path, a Paseo home without an
+ * and added as a read-only launch grant. A linked worktree's git directory and shared git history
+ * directories are added as read-write grants and its git common directory as a read-only grant
+ * when discovery finds them outside that scope, so local git writes work in the sandbox without
+ * write access to the shared git configuration; a git directory without a `commondir` file keeps
+ * a single read-only grant. Failed discovery adds nothing and never refuses the opening. A
+ * missing workspace, an inconsistent Paseo home path, a Paseo home without an
  * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. When a
  * Docker daemon proxy socket is supplied for this agent, the launch also gains a connect-only
  * grant for that socket and the matching `DOCKER_HOST` environment; without one, the launch is
@@ -51,13 +53,13 @@ export async function applyProfile(
   const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
-  const gitReadDirectories = await resolveGitReadDirectories(scope);
+  const gitDirectories = await resolveGitDirectories(scope);
   const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
   const launch = await buildNonoLaunchCommand(
     {
       scope,
       openCodeRuntimeDirectory,
-      gitReadDirectories,
+      gitDirectories,
       dockerProxySocketPath: dockerDaemonProxySocket,
     },
     { signal: context.signal },

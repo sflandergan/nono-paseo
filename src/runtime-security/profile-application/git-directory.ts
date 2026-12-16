@@ -1,38 +1,56 @@
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import {
-  type DirectoryPath,
-  type DirectoryRole,
-  isWithinDirectory,
-  resolveDirectoryPath,
-} from "./directory-path.ts";
+import { type DirectoryPath, type DirectoryRole, resolveDirectoryPath } from "./directory-path.ts";
 
 /**
- * Discovers the git directory and git common directory that a linked worktree needs read-only
- * access to.
+ * Discovers a worktree's git directory, its git common directory, and the git common directory's
+ * subdirectories that hold shared git history.
  */
 
 /**
- * Resolves the git directories a linked worktree needs read-only access to.
+ * The git directories discovered for a worktree, by role. In linked shape a `commondir` file names
+ * a git common directory distinct from the git directory, and `sharedGitHistoryDirectories` lists
+ * which of its `objects`, `refs`, `logs`, and `reftable` subdirectories exist as real directories,
+ * in that order. In standalone shape there is no `commondir` file and the git directory is its own
+ * git common directory. Every path is canonical; discovery does not consider the workspace scope.
+ */
+export type GitDirectories =
+  | {
+      readonly shape: "linked";
+      readonly gitDirectory: DirectoryPath;
+      readonly gitCommonDirectory: DirectoryPath;
+      readonly sharedGitHistoryDirectories: readonly DirectoryPath[];
+    }
+  | {
+      readonly shape: "standalone";
+      readonly gitDirectory: DirectoryPath;
+    };
+
+const SHARED_GIT_HISTORY_FOLDER_NAMES = ["objects", "refs", "logs", "reftable"] as const;
+
+/**
+ * Resolves the git directories of the worktree at `worktreeDirectory`.
  *
  * The worktree's `.git` file is repository-controlled input, and the sandboxed agent can write it,
- * so it is not trusted on its own. A directory is returned only when `.git` is a plain file (not a
- * symbolic link), the git directory it names links back to the worktree, and both directories have
- * the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git common
- * directory; the git directory directly under the common directory's `worktrees/` folder, or the
- * git directory itself holding `objects/` and `refs/` when there is no `commondir` file. Any
- * malformed or missing input, failed check, or IO error yields no directories instead of an error.
- * Returned directories are canonical, unique, in git-directory then git-common-directory order, and
- * outside `worktreeDirectory`; a directory already inside it is omitted.
+ * so it is not trusted on its own. Directories are returned only when `.git` is a plain file (not
+ * a symbolic link), the git directory it names links back to the worktree, and both directories
+ * have the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git
+ * common directory; the git directory directly under the common directory's `worktrees/` folder,
+ * or the git directory itself holding `objects/` and `refs/` when there is no `commondir` file. A
+ * shared git history directory is listed only when it is a real directory (not a symbolic link)
+ * whose canonical path is itself under the git common directory; any other one is left out without
+ * affecting the rest. Any other malformed or missing input, failed check, or IO error yields
+ * `undefined` instead of an error: doubt resolves to no git directories and never refuses the
+ * opening.
  */
-export async function resolveGitReadDirectories(
+export async function resolveGitDirectories(
   worktreeDirectory: DirectoryPath,
-): Promise<readonly DirectoryPath[]> {
+): Promise<GitDirectories | undefined> {
   try {
-    return await discoverGitReadDirectories(worktreeDirectory);
+    return await discoverGitDirectories(worktreeDirectory);
   } catch {
-    // Discovery problems are never launch failures: doubt resolves to no grant.
-    return [];
+    // Discovery problems are never launch failures: doubt resolves to no git directories.
+    return undefined;
   }
 }
 
@@ -42,24 +60,22 @@ type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
 /** Folders that discovery checks inside a git directory or git common directory. */
 type GitFolderName = "objects" | "refs" | "worktrees";
 
-async function discoverGitReadDirectories(
+type SharedGitHistoryFolderName = (typeof SHARED_GIT_HISTORY_FOLDER_NAMES)[number];
+
+async function discoverGitDirectories(
   worktreeDirectory: DirectoryPath,
-): Promise<readonly DirectoryPath[]> {
+): Promise<GitDirectories | undefined> {
   const gitDirectory = await resolveGitDirectory(worktreeDirectory);
   if (gitDirectory === null) {
-    return [];
+    return undefined;
   }
   if (!(await isPlainFile(gitDirectory, "HEAD"))) {
-    return [];
+    return undefined;
   }
   if (!(await linksBack(gitDirectory, worktreeDirectory))) {
-    return [];
+    return undefined;
   }
-  const gitCommonDirectory = await resolveGitCommonDirectory(gitDirectory);
-  if (gitCommonDirectory === null) {
-    return [];
-  }
-  return distinctOutside(worktreeDirectory, [gitDirectory, gitCommonDirectory]);
+  return resolveGitShape(gitDirectory);
 }
 
 async function resolveGitDirectory(
@@ -94,15 +110,16 @@ async function linksBack(
   }
 }
 
-async function resolveGitCommonDirectory(
-  gitDirectory: DirectoryPath,
-): Promise<DirectoryPath | null> {
+/** Classifies a linked-back git directory as linked or standalone, checking git's structure. */
+async function resolveGitShape(gitDirectory: DirectoryPath): Promise<GitDirectories | undefined> {
   if (!(await entryExists(gitDirectory, "commondir"))) {
-    return (await hasFolders(gitDirectory, ["objects", "refs"])) ? gitDirectory : null;
+    return (await hasFolders(gitDirectory, ["objects", "refs"]))
+      ? { shape: "standalone", gitDirectory }
+      : undefined;
   }
   const pointer = await readFirstLine(gitDirectory, "commondir");
   if (pointer === null) {
-    return null;
+    return undefined;
   }
   const gitCommonDirectory = await resolvePointedDirectory(
     gitDirectory,
@@ -110,12 +127,55 @@ async function resolveGitCommonDirectory(
     "git common directory",
   );
   if (gitCommonDirectory === null) {
-    return null;
+    return undefined;
   }
   if (dirname(gitDirectory) !== folderIn(gitCommonDirectory, "worktrees")) {
+    return undefined;
+  }
+  if (!(await hasFolders(gitCommonDirectory, ["objects", "refs"]))) {
+    return undefined;
+  }
+  return {
+    shape: "linked",
+    gitDirectory,
+    gitCommonDirectory,
+    sharedGitHistoryDirectories: await resolveSharedGitHistoryDirectories(gitCommonDirectory),
+  };
+}
+
+/** The git common directory's existing shared git history directories, in fixed folder order. */
+async function resolveSharedGitHistoryDirectories(
+  gitCommonDirectory: DirectoryPath,
+): Promise<readonly DirectoryPath[]> {
+  const candidates = await Promise.all(
+    SHARED_GIT_HISTORY_FOLDER_NAMES.map((name) =>
+      resolveSharedGitHistoryDirectory(gitCommonDirectory, name),
+    ),
+  );
+  return candidates.filter((directory): directory is DirectoryPath => directory !== null);
+}
+
+/**
+ * One shared git history directory, or `null` when it is missing, not a directory, a symbolic
+ * link, or canonicalizes anywhere other than itself under the git common directory.
+ */
+async function resolveSharedGitHistoryDirectory(
+  gitCommonDirectory: DirectoryPath,
+  name: SharedGitHistoryFolderName,
+): Promise<DirectoryPath | null> {
+  const candidate = join(gitCommonDirectory, name);
+  try {
+    const entry = await lstat(candidate);
+    if (entry.isSymbolicLink() || !entry.isDirectory()) {
+      return null;
+    }
+    if ((await realpath(candidate)) !== candidate) {
+      return null;
+    }
+    return await resolveDirectoryPath(candidate, "shared git history directory");
+  } catch {
     return null;
   }
-  return (await hasFolders(gitCommonDirectory, ["objects", "refs"])) ? gitCommonDirectory : null;
 }
 
 /** Resolves untrusted pointer text, relative to `base` when not absolute, to an existing directory. */
@@ -150,28 +210,6 @@ async function readFirstLine(directory: DirectoryPath, name: GitFileName): Promi
   return firstLine.endsWith("\r") ? firstLine.slice(0, -1) : firstLine;
 }
 
-/**
- * Keeps the candidates that lie outside `worktreeDirectory`, dropping duplicates and any directory
- * that is `worktreeDirectory` itself or beneath it. Order is preserved. Duplicates occur when the
- * git directory is also the git common directory.
- */
-function distinctOutside(
-  worktreeDirectory: DirectoryPath,
-  candidates: readonly DirectoryPath[],
-): readonly DirectoryPath[] {
-  const outside: DirectoryPath[] = [];
-  for (const candidate of candidates) {
-    if (outside.includes(candidate)) {
-      continue;
-    }
-    if (isWithinDirectory({ scope: worktreeDirectory, candidate })) {
-      continue;
-    }
-    outside.push(candidate);
-  }
-  return outside;
-}
-
 function fileIn(directory: DirectoryPath, name: GitFileName): string {
   return join(directory, name);
 }
@@ -191,8 +229,8 @@ async function isPlainFile(directory: DirectoryPath, name: GitFileName): Promise
 
 /**
  * True for any entry, including a dangling symbolic link. Discovery uses it for `commondir`,
- * whose presence selects the linked-worktree shape: a dangling link must count as present so that
- * discovery grants nothing, instead of falling back to the shape without a `commondir` file.
+ * whose presence selects the linked shape: a dangling link must count as present so that
+ * discovery finds nothing, instead of falling back to the shape without a `commondir` file.
  */
 async function entryExists(directory: DirectoryPath, name: GitFileName): Promise<boolean> {
   try {

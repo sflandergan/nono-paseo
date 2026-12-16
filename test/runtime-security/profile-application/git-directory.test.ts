@@ -9,7 +9,10 @@ import {
   type DirectoryRole,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
-import { resolveGitReadDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";
+import {
+  type GitDirectories,
+  resolveGitDirectories,
+} from "../../../src/runtime-security/profile-application/git-directory.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 
@@ -23,6 +26,8 @@ interface GitFixture {
   readonly scope: DirectoryPath;
   readonly directory: DirectoryPath;
   readonly commonDirectory: DirectoryPath;
+  readonly objectsDirectory: DirectoryPath;
+  readonly refsDirectory: DirectoryPath;
   cleanup(): Promise<void>;
 }
 
@@ -55,6 +60,14 @@ async function createLinkedWorktreeFixture(layout: Layout = "outside scope"): Pr
   const commonDirectory = await createRepository(
     layout === "inside scope" ? join(scope, "shared") : join(root, "main", ".git"),
   );
+  const objectsDirectory = await resolveDirectoryPath(
+    join(commonDirectory, "objects"),
+    "shared git history directory",
+  );
+  const refsDirectory = await resolveDirectoryPath(
+    join(commonDirectory, "refs"),
+    "shared git history directory",
+  );
   const directory = await createDirectory(
     join(commonDirectory, "worktrees", "agent"),
     "git directory",
@@ -65,6 +78,8 @@ async function createLinkedWorktreeFixture(layout: Layout = "outside scope"): Pr
     scope,
     directory,
     commonDirectory,
+    objectsDirectory,
+    refsDirectory,
     cleanup: async () => {
       await rm(root, { recursive: true, force: true });
     },
@@ -91,25 +106,27 @@ interface DiscoveryCase {
 async function assertDiscovery(
   t: TestContext,
   cases: readonly DiscoveryCase[],
-  expected: (fixture: GitFixture) => readonly DirectoryPath[],
+  expected: (fixture: GitFixture) => GitDirectories | undefined,
 ): Promise<void> {
   for (const { situation, arrange } of cases) {
     await t.test(situation, () =>
       withFixture(async (fixture) => {
         await arrange(fixture);
-        assert.deepEqual(await resolveGitReadDirectories(fixture.scope), expected(fixture));
+        assert.deepEqual(await resolveGitDirectories(fixture.scope), expected(fixture));
       }),
     );
   }
 }
 
-const grantsBoth = (fixture: GitFixture): readonly DirectoryPath[] => [
-  fixture.directory,
-  fixture.commonDirectory,
-];
-const grantsNothing = (): readonly DirectoryPath[] => [];
+const discoversLinkedWorktree = (fixture: GitFixture): GitDirectories => ({
+  shape: "linked",
+  gitDirectory: fixture.directory,
+  gitCommonDirectory: fixture.commonDirectory,
+  sharedGitHistoryDirectories: [fixture.objectsDirectory, fixture.refsDirectory],
+});
+const discoversNothing = (): undefined => undefined;
 
-test("a linked worktree is granted its git directories", async (t) => {
+test("a linked worktree's git directories and shared git history directories are discovered", async (t) => {
   await assertDiscovery(
     t,
     [
@@ -143,39 +160,30 @@ test("a linked worktree is granted its git directories", async (t) => {
         },
       },
     ],
-    grantsBoth,
+    discoversLinkedWorktree,
   );
 });
 
-test("a git directory with shared objects is granted alone", async () => {
+test("a git directory without a commondir file is discovered as its own git common directory", async () => {
   await withFixture(async (fixture) => {
     await rm(join(fixture.directory, "commondir"));
     await mkdir(join(fixture.directory, "objects"), { recursive: true });
     await mkdir(join(fixture.directory, "refs"), { recursive: true });
 
-    assert.deepEqual(await resolveGitReadDirectories(fixture.scope), [fixture.directory]);
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+      shape: "standalone",
+      gitDirectory: fixture.directory,
+    });
   });
 });
 
-test("git directories inside the workspace are not granted", async () => {
+test("git directories inside the workspace are still discovered", async () => {
   await withFixture(async (fixture) => {
-    assert.deepEqual(await resolveGitReadDirectories(fixture.scope), []);
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), discoversLinkedWorktree(fixture));
   }, "inside scope");
 });
 
-test("only the git common directory is granted when the git directory is inside the workspace", async () => {
-  await withFixture(async (fixture) => {
-    const worktreesFolder = await resolveDirectoryPath(
-      join(fixture.commonDirectory, "worktrees"),
-      "workspace directory",
-    );
-    await linkWorktree(worktreesFolder, fixture.directory);
-
-    assert.deepEqual(await resolveGitReadDirectories(worktreesFolder), [fixture.commonDirectory]);
-  });
-});
-
-test("a .git that is not a plain file grants nothing", async (t) => {
+test("a .git that is not a plain file yields no git directories", async (t) => {
   await assertDiscovery(
     t,
     [
@@ -223,11 +231,11 @@ test("a .git that is not a plain file grants nothing", async (t) => {
         },
       },
     ],
-    grantsNothing,
+    discoversNothing,
   );
 });
 
-test("an unusable git pointer grants nothing", async (t) => {
+test("an unusable git pointer yields no git directories", async (t) => {
   await assertDiscovery(
     t,
     [
@@ -254,11 +262,11 @@ test("an unusable git pointer grants nothing", async (t) => {
         },
       },
     ],
-    grantsNothing,
+    discoversNothing,
   );
 });
 
-test("a git directory not pointing back to the workspace grants nothing", async (t) => {
+test("a git directory not pointing back to the workspace yields no git directories", async (t) => {
   await assertDiscovery(
     t,
     [
@@ -277,11 +285,11 @@ test("a git directory not pointing back to the workspace grants nothing", async 
         },
       },
     ],
-    grantsNothing,
+    discoversNothing,
   );
 });
 
-test("a git directory lacking git's worktree structure grants nothing", async (t) => {
+test("a git directory lacking git's worktree structure yields no git directories", async (t) => {
   await assertDiscovery(
     t,
     [
@@ -329,6 +337,58 @@ test("a git directory lacking git's worktree structure grants nothing", async (t
         },
       },
     ],
-    grantsNothing,
+    discoversNothing,
   );
+});
+
+test("a linked worktree's logs and reftable directories are discovered after objects and refs", async () => {
+  await withFixture(async (fixture) => {
+    const logsDirectory = await createDirectory(
+      join(fixture.commonDirectory, "logs"),
+      "shared git history directory",
+    );
+    const reftableDirectory = await createDirectory(
+      join(fixture.commonDirectory, "reftable"),
+      "shared git history directory",
+    );
+
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+      ...discoversLinkedWorktree(fixture),
+      sharedGitHistoryDirectories: [
+        fixture.objectsDirectory,
+        fixture.refsDirectory,
+        logsDirectory,
+        reftableDirectory,
+      ],
+    });
+  });
+});
+
+test("an objects directory that is a symbolic link is not discovered as shared git history", async () => {
+  await withFixture(async (fixture) => {
+    await rm(join(fixture.commonDirectory, "objects"), { recursive: true });
+    await symlink(join(fixture.commonDirectory, "refs"), join(fixture.commonDirectory, "objects"));
+
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), {
+      ...discoversLinkedWorktree(fixture),
+      sharedGitHistoryDirectories: [fixture.refsDirectory],
+    });
+  });
+});
+
+test("a logs directory that is a symbolic link is not discovered as shared git history", async () => {
+  await withFixture(async (fixture) => {
+    await mkdir(join(fixture.root, "logs-target"), { recursive: true });
+    await symlink(join(fixture.root, "logs-target"), join(fixture.commonDirectory, "logs"));
+
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), discoversLinkedWorktree(fixture));
+  });
+});
+
+test("a plain file named logs is not discovered as shared git history", async () => {
+  await withFixture(async (fixture) => {
+    await writeFile(join(fixture.commonDirectory, "logs"), "not a directory\n", "utf8");
+
+    assert.deepEqual(await resolveGitDirectories(fixture.scope), discoversLinkedWorktree(fixture));
+  });
 });
