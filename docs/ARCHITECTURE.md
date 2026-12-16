@@ -1,25 +1,26 @@
 # Architecture
 
-nono-paseo is a server-only Paseo plugin. It contributes one `agent.open.before` hook that routes
-covered OpenCode launches through nono and its official `nolabs-ai/opencode` profile; Paseo starts
-the sandboxed server. Domain vocabulary lives in the [Runtime Security
+nono-paseo is a server-only Paseo plugin. It contributes agent lifecycle hooks that route launches
+of supported providers through nono and its official `nolabs-ai/opencode` profile, and mediate
+those agents' Docker access through a per-agent Docker daemon proxy; Paseo starts the sandboxed
+server.
+Domain vocabulary lives in the [Runtime Security
 context](contexts/runtime-security/CONTEXT.md).
 
 ## Ownership
 
-| Owner | Responsibility |
-|---|---|
-| Paseo | Workspaces and agent identity, provider selection, the hook, server and process lifecycle, plugin enable/disable |
-| nono | Pack download and installation, profile resolution, pack preparation, OS enforcement |
-| nono-paseo | Selecting covered openings, supplying the workspace scope, OpenCode runtime directory, and linked-worktree git directories (read-only), checking prerequisites, pulling the missing official pack once, refusing inconsistent launches |
+- **Paseo:** Workspaces and agent identity, provider selection, the hook, server and process
+  lifecycle, plugin enable/disable.
+- **nono:** Pack download and installation, profile resolution, pack preparation, OS enforcement.
+- **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
+  OpenCode runtime directory, and linked-worktree git directories (read-only); checking
+  prerequisites; pulling the missing official pack once; running the per-agent Docker daemon proxy
+  and its Docker request policy.
 
 ## Hook boundary
 
-The server entrypoint registers one hook and returns its cleanup: disabling the plugin removes its
-contribution. Profile application changes only covered openings, attaching the launch prefix and
-leaving other providers and unrelated request fields unchanged. Checking prerequisites runs `nono`
-as a short-lived host process; when the official pack is missing, that check includes one full
-`nono pull` before the launch. The plugin has no client runtime.
+The entrypoint registers `agent.open.before` (Docker access, then profile application) and
+`agent.archive.after` (Docker access), and its cleanup closes every Docker daemon proxy listener.
 
 ## Process and trust boundary
 
@@ -29,6 +30,13 @@ and the rest of Paseo's orchestration are outside it. The automatic pack pull is
 execution: it can run pack hooks and change OpenCode plugin/skill configuration. The launch itself
 adds no write access and never retries unsandboxed. Paseo owns enable/disable and reopening, which
 affect agents opened afterwards.
+
+The Docker daemon proxy is trusted host code with root-equivalent daemon access; its policy is the
+only barrier between Docker access and host files. On macOS, Seatbelt already denies connecting to
+the raw daemon socket, so the proxy is the only path to Docker. On Linux, nono does not mediate
+pathname unix-socket connects by default, so a sandbox whose user can reach the daemon socket can
+bypass the proxy; that gap predates Docker access and is out of scope (see
+[ADR 0003](adr/0003-docker-access-through-filtering-proxy.md)).
 
 ## Source and installable artifact
 

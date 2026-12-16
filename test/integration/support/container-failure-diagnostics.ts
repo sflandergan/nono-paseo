@@ -11,17 +11,26 @@ export async function collectContainerFailureDiagnostics(handle: ContainerHandle
   );
   sections.push(
     `plugin logs:\n${await runQuietly(handle.container, [
-      "paseo", "plugin", "logs", "nono-paseo", "--home", PASEO_HOME, "--json",
+      "paseo",
+      "plugin",
+      "logs",
+      "nono-paseo",
+      "--home",
+      PASEO_HOME,
+      "--json",
     ])}`,
   );
   sections.push(
     `model server log:\n${await runQuietly(handle.container, [
-      "bash", "-c", "tail -80 /work/model-logs/model-server.log 2>/dev/null || true",
+      "bash",
+      "-c",
+      "tail -80 /work/model-logs/model-server.log 2>/dev/null || true",
     ])}`,
   );
   sections.push(
     `opencode log:\n${await runQuietly(handle.container, [
-      "bash", "-c",
+      "bash",
+      "-c",
       `tail -80 ${USER_HOME}/.local/share/opencode/log/opencode.log 2>/dev/null || true`,
     ])}`,
   );

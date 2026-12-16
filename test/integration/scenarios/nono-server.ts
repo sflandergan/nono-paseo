@@ -4,10 +4,7 @@ import type { TestContext } from "node:test";
 import { escapeRegExp } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
 import { WORKTREE } from "../support/fixture-worktree.ts";
-import {
-  findAgentServer,
-  findNonoParent,
-} from "../support/opencode-server-processes.ts";
+import { findAgentServer, findNonoParent } from "../support/opencode-server-processes.ts";
 
 /** Confirms the dedicated OpenCode server is an `opencode serve` descendant of nono. */
 export async function scenarioNonoServer(
@@ -17,10 +14,7 @@ export async function scenarioNonoServer(
   marker: string,
 ): Promise<void> {
   const server = await findAgentServer(environment.container, marker, agent.id);
-  assert.ok(
-    server.exe.endsWith("/.opencode/bin/opencode"),
-    `unexpected executable ${server.exe}`,
-  );
+  assert.ok(server.exe.endsWith("/.opencode/bin/opencode"), `unexpected executable ${server.exe}`);
   assert.ok(server.cmdline.includes("serve"), "the process is not an OpenCode server");
   assert.equal(server.hasNonoAncestor, true, "the dedicated OpenCode server has no nono ancestor");
   const nono = findNonoParent(server);

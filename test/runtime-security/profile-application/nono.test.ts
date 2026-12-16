@@ -1,5 +1,14 @@
 import assert from "node:assert/strict";
-import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -9,6 +18,8 @@ import {
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
+
+/** The nono executable lookup, profile check, and automatic official pack pull before a launch. */
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const usableProfileDescription = JSON.stringify({
@@ -48,11 +59,7 @@ async function createFixture(options: FakeNonoOptions = {}): Promise<NonoFixture
   const argumentLog = join(root, "arguments.log");
   const openCodeRuntimeDirectory = await createOpenCodeRuntimeDirectory(root);
 
-  const lines = [
-    "#!/bin/sh",
-    "PATH=/usr/bin:/bin",
-    `printf '%s\\n' "$@" > '${argumentLog}'`,
-  ];
+  const lines = ["#!/bin/sh", "PATH=/usr/bin:/bin", `printf '%s\\n' "$@" > '${argumentLog}'`];
   if (options.sleepMilliseconds !== undefined) {
     lines.push(`sleep ${options.sleepMilliseconds / 1000}`);
   }
@@ -169,7 +176,7 @@ function buildAutoPullScript(
     "PATH=/usr/bin:/bin",
     `{ printf 'call\\n'; i=0; for arg in "$@"; do printf '%s\\t%s\\n' "$i" "$arg"; i=$((i+1)); done; } >> '${paths.invocationLog}'`,
     `printf '%s\\n' "$@" > '${paths.argumentLog}'`,
-    "case \"$1\" in",
+    'case "$1" in',
     "  profile)",
     `    if [ -f '${paths.marker}' ]; then printf '%s' '${profileOutput}'; exit 0; fi`,
     "    printf '%s' 'nono: Profile not found: nolabs-ai/opencode' >&2; exit 1",
@@ -192,11 +199,11 @@ function buildPullScriptLines(
     options.pullSleepMilliseconds === undefined
       ? []
       : [`    sleep ${options.pullSleepMilliseconds / 1000}`];
-  const outcome =
+  const resultLines =
     options.pullResult === "fail"
       ? [`    printf '%s' '${pullError}' >&2; exit 1`]
       : [`    : > '${marker}'; exit 0`];
-  return [...sleep, ...outcome];
+  return [...sleep, ...resultLines];
 }
 
 async function readInvocations(path: string): Promise<string[][]> {
@@ -312,17 +319,9 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     );
     assert.deepEqual(
       launch,
-      buildExpectedLaunchVector(
-        executable,
-        scope,
-        fixture.openCodeRuntimeDirectory,
-      ),
+      buildExpectedLaunchVector(executable, scope, fixture.openCodeRuntimeDirectory),
     );
-    assert.deepEqual(grantedDirectories(launch), [
-      scope,
-      "/tmp",
-      fixture.openCodeRuntimeDirectory,
-    ]);
+    assert.deepEqual(grantedDirectories(launch), [scope, "/tmp", fixture.openCodeRuntimeDirectory]);
   } finally {
     await fixture.cleanup();
   }
@@ -520,7 +519,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
   }
 });
 
-test("a missing official pack is pulled and rechecked before the covered launch", async () => {
+test("a missing official pack is pulled and rechecked before the launch of a supported provider", async () => {
   const fixture = await createAutoPullFixture();
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
@@ -599,7 +598,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
   }
 });
 
-test("concurrent covered openings share one automatic pack pull", async () => {
+test("concurrent openings of a supported provider share one automatic pack pull", async () => {
   const fixture = await createAutoPullFixture({ pullSleepMilliseconds: 1000 });
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
@@ -619,10 +618,7 @@ test("concurrent covered openings share one automatic pack pull", async () => {
 
     assert.equal(launches.length, 2);
     const invocations = await readInvocations(fixture.invocationLog);
-    assert.equal(
-      invocations.filter((invocation) => invocation[0] === "pull").length,
-      1,
-    );
+    assert.equal(invocations.filter((invocation) => invocation[0] === "pull").length, 1);
   } finally {
     await fixture.cleanup();
   }

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
 
@@ -82,7 +83,9 @@ function isMissingPathError(error: unknown): boolean {
   );
 }
 
-function createRequest(overrides: Partial<PluginSessionOpenRequest> = {}): PluginSessionOpenRequest {
+function createRequest(
+  overrides: Partial<PluginSessionOpenRequest> = {},
+): PluginSessionOpenRequest {
   return {
     agentId: "agent-1",
     workspaceId: null,
@@ -223,21 +226,18 @@ test("a provider id that only resembles opencode opens unmodified", async () => 
 test("a missing Paseo home prevents an OpenCode launch", async () => {
   const fixture = await createLaunchFixture();
   try {
-    await withPluginEnvironment(
-      { PATH: fixture.binDirectory, PASEO_HOME: undefined },
-      async () => {
-        await assert.rejects(
-          applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true })),
-          (error: unknown) => {
-            assert.ok(error instanceof Error);
-            assert.match(error.message, /PASEO_HOME/);
-            assert.match(error.message, /not set/i);
-            assert.match(error.message, /standard launcher/i);
-            return true;
-          },
-        );
-      },
-    );
+    await withPluginEnvironment({ PATH: fixture.binDirectory, PASEO_HOME: undefined }, async () => {
+      await assert.rejects(
+        applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true })),
+        (error: unknown) => {
+          assert.ok(error instanceof Error);
+          assert.match(error.message, /PASEO_HOME/);
+          assert.match(error.message, /not set/i);
+          assert.match(error.message, /standard launcher/i);
+          return true;
+        },
+      );
+    });
   } finally {
     await fixture.cleanup();
   }
@@ -287,10 +287,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
     );
 
     assert.ok(result.wrap);
-    assert.equal(
-      argumentAfter(result.wrap, "--read"),
-      fixture.openCodeRuntimeDirectory,
-    );
+    assert.equal(argumentAfter(result.wrap, "--read"), fixture.openCodeRuntimeDirectory);
   } finally {
     await fixture.cleanup();
   }
@@ -541,6 +538,36 @@ test("applying the profile preserves unrelated launch settings", async () => {
     assert.ok(result.wrap);
     assertUnrelatedFieldsPreserved(result, request);
     assert.equal(request.wrap, undefined);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a supplied Docker daemon proxy socket adds its connect-only grant and environment", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    await mkdir(requested, { recursive: true });
+    const socketPath = unixSocketPath(
+      join("/tmp", "nono-paseo", "agent.sock"),
+      "Docker daemon proxy socket",
+    );
+
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(
+        createRequest({ cwd: requested }),
+        createContext({ failOnWorkspaceAccess: true }),
+        { dockerDaemonProxySocket: socketPath },
+      ),
+    );
+
+    assert.ok(result.wrap);
+    assert.equal(argumentAfter(result.wrap, "--allow-unix-socket"), socketPath);
+    assert.deepEqual(result.env, {
+      DOCKER_HOST: `unix://${socketPath}`,
+      TESTCONTAINERS_RYUK_DISABLED: "true",
+      DOCKER_BUILDKIT: "0",
+    });
   } finally {
     await fixture.cleanup();
   }

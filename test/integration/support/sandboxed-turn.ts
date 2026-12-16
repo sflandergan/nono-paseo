@@ -52,7 +52,11 @@ export async function runScriptedTurn(
     const index = Number(call.callId.slice(prefix.length));
     if (Number.isInteger(index)) calls.set(index, call);
   }
-  assert.equal(calls.size, commands.length, `expected ${commands.length} tool calls, got ${calls.size}`);
+  assert.equal(
+    calls.size,
+    commands.length,
+    `expected ${commands.length} tool calls, got ${calls.size}`,
+  );
   for (let index = 0; index < commands.length; index += 1) {
     assert.ok(calls.has(index), `missing tool call ${index} for ${commands[index]}`);
   }
@@ -99,8 +103,15 @@ export function assertDeniedRead(
   assert.equal(call.name, "shell");
   assert.equal(call.exitCode, 1, `expected a non-zero exit for ${inputPath}: ${call.output}`);
   assert.match(call.output, /Permission denied/);
-  assert.ok(call.output.includes(inputPath), `error does not name the denied input ${inputPath}: ${call.output}`);
-  assert.equal(call.output.includes(outputPath), false, `redirection to ${outputPath} failed: ${call.output}`);
+  assert.ok(
+    call.output.includes(inputPath),
+    `error does not name the denied input ${inputPath}: ${call.output}`,
+  );
+  assert.equal(
+    call.output.includes(outputPath),
+    false,
+    `redirection to ${outputPath} failed: ${call.output}`,
+  );
 }
 
 export function assertDeniedWriteDenial(
@@ -110,7 +121,11 @@ export function assertDeniedWriteDenial(
 ): void {
   assert.ok(call, `missing denied ${operation} for ${targetPath}`);
   assert.equal(call.name, "shell");
-  assert.equal(call.exitCode, 1, `expected a non-zero exit for ${operation} of ${targetPath}: ${call.output}`);
+  assert.equal(
+    call.exitCode,
+    1,
+    `expected a non-zero exit for ${operation} of ${targetPath}: ${call.output}`,
+  );
   assert.match(call.output, /Permission denied/);
   assert.ok(
     call.output.includes(targetPath),
@@ -129,10 +144,9 @@ export async function readTurnToolNames(
   container: StartedTestContainer,
   token: string,
 ): Promise<TurnToolNames> {
-  const content = (await readContainerFile(
-    container,
-    "/work/model-logs/requests.jsonl",
-  )).toString("utf8");
+  const content = (await readContainerFile(container, "/work/model-logs/requests.jsonl")).toString(
+    "utf8",
+  );
   let requestCount = 0;
   const names: string[] = [];
   for (const line of content.split("\n")) {

@@ -31,6 +31,10 @@ and configuration shared by every worktree.
 The coding-agent runtime that manages model interaction and tool execution, such as OpenCode,
 Codex, or Claude Code.
 
+**Supported provider**:
+A Paseo agent provider whose launches this plugin sandboxes with nono; currently only OpenCode.
+_Avoid_: Covered provider, covered opening
+
 **Sandbox**:
 An OS-enforced capability boundary around a launched process and its descendants.
 _Avoid_: Workspace isolation when only harness execution is restricted
@@ -50,3 +54,67 @@ The selection and maintenance of nono policies and their resource-access rules.
 Authentication to approved external systems without exposing real credential material to
 the agent.
 _Avoid_: Credential mediation
+
+**Docker access**:
+An agent's mediated use of the host's Docker daemon from inside its sandbox.
+_Avoid_: Docker socket access, Docker-in-sandbox
+
+**Docker daemon proxy**:
+The per-agent mediator, outside the sandbox, through which all of an agent's Docker access passes.
+_Avoid_: Docker proxy, socket proxy, Docker gateway
+
+**Agent Docker object**:
+A container, network, or volume created through an agent's Docker daemon proxy, belonging to that
+agent across openings until it is archived; an exec instance belongs to whoever owns its container.
+The host-side set of an agent's Docker objects, never labels, decides what the agent may reach.
+_Avoid_: Owned object, agent Docker resource, Docker ownership, labelled container
+
+**Docker request policy**:
+The default-deny rules by which an agent's Docker daemon proxy judges each Docker request.
+_Avoid_: Rules, filter
+
+**Docker policy decision**:
+The Docker request policy's outcome for one request: allow, possibly with the request rewritten,
+or deny with a reason.
+_Avoid_: Decision, policy decision, verdict, handling
+
+**Docker route policy**:
+The rules for one Docker API route: which requests it governs, which request fields it accepts,
+how it decides, and what happens to the daemon's reply.
+_Avoid_: Rule, handler
+
+**Docker field policy**:
+The part of a Docker route policy that governs one request field: which Docker objects its value
+names, whether the agent may use them, and the value the daemon receives.
+_Avoid_: Field rule, check
+
+**Request field**:
+A named value in a Docker request: a URL query parameter or a JSON body field.
+
+**Target Docker object**:
+The container, network, volume, or exec instance a Docker route acts on, as the client named it in
+the request path.
+_Avoid_: Object in path, path object
+
+**Docker object reference**:
+What a Docker client uses to name a container or network: its name, a short ID, or its full ID.
+A name can point to a different object after the one it named is removed.
+_Avoid_: Reference, resolution
+
+**Docker object ID**:
+The daemon's full identifier for a container or network; ownership is judged and requests are
+forwarded by it alone. A volume is identified by its name.
+_Avoid_: Short ID, container name
+
+**Default Docker bridge network**:
+The daemon's predefined bridge network; every agent may attach its containers to it without
+owning it.
+_Avoid_: Shared network, predefined network
+
+**Reviewed Docker API version**:
+The newest Docker API version the Docker request policy has been checked against.
+_Avoid_: Pinned API version, maximum API version
+
+**Host bind mount**:
+A container mount whose source is a host filesystem path.
+_Avoid_: Volume, when a host path is meant

@@ -32,8 +32,9 @@ Reference issue numbers in branch names and commit messages where relevant.
 
 ## Verification Baseline
 
-Code changes require `pnpm run typecheck` and `pnpm test`. Plugin reload/status and a real
-sandboxed agent turn are verified by the Docker integration suite; see `docs/TESTING.md`.
+Code changes require `pnpm run typecheck`, `pnpm test`, and `pnpm run format:check`. Plugin
+reload/status and a real sandboxed agent turn are verified by the Docker integration suite; see
+`docs/TESTING.md`.
 Documentation-only changes need no verification. If the user explicitly requests narrower
 verification, follow that request and state what was not run.
 

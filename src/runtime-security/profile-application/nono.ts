@@ -5,12 +5,10 @@ import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import type { DirectoryPath } from "./directory-path.ts";
 
-const OPENCODE_PACK = "nolabs-ai/opencode";
-const NONO_EXECUTABLE = "nono";
-const HOOK_BUDGET_MS = 30_000;
-const PROFILE_CHECK_TIMEOUT_MS = 20_000;
-const PACK_PULL_TIMEOUT_MS = 20_000;
-const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+/**
+ * Builds the nono launch command for an OpenCode agent: locates nono, ensures its official
+ * OpenCode profile, and assembles the sandboxed arguments.
+ */
 
 /** The validated directories that bound a nono launch. */
 export interface BuildNonoLaunchCommandInput {
@@ -23,12 +21,47 @@ export interface BuildNonoLaunchCommandInput {
    * no git grants, producing exactly the vector without them.
    */
   readonly gitReadDirectories?: readonly DirectoryPath[];
+  /**
+   * The per-agent Docker daemon proxy socket path. When present, the launch gains a connect-only
+   * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
+   * exactly as without Docker access.
+   */
+  readonly dockerProxySocketPath?: string;
 }
 
 /** Inputs for building a nono launch command. */
 export interface BuildNonoLaunchCommandOptions {
   /** Aborts the prerequisite check when Paseo cancels the opening. */
   readonly signal?: AbortSignal;
+}
+
+const OPENCODE_PACK = "nolabs-ai/opencode";
+const NONO_EXECUTABLE = "nono";
+const HOOK_BUDGET_MS = 30_000;
+const PROFILE_CHECK_TIMEOUT_MS = 20_000;
+const PACK_PULL_TIMEOUT_MS = 20_000;
+const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
+
+/**
+ * Builds the executable and launch arguments that run an OpenCode harness under nono.
+ *
+ * The nono executable is found on the daemon `PATH` and canonicalized. The installed
+ * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing,
+ * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
+ * pull, or an unusable profile description refuses the launch with a corrective action. The
+ * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
+ * each as one literal argument, plus a read-only grant for each git directory and, when one is
+ * supplied, a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded
+ * by the Paseo hook budget.
+ */
+export async function buildNonoLaunchCommand(
+  input: BuildNonoLaunchCommandInput,
+  options: BuildNonoLaunchCommandOptions = {},
+): Promise<PluginLaunchWrap> {
+  const executable = await findNonoExecutable();
+  const deadline = Date.now() + HOOK_BUDGET_MS;
+  await ensureOpenCodePack(executable, options.signal, deadline);
+  return buildNonoArguments(executable, input);
 }
 
 interface NonoOutput {
@@ -41,33 +74,17 @@ type ProfileInspection =
   | { readonly status: "missing" }
   | { readonly status: "unusable"; readonly error: Error };
 
-/** One pull in progress, shared by concurrent covered openings. */
+/** One pull in progress, shared by concurrent openings of a supported provider. */
 let packPull: Promise<void> | undefined;
-
-/**
- * Builds the executable and launch arguments that run an OpenCode harness under nono.
- *
- * The nono executable is discovered on the daemon `PATH` and canonicalized. The installed
- * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing,
- * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
- * pull, or an unusable profile description refuses the launch with a corrective action. The
- * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, plus a read-only grant for each git directory, and remains
- * bounded by the Paseo hook budget.
- */
-export async function buildNonoLaunchCommand(
-  input: BuildNonoLaunchCommandInput,
-  options: BuildNonoLaunchCommandOptions = {},
-): Promise<PluginLaunchWrap> {
-  const executable = await findNonoExecutable();
-  const deadline = Date.now() + HOOK_BUDGET_MS;
-  await ensureOpenCodePack(executable, options.signal, deadline);
-  return buildNonoArguments(executable, input);
-}
 
 function buildNonoArguments(
   executable: string,
-  { scope, openCodeRuntimeDirectory, gitReadDirectories = [] }: BuildNonoLaunchCommandInput,
+  {
+    scope,
+    openCodeRuntimeDirectory,
+    gitReadDirectories = [],
+    dockerProxySocketPath,
+  }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
   return [
     executable,
@@ -84,6 +101,7 @@ function buildNonoArguments(
     "--read",
     openCodeRuntimeDirectory,
     ...gitReadDirectories.flatMap((directory) => ["--read", directory]),
+    ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
   ];
 }

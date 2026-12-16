@@ -17,6 +17,10 @@ USER root
 # family as the Paseo image.
 COPY --from=nono /usr/bin/nono /usr/bin/nono
 
+# The Docker CLI runs inside sandboxed turns and talks to the host daemon only through the
+# plugin's per-agent proxy socket.
+COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+
 ARG OPENCODE_VERSION=2.3.2
 RUN set -eux; \
     arch="$(uname -m)"; \
@@ -65,6 +69,7 @@ RUN nono --version \
     && /opt/opencode/bin/opencode --version \
     && node --version \
     && test -f /opt/integration-home/.config/nono/packages/nolabs-ai/opencode/profiles/opencode.json \
-    && test -L /opt/integration-home/.config/opencode/plugins/nono-sandbox.ts
+    && test -L /opt/integration-home/.config/opencode/plugins/nono-sandbox.ts \
+    && docker --version
 
 USER paseo

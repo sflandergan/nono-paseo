@@ -1,0 +1,91 @@
+import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
+import {
+  denyUnlessAgentContainer,
+  denyUnlessExecInAgentContainer,
+} from "../agent-docker-object-checks.ts";
+import { mustBeEmpty, unrestricted } from "../docker-field-policy-expressions.ts";
+import type { DockerFieldPolicies } from "../docker-field-policy.ts";
+import { allow, type DockerPolicyDecision } from "../docker-policy-decision.ts";
+import { targetContainerReference, targetExecId } from "../docker-route-path.ts";
+import type { DockerRoutePolicy, ReviewedDockerRequest } from "../docker-route-policy.ts";
+import type { ResolvedDockerObjects } from "../resolved-docker-objects.ts";
+
+/**
+ * Route policies for exec instances.
+ */
+
+const execCreateFields: DockerFieldPolicies = {
+  AttachStdin: unrestricted,
+  AttachStdout: unrestricted,
+  AttachStderr: unrestricted,
+  ConsoleSize: unrestricted,
+  DetachKeys: unrestricted,
+  Tty: unrestricted,
+  Env: unrestricted,
+  Cmd: unrestricted,
+  User: unrestricted,
+  WorkingDir: unrestricted,
+  Privileged: mustBeEmpty,
+};
+
+const execStartFields: DockerFieldPolicies = {
+  Detach: unrestricted,
+  Tty: unrestricted,
+  ConsoleSize: unrestricted,
+};
+
+export const execRoutePolicies: readonly DockerRoutePolicy[] = [
+  {
+    route: { name: "exec-create", methods: ["POST"], path: "/containers/{container}/exec" },
+    queryParameters: {},
+    requestBody: { kind: "json", fields: execCreateFields },
+    decide: decideExecCreate,
+  },
+  {
+    route: { name: "exec-start", methods: ["POST"], path: "/exec/{exec}/start" },
+    queryParameters: {},
+    requestBody: { kind: "json", fields: execStartFields },
+    upgrade: true,
+    decide: decideExecOperation,
+  },
+  {
+    route: { name: "exec-resize", methods: ["POST"], path: "/exec/{exec}/resize" },
+    queryParameters: { h: unrestricted, w: unrestricted },
+    requestBody: { kind: "none" },
+    decide: decideExecOperation,
+  },
+  {
+    route: { name: "exec-inspect", methods: ["GET"], path: "/exec/{exec}/json" },
+    queryParameters: {},
+    requestBody: { kind: "none" },
+    decide: decideExecOperation,
+  },
+];
+
+/** Allows an exec create in the agent's own container only. */
+function decideExecCreate(
+  request: ReviewedDockerRequest,
+  agent: AgentDockerObjectsSnapshot,
+  dockerObjects: ResolvedDockerObjects,
+): DockerPolicyDecision {
+  const denial = denyUnlessAgentContainer(
+    targetContainerReference(request.routeMatch),
+    agent,
+    dockerObjects,
+  );
+  return denial ?? allow(request.forward);
+}
+
+/** Allows start, resize, or inspect of an exec instance that runs in the agent's container. */
+function decideExecOperation(
+  request: ReviewedDockerRequest,
+  agent: AgentDockerObjectsSnapshot,
+  dockerObjects: ResolvedDockerObjects,
+): DockerPolicyDecision {
+  const denial = denyUnlessExecInAgentContainer(
+    targetExecId(request.routeMatch),
+    agent,
+    dockerObjects,
+  );
+  return denial ?? allow(request.forward);
+}
