@@ -12,7 +12,12 @@ import { judgeDockerRequest, readDockerRequest } from "../request-policy/docker-
 import type { DockerRequest, DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../request-policy/resolved-docker-objects.ts";
 import type { VolumeName } from "../volume-name.ts";
-import { deniedReply, unreachableReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
+import {
+  daemonLookupErrorReply,
+  deniedReply,
+  unreachableReply,
+  type ProxyErrorReply,
+} from "./proxy-error-reply.ts";
 
 /**
  * Decides what the Docker daemon proxy does with one matched Docker request: reads it, looks up the
@@ -60,8 +65,11 @@ export async function decideRequest(
   }
   const daemonApiVersion = versionLookup.version;
   const resolution = await resolveDockerObjectReferences(context.daemon, request.references);
-  if (!resolution.reachable) {
+  if (resolution.kind === "unreachable") {
     return unreachableReply(context.daemon.socketPath, context.logger, resolution.reason);
+  }
+  if (resolution.kind === "daemon-error") {
+    return daemonLookupErrorReply(resolution, context.logger);
   }
   const judged = judgeDockerRequest(
     request,

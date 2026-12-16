@@ -5,11 +5,12 @@ import type { Deny } from "../request-policy/docker-policy-decision.ts";
 import type { UnixSocketPath } from "../unix-socket-path.ts";
 
 /**
- * The Docker daemon proxy's own error replies: deny, daemon-unreachable, oversized request body,
- * and oversized daemon reply answers, and their plain HTTP and raw-socket writers.
+ * The Docker daemon proxy's error replies: deny, daemon-unreachable, relayed daemon lookup errors,
+ * oversized request body, and oversized daemon reply answers, and their plain HTTP and raw-socket
+ * writers.
  */
 
-/** An error reply the Docker daemon proxy sends without the daemon. */
+/** An error reply the Docker daemon proxy sends to the client, with its HTTP status and message. */
 export interface ProxyErrorReply {
   readonly kind: "error";
   readonly status: number;
@@ -37,6 +38,21 @@ export function unreachableReply(
   const message = `nono-paseo: Docker daemon unreachable at ${daemonSocketPath} (${reason})`;
   logger.warn(message);
   return { kind: "error", status: 502, message };
+}
+
+/**
+ * Relays the daemon's own error answer to one of the proxy's object lookups with its status and
+ * message unchanged, as the Docker CLI would show it without the proxy; also warns with the lookup
+ * path and status.
+ */
+export function daemonLookupErrorReply(
+  daemonError: { readonly status: number; readonly message: string; readonly lookupPath: string },
+  logger: DockerAccessLogger,
+): ProxyErrorReply {
+  logger.warn(
+    `nono-paseo: Docker daemon answered ${daemonError.status} to ${daemonError.lookupPath}`,
+  );
+  return { kind: "error", status: daemonError.status, message: daemonError.message };
 }
 
 /** The 400 error reply for a strict-JSON request body over the 1 MiB limit. */

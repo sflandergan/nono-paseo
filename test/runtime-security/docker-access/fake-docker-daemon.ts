@@ -64,6 +64,8 @@ export interface FakeDockerDaemon {
   volumeRemoveStatus: number;
   /** Extra bytes padding the `GET /volumes` reply body. */
   volumeListPaddingBytes: number;
+  /** Makes an unversioned lookup at `path` answer `status` with `body` instead of its usual reply. */
+  failLookup(path: string, status: number, body: unknown): void;
   addContainer(name: string, id: string): void;
   hasContainer(id: string): boolean;
   /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
@@ -87,6 +89,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const containers = new Map<string, FakeContainer>();
   const execs = new Map<string, FakeExec>();
   const volumes = new Set<string>();
+  const failedLookups = new Map<string, { readonly status: number; readonly body: unknown }>();
   const upgraded = new Set<Duplex>();
   let closedUpgrades = 0;
   let closedHeldWaits = 0;
@@ -94,7 +97,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const heldExecLookups: Array<() => void> = [];
   const server = createServer((req, res) => {
     void readText(req).then((body) =>
-      answer(daemon, containers, execs, volumes, req, res, body, () => {
+      answer(daemon, containers, execs, volumes, failedLookups, req, res, body, () => {
         closedHeldWaits += 1;
       }),
     );
@@ -125,6 +128,9 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     createReply: null,
     volumeRemoveStatus: 204,
     volumeListPaddingBytes: 0,
+    failLookup: (path, status, body) => {
+      failedLookups.set(path, { status, body });
+    },
     addContainer: (name, id) => {
       containers.set(name, { id, name });
       containers.set(id, { id, name });
@@ -178,6 +184,7 @@ function answer(
   containers: Map<string, FakeContainer>,
   execs: Map<string, FakeExec>,
   volumes: Set<string>,
+  failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
   res: ServerResponse,
   body: string,
@@ -199,6 +206,8 @@ function answer(
       body,
     });
   const path = versioned === null ? url.pathname : url.pathname.slice(versioned[0].length);
+  const failedLookup = versioned === null ? failedLookups.get(path) : undefined;
+  if (failedLookup !== undefined) return reply(res, failedLookup.status, failedLookup.body);
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));
   switch (

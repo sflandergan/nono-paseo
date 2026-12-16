@@ -114,6 +114,33 @@ test("a request naming a container the daemon does not know is answered with not
   assert.equal(messageOf(reply), "nono-paseo: no such container: missing");
 });
 
+test("a daemon error on a volume lookup is relayed and the volume is not created", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.addVolume("taken");
+  fixture.daemon.failLookup("/volumes/taken", 500, { message: "boom" });
+  const reply = await send(fixture, "POST", "/v1.56/volumes/create", '{"Name":"taken"}');
+  assert.equal(reply.status, 500);
+  assert.equal(messageOf(reply), "boom");
+  assert.deepEqual(fixture.daemon.forwarded, []);
+  assert.deepEqual(fixture.resources.volumes(), []);
+});
+
+test("a daemon error on a container lookup is relayed, not reported as not found", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.failLookup("/containers/web/json", 500, { message: "boom" });
+  const reply = await send(fixture, "GET", "/v1.56/containers/web/json");
+  assert.equal(reply.status, 500);
+  assert.equal(messageOf(reply), "boom");
+});
+
+test("a daemon error reply without a message is relayed with the status and lookup path", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.failLookup("/containers/web/json", 500, {});
+  const reply = await send(fixture, "GET", "/v1.56/containers/web/json");
+  assert.equal(reply.status, 500);
+  assert.equal(messageOf(reply), "Docker daemon answered 500 to /containers/web/json");
+});
+
 test("a container listing shows other containers only by name, image, and state", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");

@@ -22,15 +22,24 @@ import type { VolumeName } from "./volume-name.ts";
  * now and returns the answers the Docker request policy judges the request with.
  */
 
-/** The daemon's answers, or why they could not be read. */
+/** The daemon's answers, why a lookup could not reach the daemon, or the daemon's error answer. */
 export type DockerObjectResolution =
-  | { readonly reachable: true; readonly resolved: ResolvedDockerObjects }
-  | { readonly reachable: false; readonly reason: string };
+  | { readonly kind: "resolved"; readonly resolved: ResolvedDockerObjects }
+  | { readonly kind: "unreachable"; readonly reason: string }
+  | {
+      readonly kind: "daemon-error";
+      readonly status: number;
+      /** The daemon's JSON `message`, or a description of the status and lookup path. */
+      readonly message: string;
+      /** The daemon path the lookup asked for. */
+      readonly lookupPath: string;
+    };
 
 /**
  * Asks the daemon what each container, network, volume name, and exec instance means right now,
- * with one lookup per distinct reference. A reply other than `200` means the daemon knows no such
- * object; for a volume name it means the name is free.
+ * with one lookup per distinct reference. A `200` reply resolves the object; a `404` reply means
+ * the daemon knows no such object, and for a volume name that the name is free. Any other reply
+ * stops resolution with the daemon's error.
  */
 export async function resolveDockerObjectReferences(
   daemon: DockerDaemonClient,
@@ -41,15 +50,15 @@ export async function resolveDockerObjectReferences(
   const execInstances = new Map<ExecId, ExecInstanceIdentity | null>();
   const volumes = new Map<VolumeName, boolean>();
   const containerFailure = await resolveContainers(daemon, references.containers, containers);
-  if (containerFailure !== null) return { reachable: false, reason: containerFailure };
+  if (containerFailure !== null) return containerFailure;
   const networkFailure = await resolveNetworks(daemon, references.networks, networks);
-  if (networkFailure !== null) return { reachable: false, reason: networkFailure };
+  if (networkFailure !== null) return networkFailure;
   const execFailure = await resolveExecInstances(daemon, references.execInstances, execInstances);
-  if (execFailure !== null) return { reachable: false, reason: execFailure };
+  if (execFailure !== null) return execFailure;
   const volumeFailure = await resolveVolumes(daemon, references.volumeNames, volumes);
-  if (volumeFailure !== null) return { reachable: false, reason: volumeFailure };
+  if (volumeFailure !== null) return volumeFailure;
   return {
-    reachable: true,
+    kind: "resolved",
     resolved: {
       containerId: (reference) => containers.get(reference) ?? null,
       network: (reference) => networks.get(reference) ?? null,
@@ -59,20 +68,25 @@ export async function resolveDockerObjectReferences(
   };
 }
 
+type DockerObjectResolutionFailure = Exclude<DockerObjectResolution, { readonly kind: "resolved" }>;
+
+type LookupAnswer =
+  | { readonly kind: "found"; readonly json: unknown }
+  | { readonly kind: "absent" }
+  | DockerObjectResolutionFailure;
+
 async function resolveContainers(
   daemon: DockerDaemonClient,
   references: readonly ContainerReference[],
   resolved: Map<ContainerReference, ContainerId | null>,
-): Promise<string | null> {
+): Promise<DockerObjectResolutionFailure | null> {
   for (const reference of new Set(references)) {
-    const result = await daemon.requestJson(
-      "GET",
-      `/containers/${encodeURIComponent(reference)}/json`,
-    );
-    if (!result.reachable) return result.reason;
+    const lookupPath = `/containers/${encodeURIComponent(reference)}/json`;
+    const answer = await lookUp(daemon, lookupPath);
+    if (answer.kind === "unreachable" || answer.kind === "daemon-error") return answer;
     resolved.set(
       reference,
-      result.status === 200 ? parseContainerId(stringField(result.json, "Id")) : null,
+      answer.kind === "found" ? parseContainerId(stringField(answer.json, "Id")) : null,
     );
   }
   return null;
@@ -82,11 +96,12 @@ async function resolveNetworks(
   daemon: DockerDaemonClient,
   references: readonly NetworkReference[],
   resolved: Map<NetworkReference, NetworkIdentity | null>,
-): Promise<string | null> {
+): Promise<DockerObjectResolutionFailure | null> {
   for (const reference of new Set(references)) {
-    const result = await daemon.requestJson("GET", `/networks/${encodeURIComponent(reference)}`);
-    if (!result.reachable) return result.reason;
-    resolved.set(reference, result.status === 200 ? networkIdentity(result.json) : null);
+    const lookupPath = `/networks/${encodeURIComponent(reference)}`;
+    const answer = await lookUp(daemon, lookupPath);
+    if (answer.kind === "unreachable" || answer.kind === "daemon-error") return answer;
+    resolved.set(reference, answer.kind === "found" ? networkIdentity(answer.json) : null);
   }
   return null;
 }
@@ -95,11 +110,12 @@ async function resolveExecInstances(
   daemon: DockerDaemonClient,
   execIds: readonly ExecId[],
   resolved: Map<ExecId, ExecInstanceIdentity | null>,
-): Promise<string | null> {
+): Promise<DockerObjectResolutionFailure | null> {
   for (const execId of new Set(execIds)) {
-    const result = await daemon.requestJson("GET", `/exec/${encodeURIComponent(execId)}/json`);
-    if (!result.reachable) return result.reason;
-    resolved.set(execId, result.status === 200 ? execInstanceIdentity(result.json) : null);
+    const lookupPath = `/exec/${encodeURIComponent(execId)}/json`;
+    const answer = await lookUp(daemon, lookupPath);
+    if (answer.kind === "unreachable" || answer.kind === "daemon-error") return answer;
+    resolved.set(execId, answer.kind === "found" ? execInstanceIdentity(answer.json) : null);
   }
   return null;
 }
@@ -108,13 +124,32 @@ async function resolveVolumes(
   daemon: DockerDaemonClient,
   names: readonly VolumeName[],
   resolved: Map<VolumeName, boolean>,
-): Promise<string | null> {
+): Promise<DockerObjectResolutionFailure | null> {
   for (const name of new Set(names)) {
-    const result = await daemon.requestJson("GET", `/volumes/${encodeURIComponent(name)}`);
-    if (!result.reachable) return result.reason;
-    resolved.set(name, result.status === 200);
+    const lookupPath = `/volumes/${encodeURIComponent(name)}`;
+    const answer = await lookUp(daemon, lookupPath);
+    if (answer.kind === "unreachable" || answer.kind === "daemon-error") return answer;
+    resolved.set(name, answer.kind === "found");
   }
   return null;
+}
+
+/** Asks the daemon one lookup path; only `200` and `404` are ordinary lookup answers. */
+async function lookUp(daemon: DockerDaemonClient, lookupPath: string): Promise<LookupAnswer> {
+  const result = await daemon.requestJson("GET", lookupPath);
+  if (!result.reachable) return { kind: "unreachable", reason: result.reason };
+  if (result.status === 404) return { kind: "absent" };
+  if (result.status !== 200) {
+    return {
+      kind: "daemon-error",
+      status: result.status,
+      message:
+        stringField(result.json, "message") ??
+        `Docker daemon answered ${result.status} to ${lookupPath}`,
+      lookupPath,
+    };
+  }
+  return { kind: "found", json: result.json };
 }
 
 /** An exec instance's ID and its container's ID, both full; `null` when either does not parse. */
