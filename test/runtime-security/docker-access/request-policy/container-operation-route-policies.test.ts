@@ -112,7 +112,7 @@ for (const route of CONTAINER_OPERATION_ROUTES) {
     }
   });
 
-  test(`[${route.name}] another container is denied forbidden`, () => {
+  test(`[${route.name}] another container is denied`, () => {
     for (const reference of ["other-db", "dddddddddddd", OTHER_CONTAINER_ID]) {
       assertDenies(
         decide({
@@ -126,7 +126,7 @@ for (const route of CONTAINER_OPERATION_ROUTES) {
     }
   });
 
-  test(`[${route.name}] a name the daemon now resolves to another container is denied`, () => {
+  test(`[${route.name}] a name that resolves to another agent's container is denied`, () => {
     assertDenies(
       decide({
         method: route.methods[0],
@@ -138,7 +138,7 @@ for (const route of CONTAINER_OPERATION_ROUTES) {
     );
   });
 
-  test(`[${route.name}] an unknown container is denied not-found`, () => {
+  test(`[${route.name}] an unknown container is rejected with a not-found error`, () => {
     assertDenies(
       decide({
         method: route.methods[0],
@@ -202,7 +202,7 @@ const FULL_UPDATE_BODY = {
   RestartPolicy: { Name: "on-failure", MaximumRetryCount: 2 },
 };
 
-test("[container-update] every reviewed resource limit and the restart policy are forwarded", () => {
+test("[container-update] every listed resource limit and the restart policy are forwarded", () => {
   assertAllowsForwarding(
     decide({
       method: "POST",
@@ -232,7 +232,7 @@ test("[container-update] host cgroup and device fields must stay empty", () => {
   }
 });
 
-test("[container-update] an unknown field is denied forbidden", () => {
+test("[container-update] an unknown field is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -246,7 +246,7 @@ test("[container-update] an unknown field is denied forbidden", () => {
   );
 });
 
-test("[container-update] a missing body is denied malformed", () => {
+test("[container-update] a missing body is rejected with malformed status", () => {
   assertDenies(decide({ method: "POST", path: "/containers/agent-db/update" }), {
     status: "malformed",
     reason: "a container update needs a JSON body",
@@ -276,7 +276,7 @@ const OTHER_ROW = {
   Command: "postgres --password=x",
 };
 
-test("[container-list] the agent's rows are whole and other rows keep only the visible fields", () => {
+test("[container-list] the agent's containers are listed in full and others only by Id, Names, Image, State, Status, and Ports", () => {
   const request = read({
     path: "/containers/json",
     query: "all=1&limit=10&size=1&filters=%7B%7D",

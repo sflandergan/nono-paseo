@@ -24,7 +24,7 @@ test("[registry-login] credentials are forwarded as JSON", () => {
   );
 });
 
-test("[registry-login] an unknown field is denied forbidden", () => {
+test("[registry-login] an unknown field is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -38,7 +38,7 @@ test("[registry-login] an unknown field is denied forbidden", () => {
   );
 });
 
-test("[registry-login] malformed JSON is denied malformed", () => {
+test("[registry-login] malformed JSON is rejected with malformed status", () => {
   assertDenies(decide({ method: "POST", path: "/auth", bodyText: '{"username":' }), {
     status: "malformed",
     reason: "malformed JSON request body",
@@ -83,21 +83,21 @@ test("[image-pull] an image, tag, and platform are forwarded", () => {
   });
 });
 
-test("[image-pull] a pull without fromImage is denied forbidden", () => {
+test("[image-pull] a pull without fromImage is rejected with forbidden status", () => {
   assertDenies(decide({ method: "POST", path: "/images/create", query: "tag=latest" }), {
     status: "forbidden",
     reason: "image pull requires a fromImage parameter",
   });
 });
 
-test("[image-pull] a pull with an empty fromImage is denied forbidden", () => {
+test("[image-pull] a pull with an empty fromImage is rejected with forbidden status", () => {
   assertDenies(decide({ method: "POST", path: "/images/create", query: "fromImage=" }), {
     status: "forbidden",
     reason: "image pull requires a fromImage parameter",
   });
 });
 
-test("[image-pull] a pull with fromSrc is denied forbidden", () => {
+test("[image-pull] a pull with fromSrc is rejected with forbidden status", () => {
   assertDenies(
     decide({ method: "POST", path: "/images/create", query: "fromImage=alpine&fromSrc=-" }),
     {
@@ -171,7 +171,7 @@ test("[image-save] repeated names are forwarded in order", () => {
   });
 });
 
-test("[image-build] reviewed parameters are forwarded", () => {
+test("[image-build] listed parameters are forwarded", () => {
   const query = "dockerfile=Dockerfile&t=app&pull=1";
   assertAllowsForwarding(decide({ method: "POST", path: "/build", query }), {
     path: "/v1.56/build",
@@ -179,7 +179,7 @@ test("[image-build] reviewed parameters are forwarded", () => {
   });
 });
 
-test("[image-build] parameters outside the reviewed list are denied", () => {
+test("[image-build] parameters outside the listed set are rejected with forbidden status", () => {
   const parameters: Readonly<Record<string, string>> = {
     remote: "https://example.invalid/c.tar",
     version: "2",
@@ -243,14 +243,14 @@ test("[image-build] another agent's network is denied", () => {
   });
 });
 
-test("[image-build] an unknown network is denied not-found", () => {
+test("[image-build] an unknown network is rejected with not-found status", () => {
   assertDenies(decide({ method: "POST", path: "/build", query: "networkmode=missing-net" }), {
     status: "not-found",
     reason: "no such network: missing-net",
   });
 });
 
-test("[image-build] a malformed network name is denied not-found", () => {
+test("[image-build] a malformed network name is rejected with not-found status", () => {
   assertDenies(decide({ method: "POST", path: "/build", query: "networkmode=a%2Fb" }), {
     status: "not-found",
     reason: "no such network: a/b",

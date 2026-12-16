@@ -165,7 +165,7 @@ test("a minimal create is allowed and labelled with the owning agent", () => {
   });
 });
 
-test("name and platform are the query parameters", () => {
+test("name and platform query parameters are forwarded", () => {
   const query = "name=work&platform=linux%2Famd64";
   assertAllowsForwarding(decideCreate(createBody(), { query }), {
     path: "/v1.56/containers/create",
@@ -174,7 +174,7 @@ test("name and platform are the query parameters", () => {
   });
 });
 
-test("a create without a JSON body is denied malformed", () => {
+test("a create without a JSON body is rejected with malformed status", () => {
   assertDenies(decideCreate(null), {
     status: "malformed",
     reason: "a container create needs a JSON body",
@@ -446,7 +446,7 @@ test("privileged mode is denied", () => {
   });
 });
 
-test("a privileged flag spelled in lower case names the reviewed spelling", () => {
+test("a privileged flag spelled in lower case names the Docker API spelling", () => {
   assertDenies(decideCreate('{"Image":"alpine","HostConfig":{"privileged":true}}'), {
     status: "forbidden",
     reason:
@@ -502,7 +502,7 @@ test("sharing the host's process or network namespace is denied", () => {
   });
 });
 
-test("IpcMode accepts its reviewed values and denies another value", () => {
+test("IpcMode accepts its listed values and denies another value", () => {
   for (const value of ["", "none", "private", "shareable"]) {
     assertAllowsForwarding(decideCreate(withHostConfig({ IpcMode: value })), {
       path: "/v1.56/containers/create",
@@ -703,7 +703,7 @@ test("an endpoint link naming another container is denied", () => {
   });
 });
 
-test("a malformed endpoint link is denied not-found", () => {
+test("a malformed endpoint link is rejected with not-found status", () => {
   const body = createBody({
     NetworkingConfig: { EndpointsConfig: { bridge: { Links: ["a/b"] } } },
   });
@@ -733,7 +733,7 @@ test("another agent's network is denied", () => {
   });
 });
 
-test("a network name that now resolves to another agent's network is denied", () => {
+test("a network name that resolves to another agent's network is denied", () => {
   const resolved = resolvedObjects({
     networks: { "agent-net": { id: OTHER_NETWORK_ID, name: "agent-net" } },
   });
@@ -743,14 +743,14 @@ test("a network name that now resolves to another agent's network is denied", ()
   });
 });
 
-test("creating a container on an unknown network is denied not-found", () => {
+test("creating a container on an unknown network is rejected with not-found status", () => {
   assertDenies(decideCreate(withHostConfig({ NetworkMode: "missing-net" })), {
     status: "not-found",
     reason: "no such network: missing-net",
   });
 });
 
-test("a container create naming a malformed container reference is denied not-found", () => {
+test("a container create naming a malformed container reference is rejected with not-found status", () => {
   const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
     [{ VolumesFrom: ["/etc:ro"] }, "/etc"],
     [{ VolumesFrom: [""] }, ""],
@@ -766,7 +766,7 @@ test("a container create naming a malformed container reference is denied not-fo
   }
 });
 
-test("a container create naming a malformed network reference is denied not-found", () => {
+test("a container create naming a malformed network reference is rejected with not-found status", () => {
   const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
     [{ HostConfig: { NetworkMode: "a/b" } }, "a/b"],
     [{ NetworkingConfig: { EndpointsConfig: { "a/b": {} } } }, "a/b"],
@@ -791,7 +791,7 @@ test("a container reference the daemon could not resolve is never forwarded", ()
   assert.equal(Object.hasOwn(denied, "request"), false);
 });
 
-test("a __proto__ endpoint key is reviewed as data, not as a prototype", () => {
+test("a __proto__ endpoint key is treated as data, not as a prototype", () => {
   const body =
     '{"Image":"alpine","NetworkingConfig":{"EndpointsConfig":{"__proto__":{"nono":"polluted"}}}}';
   assertDenies(decideCreate(body), {
@@ -801,7 +801,7 @@ test("a __proto__ endpoint key is reviewed as data, not as a prototype", () => {
   assert.equal(({} as Record<string, unknown>)["nono"], undefined);
 });
 
-test("an encoded path separator in the route path is denied forbidden", () => {
+test("an encoded path separator in the route path is rejected with forbidden status", () => {
   assertDenies(decideCreate(createBody(), { path: "/containers%2Fcreate" }), {
     status: "forbidden",
     reason: 'path segment "containers%2Fcreate" is not allowed',

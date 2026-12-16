@@ -20,7 +20,7 @@ import {
  * replies.
  */
 
-test("an unreachable Docker daemon is reported with its socket path", async (t) => {
+test("an unreachable Docker daemon is answered with a 502 naming its socket path", async (t) => {
   const fixture = await startFixture(t);
   await fixture.daemon.close();
   const reply = await send(fixture, "GET", "/_ping");
@@ -32,7 +32,7 @@ test("an unreachable Docker daemon is reported with its socket path", async (t) 
   assert.ok(message.endsWith(")"));
 });
 
-test("an unreachable daemon is reported with its reason", async (t) => {
+test("an unreachable Docker daemon is answered with a 502 naming the failure reason", async (t) => {
   const directory = await temporaryDirectory(t, "d-unreach-");
   const missingSocketPath = unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket");
   const paseoHome = await resolveDirectoryPath(directory, "Paseo home directory");
@@ -53,7 +53,7 @@ test("an unreachable daemon is reported with its reason", async (t) => {
   assert.match(message, /ENOENT|ECONNREFUSED/);
 });
 
-test("the advertised API version never exceeds the reviewed version and only the legacy builder is offered", async (t) => {
+test("the advertised API version never exceeds the Reviewed Docker API version and only the legacy builder is offered", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.apiVersion = "1.99";
   const ping = await send(fixture, "HEAD", "/_ping");
@@ -65,7 +65,7 @@ test("the advertised API version never exceeds the reviewed version and only the
   );
 });
 
-test("an unversioned request is forwarded at the older version the daemon reports from its /_ping Api-Version header", async (t) => {
+test("an unversioned request is forwarded at the daemon's API version when it is older than the Reviewed Docker API version", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.apiVersion = "1.50";
   await send(fixture, "GET", "/containers/json");

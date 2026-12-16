@@ -89,14 +89,14 @@ test("[pipeline] a path matched at another method is denied for sandboxed agents
   });
 });
 
-test("[pipeline] a request at a newer API version than reviewed is denied", () => {
+test("[pipeline] a request at a newer API version than the Reviewed Docker API version is denied", () => {
   assertDenies(decide({ path: "/v1.57/_ping" }, [fakePolicy()]), {
     status: "forbidden",
     reason: "Docker API version 1.57 is newer than the reviewed version 1.56",
   });
 });
 
-test("[pipeline] an unversioned request is forwarded at the reviewed version", () => {
+test("[pipeline] an unversioned request is forwarded at the Reviewed Docker API version", () => {
   assertAllowsForwarding(decide({ path: "/_ping" }, [fakePolicy()]), { path: "/v1.56/_ping" });
 });
 
@@ -107,7 +107,7 @@ test("[pipeline] an unversioned request is forwarded at an older daemon's versio
   );
 });
 
-test("[pipeline] a request at or below the reviewed version keeps its version", () => {
+test("[pipeline] a request at or below the Reviewed Docker API version keeps its version", () => {
   assertAllowsForwarding(decide({ path: "/v1.44/_ping" }, [fakePolicy()]), {
     path: "/v1.44/_ping",
   });
@@ -123,7 +123,7 @@ test("[pipeline] a segment that decodes to a hidden separator, NUL, or dot is de
   }
 });
 
-test("[pipeline] an unlisted query parameter is denied forbidden", () => {
+test("[pipeline] an unlisted query parameter is rejected with forbidden status", () => {
   const policies = [fakePolicy({ queryParameters: { listed: unrestricted } })];
   assertDenies(decide({ path: "/_ping", query: "other=1" }, policies), {
     status: "forbidden",
@@ -216,7 +216,7 @@ test("[pipeline] a reference the daemon does not know is denied not found before
   assert.equal(decideCalls, 0);
 });
 
-test("[pipeline] an unlisted body field is denied forbidden", () => {
+test("[pipeline] an unlisted body field is rejected with forbidden status", () => {
   const policies = [jsonPolicy({ Name: text })];
   assertDenies(decide({ method: "POST", path: "/fake", bodyText: '{"Other":1}' }, policies), {
     status: "forbidden",
@@ -224,7 +224,7 @@ test("[pipeline] an unlisted body field is denied forbidden", () => {
   });
 });
 
-test("[pipeline] a body field differing only by case names the reviewed spelling", () => {
+test("[pipeline] a body field differing only by case names the Docker API spelling", () => {
   const policies = [jsonPolicy({ Name: text })];
   assertDenies(decide({ method: "POST", path: "/fake", bodyText: '{"name":"value"}' }, policies), {
     status: "forbidden",
@@ -305,7 +305,7 @@ test("[pipeline] a client-keyed map with a __proto__ key stays data", () => {
   assert.equal(({} as Record<string, unknown>)["polluted"], undefined);
 });
 
-test("[pipeline] a route without decide allows the reviewed request", () => {
+test("[pipeline] a route without decide allows the request and applies its field forwards", () => {
   const policies = [jsonPolicy({ Value: { review: () => null, forward: () => "changed" } })];
   assertAllowsForwarding(
     decide({ method: "POST", path: "/fake", bodyText: '{"Value":"client"}' }, policies),
@@ -313,7 +313,7 @@ test("[pipeline] a route without decide allows the reviewed request", () => {
   );
 });
 
-test("[pipeline] a route with decide receives the reviewed request and the agent snapshot", () => {
+test("[pipeline] a route with decide receives the forwarded request, the agent snapshot, and the resolved objects", () => {
   const received: {
     value: {
       readonly path: string;

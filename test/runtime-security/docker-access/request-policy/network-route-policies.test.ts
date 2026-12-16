@@ -110,7 +110,7 @@ test("[network-create] a new network is allowed with the owner label and no extr
   );
 });
 
-test("[network-create] an unsupported driver is denied forbidden", () => {
+test("[network-create] an unsupported driver is rejected with forbidden status", () => {
   for (const driver of ["overlay", "macvlan"]) {
     assertDenies(
       decide({
@@ -123,7 +123,7 @@ test("[network-create] an unsupported driver is denied forbidden", () => {
   }
 });
 
-test("[network-create] copied configuration, ingress, non-MTU options, a reserved label, and an unknown field are denied forbidden", () => {
+test("[network-create] copied configuration, ingress, non-MTU options, a reserved label, and an unknown field are rejected with forbidden status", () => {
   const denials: ReadonlyArray<{
     readonly label: string;
     readonly bodyText: string;
@@ -210,7 +210,7 @@ test("[network-inspect] the agent's network, bridge, and none are allowed by ful
   }
 });
 
-test("[network-inspect, network-remove] a network that is not the agent's is denied forbidden", () => {
+test("[network-inspect, network-remove] a network that is not the agent's is rejected with forbidden status", () => {
   const cases: ReadonlyArray<readonly [string, string, string]> = [
     ["inspect", "GET", "host"],
     ["inspect", "GET", "other-net"],
@@ -308,7 +308,7 @@ test("[network-connect] the agent's container by name, short ID, and full ID is 
   }
 });
 
-test("[network-connect, network-disconnect] another agent's container is denied forbidden", () => {
+test("[network-connect, network-disconnect] another agent's container is rejected with forbidden status", () => {
   for (const action of ["connect", "disconnect"]) {
     assertDenies(
       decide({
@@ -325,7 +325,7 @@ test("[network-connect, network-disconnect] another agent's container is denied 
   }
 });
 
-test("[network-connect] a name that now resolves to another agent's container is denied forbidden", () => {
+test("[network-connect] a name that resolves to another agent's container is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -339,7 +339,7 @@ test("[network-connect] a name that now resolves to another agent's container is
   );
 });
 
-test("[network-connect] a malformed container reference is denied not-found", () => {
+test("[network-connect] a malformed container reference is rejected with not-found status", () => {
   for (const container of ["a/b", ""]) {
     assertDenies(
       decide({
@@ -352,7 +352,7 @@ test("[network-connect] a malformed container reference is denied not-found", ()
   }
 });
 
-test("[network-connect, network-disconnect] a network that is not the agent's or shared is denied forbidden", () => {
+test("[network-connect, network-disconnect] a network that is not the agent's or shared is rejected with forbidden status", () => {
   const cases: ReadonlyArray<readonly [string, string]> = [
     ["connect", "other-net"],
     ["connect", "host"],
@@ -395,7 +395,7 @@ test("[network-connect] links are rewritten with the full ID and the alias rule"
   );
 });
 
-test("[network-connect] a link to another agent's container is denied forbidden", () => {
+test("[network-connect] a link to another agent's container is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -409,7 +409,7 @@ test("[network-connect] a link to another agent's container is denied forbidden"
   );
 });
 
-test("[network-connect] a malformed link reference is denied not-found", () => {
+test("[network-connect] a malformed link reference is rejected with not-found status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -420,7 +420,7 @@ test("[network-connect] a malformed link reference is denied not-found", () => {
   );
 });
 
-test("[network-connect] a network ID in the endpoint configuration is denied forbidden", () => {
+test("[network-connect] a network ID in the endpoint configuration is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -477,7 +477,7 @@ test("[network-disconnect] the agent's container is disconnected from a shared n
   );
 });
 
-test("[network-disconnect] an unknown field is denied forbidden", () => {
+test("[network-disconnect] an unknown field is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",

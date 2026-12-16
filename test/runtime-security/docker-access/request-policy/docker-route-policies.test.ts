@@ -27,12 +27,16 @@ test("[registry] every route name is unique", () => {
   assert.deepEqual(duplicates, []);
 });
 
-test("[registry] only container-attach and exec-start accept an upgrade, and neither reshapes its reply", () => {
+test("[registry] only container-attach and exec-start accept an upgrade", () => {
   const upgradePolicies = dockerRoutePolicies.filter((policy) => policy.upgrade === true);
   assert.deepEqual(
     upgradePolicies.map((policy) => policy.route.name),
     ["container-attach", "exec-start"],
   );
+});
+
+test("[registry] upgrade routes neither filter nor record their reply", () => {
+  const upgradePolicies = dockerRoutePolicies.filter((policy) => policy.upgrade === true);
   for (const policy of upgradePolicies) {
     assert.equal(policy.daemonResponse?.body, undefined);
     assert.equal(policy.daemonResponse?.changes, undefined);

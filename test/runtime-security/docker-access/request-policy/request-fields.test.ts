@@ -76,7 +76,7 @@ test("reviewFields denies an unknown body field with its label", () => {
   );
 });
 
-test("reviewFields names the reviewed spelling of a field that differs only by case", () => {
+test("reviewFields names the Docker API spelling of a field that differs only by case", () => {
   assert.equal(
     reviewFields({ Name: text }, { name: "value" }, "network create", snapshot(), resolvedObjects())
       ?.reason,

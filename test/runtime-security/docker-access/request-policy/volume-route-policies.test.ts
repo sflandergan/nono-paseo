@@ -104,28 +104,28 @@ test("[volume-create] an absent Name is allowed", () => {
   );
 });
 
-test("[volume-create] a non-string Name is denied forbidden", () => {
+test("[volume-create] a non-string Name is rejected with forbidden status", () => {
   assertDenies(decide({ method: "POST", path: "/volumes/create", bodyText: '{"Name":42}' }), {
     status: "forbidden",
     reason: "Name must be a string",
   });
 });
 
-test("[volume-create] an invalid Name is denied malformed", () => {
+test("[volume-create] an invalid Name is rejected with malformed status", () => {
   assertDenies(decide({ method: "POST", path: "/volumes/create", bodyText: '{"Name":"a/b"}' }), {
     status: "malformed",
     reason: 'volume name "a/b" is not valid',
   });
 });
 
-test("[volume-create] an unsupported driver is denied forbidden", () => {
+test("[volume-create] an unsupported driver is rejected with forbidden status", () => {
   assertDenies(
     decide({ method: "POST", path: "/volumes/create", bodyText: '{"Driver":"overlay"}' }),
     { status: "forbidden", reason: 'Driver must be one of "", "local"' },
   );
 });
 
-test("[volume-create] driver options are denied forbidden", () => {
+test("[volume-create] driver options are rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -136,7 +136,7 @@ test("[volume-create] driver options are denied forbidden", () => {
   );
 });
 
-test("[volume-create] a reserved label is denied forbidden", () => {
+test("[volume-create] a reserved label is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -147,7 +147,7 @@ test("[volume-create] a reserved label is denied forbidden", () => {
   );
 });
 
-test("[volume-create] a cluster volume spec is denied forbidden", () => {
+test("[volume-create] a cluster volume spec is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -158,7 +158,7 @@ test("[volume-create] a cluster volume spec is denied forbidden", () => {
   );
 });
 
-test("[volume-create] an unknown field is denied forbidden", () => {
+test("[volume-create] an unknown field is rejected with forbidden status", () => {
   assertDenies(decide({ method: "POST", path: "/volumes/create", bodyText: '{"Mode":"rw"}' }), {
     status: "forbidden",
     reason: 'unknown field "Mode" in volume-create is not allowed',
@@ -220,14 +220,14 @@ test("[volume-inspect] the agent's volume is allowed", () => {
   });
 });
 
-test("[volume-inspect] another agent's volume is denied forbidden", () => {
+test("[volume-inspect] another agent's volume is rejected with forbidden status", () => {
   assertDenies(decide({ path: "/volumes/other-data" }), {
     status: "forbidden",
     reason: 'volume "other-data" does not belong to this agent',
   });
 });
 
-test("[volume-inspect] a volume the daemon has never recorded is denied forbidden", () => {
+test("[volume-inspect] a volume the daemon has never recorded is rejected with forbidden status", () => {
   assertDenies(decide({ path: "/volumes/missing-data" }), {
     status: "forbidden",
     reason: 'volume "missing-data" does not belong to this agent',
@@ -242,7 +242,7 @@ test("[volume-remove] the agent's volume is removed with force forwarded", () =>
   });
 });
 
-test("[volume-remove] another agent's volume is denied forbidden", () => {
+test("[volume-remove] another agent's volume is rejected with forbidden status", () => {
   assertDenies(decide({ method: "DELETE", path: "/volumes/other-data" }), {
     status: "forbidden",
     reason: 'volume "other-data" does not belong to this agent',

@@ -19,7 +19,7 @@ import {
  * keep-alive; listing shaping; wait headers; and streamed or oversized replies.
  */
 
-test("a refused container create never reaches the Docker daemon", async (t) => {
+test("creation of privileged containers is refused and not forwarded to docker daemon", async (t) => {
   const fixture = await startFixture(t);
   const reply = await send(
     fixture,
@@ -59,7 +59,7 @@ test("the agent's container is forwarded by its full ID when addressed by name",
   assert.equal(fixture.daemon.forwarded.at(-1)?.path, `/v1.56/containers/${id}/json`);
 });
 
-test("every request on one connection is checked", async (t) => {
+test("a refused request after an allowed one on the same keep-alive connection is not forwarded", async (t) => {
   const fixture = await startFixture(t);
   const socket = await openRawConnection(fixture);
   socket.write(rawRequest("GET", "/v1.56/containers/json"));

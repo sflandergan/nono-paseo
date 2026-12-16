@@ -56,7 +56,7 @@ test("a container create the daemon rejects adds nothing", async (t) => {
   assert.deepEqual([fixture.resources.containers(), fixture.resources.volumes()], [[], []]);
 });
 
-test("a container create whose successful reply is not JSON still records its anonymous volumes", async (t) => {
+test("a container create whose successful reply is not JSON still keeps its anonymous volumes as agent objects", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.createReply = { status: 201, body: "created" };
   const reply = await send(
@@ -69,7 +69,7 @@ test("a container create whose successful reply is not JSON still records its an
   assert.deepEqual(fixture.resources.volumes(), [anonymousVolumeNameFor("agent-1")]);
 });
 
-test("a container create whose successful reply breaks off still records its anonymous volumes", async (t) => {
+test("a container create whose successful reply is cut off still keeps its anonymous volumes as agent objects", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.createReply = {
     status: 201,

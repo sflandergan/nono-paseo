@@ -76,7 +76,7 @@ test("a network belonging to another agent is denied", () => {
   });
 });
 
-test("the shared bridge and none networks are allowed where sharing is reviewed", () => {
+test("the agent's network, bridge, and none are allowed by the shared-network check", () => {
   assert.equal(
     denyUnlessAgentOrSharedNetwork(network("bridge"), snapshot(), resolvedObjects()),
     null,
@@ -91,7 +91,7 @@ test("the shared bridge and none networks are allowed where sharing is reviewed"
   );
 });
 
-test("the host network and another agent's network are denied where sharing is reviewed", () => {
+test("the host network and another agent's network are rejected with forbidden status by the shared-network check", () => {
   assert.deepEqual(denyUnlessAgentOrSharedNetwork(network("host"), snapshot(), resolvedObjects()), {
     decision: "deny",
     status: "forbidden",
@@ -142,7 +142,7 @@ test("an exec instance running in another agent's container is denied", () => {
   });
 });
 
-test("an exec instance the daemon does not know is reported as not found", () => {
+test("an exec instance the daemon does not know is rejected with not-found status", () => {
   const denial = denyUnlessExecInAgentContainer(UNKNOWN_EXEC_ID, snapshot(), resolvedObjects());
   assert.deepEqual(denial, {
     decision: "deny",

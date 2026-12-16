@@ -164,7 +164,7 @@ test("concurrent changes leave one complete file in a private directory", async 
   }
 });
 
-test("a failed save is reported and later saves still succeed", async () => {
+test("a failed save logs a warning and later saves still succeed", async () => {
   const fixture = await createFileFixture();
   try {
     const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
@@ -184,7 +184,7 @@ test("a failed save is reported and later saves still succeed", async () => {
   }
 });
 
-test("an unreadable file is treated as empty and reported", async () => {
+test("an unreadable file is treated as empty and logs a warning naming the agent", async () => {
   const fixture = await createFileFixture();
   try {
     await mkdir(fixture.directory, { recursive: true });
@@ -238,7 +238,7 @@ test("deleting the file removes it and the agent from the listing", async () => 
   }
 });
 
-test("an agent whose file path cannot be read loads as empty and is reported", async () => {
+test("an agent whose file path cannot be read loads as empty and logs a warning naming the agent", async () => {
   const fixture = await createFileFixture();
   try {
     await mkdir(join(fixture.paseoHome, "nono-paseo", "docker"), { recursive: true });

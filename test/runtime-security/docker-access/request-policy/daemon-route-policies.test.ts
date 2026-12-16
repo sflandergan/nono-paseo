@@ -19,7 +19,7 @@ function eventQuery(requestQuery: string, filters: unknown): string {
   return query.toString();
 }
 
-test("[ping] GET and HEAD are allowed at the reviewed version", () => {
+test("[ping] GET and HEAD are allowed at the Reviewed Docker API version", () => {
   for (const method of ["GET", "HEAD"]) {
     assertAllowsForwarding(decide({ method, path: "/_ping" }), { path: "/v1.56/_ping" });
   }
@@ -59,7 +59,7 @@ test("[ping] the reply advertises an older daemon's API version", () => {
   assert.equal(forwarded["api-version"], "1.47");
 });
 
-test("[version] a daemon read is allowed at the reviewed version", () => {
+test("[version] a daemon read is allowed at the Reviewed Docker API version", () => {
   assertAllowsForwarding(decide({ path: "/version" }), { path: "/v1.56/version" });
 });
 
@@ -98,7 +98,7 @@ test("[version] a version reply that is not an object is unchanged", () => {
   assert.equal(unchanged, "pong");
 });
 
-test("[info] a daemon read is allowed at the reviewed version", () => {
+test("[info] a daemon read is allowed at the Reviewed Docker API version", () => {
   assertAllowsForwarding(decide({ path: "/info" }), { path: "/v1.56/info" });
 });
 
@@ -143,14 +143,14 @@ test("[events] since and until are forwarded with the owner label filter", () =>
   });
 });
 
-test("[events] filters that are not a JSON object are denied malformed", () => {
+test("[events] filters that are not a JSON object are rejected with malformed status", () => {
   assertDenies(decide({ path: "/events", query: eventQuery("", []) }), {
     status: "malformed",
     reason: "events filters must be a JSON object",
   });
 });
 
-test("[events] an invalid label value is denied malformed", () => {
+test("[events] an invalid label value is rejected with malformed status", () => {
   for (const label of ["role=db", ["role=db", 1]]) {
     assertDenies(decide({ path: "/events", query: eventQuery("", { label }) }), {
       status: "malformed",
@@ -159,7 +159,7 @@ test("[events] an invalid label value is denied malformed", () => {
   }
 });
 
-test("[events] non-JSON filters are denied malformed", () => {
+test("[events] non-JSON filters are rejected with malformed status", () => {
   assertDenies(decide({ path: "/events", query: "filters=not-json" }), {
     status: "malformed",
     reason: "events filters must be a JSON object",

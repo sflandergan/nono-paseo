@@ -108,7 +108,7 @@ test("an API version is a major and minor number", () => {
   }
 });
 
-test("an API version newer than the reviewed version compares as newer", () => {
+test("an API version newer than the Reviewed Docker API version compares as newer", () => {
   const newer = parseDockerApiVersion("1.57");
   assert.ok(newer !== null);
   assert.ok(compareDockerApiVersions(newer, REVIEWED_DOCKER_API_VERSION) > 0);

@@ -42,7 +42,7 @@ test("a command in the agent's container streams both ways once it is allowed", 
   assert.equal(fixture.daemon.upgrades.length, 1);
 });
 
-test("an upgrade body delivered with the headers is checked before the upgrade", async (t) => {
+test("an allowed upgrade body sent with the headers is forwarded and the stream upgrades", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "web");
   const exec = await send(
@@ -63,6 +63,35 @@ test("an upgrade body delivered with the headers is checked before the upgrade",
   socket.destroy();
   assert.match(text, /^HTTP\/1\.1 101/);
   assert.equal(fixture.daemon.upgrades.length, 1);
+});
+
+test("an upgrade body sent with the headers is checked and a denied body is refused before the upgrade", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["true"],"AttachStdout":true}',
+  );
+  const execId = (exec.json as { Id: string }).Id;
+  const socket = await openRawConnection(fixture);
+  // Without Content-Length, Node delivers these body bytes in the upgrade request's `head`
+  // buffer rather than its request stream.
+  socket.write(
+    `POST /v1.56/exec/${execId}/start HTTP/1.1\r\nHost: docker\r\n` +
+      `${UPGRADE_HEADERS}Content-Type: application/json\r\n\r\n{"Detach":false,"Tty":false,"Unknown":1}`,
+  );
+  const text = await withTimeout(
+    textUntil(socket, (received) => received.endsWith("}")),
+    2_000,
+    "the refused upgrade reply",
+  );
+  socket.destroy();
+  assert.match(text, /^HTTP\/1\.1 403/);
+  const body = JSON.parse(text.slice(text.indexOf("\r\n\r\n") + 4)) as { message: string };
+  assert.equal(body.message, 'nono-paseo: unknown field "Unknown" in exec-start is not allowed');
+  assert.deepEqual(fixture.daemon.upgrades, []);
 });
 
 test("upgrade stream bytes sent past the body are forwarded after the upgrade", async (t) => {

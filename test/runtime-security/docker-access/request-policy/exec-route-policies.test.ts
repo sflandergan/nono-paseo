@@ -57,7 +57,7 @@ for (const route of EXEC_OPERATION_ROUTES) {
     );
   });
 
-  test(`[${route.name}] an exec instance in another container is denied forbidden`, () => {
+  test(`[${route.name}] an exec instance in another container is rejected with forbidden status`, () => {
     assertDenies(
       decide({
         method: route.methods[0],
@@ -95,7 +95,7 @@ for (const route of EXEC_OPERATION_ROUTES) {
     );
   });
 
-  test(`[${route.name}] an exec instance the daemon does not know is denied not-found`, () => {
+  test(`[${route.name}] an exec instance the daemon does not know is rejected with not-found status`, () => {
     assertDenies(
       decide({
         method: route.methods[0],
@@ -107,7 +107,7 @@ for (const route of EXEC_OPERATION_ROUTES) {
     );
   });
 
-  test(`[${route.name}] a malformed exec ID is denied malformed before the daemon is asked`, () => {
+  test(`[${route.name}] a malformed exec ID is rejected with malformed status before the daemon is asked`, () => {
     let asked = false;
     const resolved: ResolvedDockerObjects = {
       ...resolvedObjects(),
@@ -141,7 +141,7 @@ test("[exec-create] an exec in the agent's container is allowed", () => {
   });
 });
 
-test("[exec-create] Privileged true is denied forbidden", () => {
+test("[exec-create] Privileged true is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -152,7 +152,7 @@ test("[exec-create] Privileged true is denied forbidden", () => {
   );
 });
 
-test("[exec-create] another container is denied forbidden", () => {
+test("[exec-create] another container is rejected with forbidden status", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -163,7 +163,7 @@ test("[exec-create] another container is denied forbidden", () => {
   );
 });
 
-test("[exec-create] a name the daemon now resolves to another container is denied", () => {
+test("[exec-create] a name that resolves to another agent's container is denied", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -174,7 +174,7 @@ test("[exec-create] a name the daemon now resolves to another container is denie
   );
 });
 
-test("[exec-create] an unknown container is denied not-found", () => {
+test("[exec-create] an unknown container is rejected with not-found status", () => {
   assertDenies(
     decide({
       method: "POST",

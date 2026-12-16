@@ -233,7 +233,7 @@ test("an endpoint key naming the host network is denied", () => {
   assert.equal(denial.reason, "joining the host network is not allowed");
 });
 
-test("an endpoint key that is a malformed network is denied not-found", () => {
+test("an endpoint key that is a malformed network is rejected with not-found status", () => {
   const denial = denialOf(endpointsConfig, { "a/b": {} }, "EndpointsConfig");
   assert.equal(denial.status, "not-found");
   assert.equal(denial.reason, "no such network: a/b");

@@ -134,7 +134,7 @@ function decideClientRequest(clientRequest: ClientRequest): DockerPolicyDecision
 }
 
 for (const clientRequest of DOCKER_CLI_REQUESTS) {
-  test(`the ${clientRequest.situation} request Docker CLI sends is forwarded unchanged apart from its reviewed names`, () => {
+  test(`the ${clientRequest.situation} request Docker CLI sends is forwarded with its object references resolved and owner labels added`, () => {
     const decision = decideClientRequest(clientRequest);
     assertAllowsForwarding(decision, {
       path: clientRequest.forwardedPath,

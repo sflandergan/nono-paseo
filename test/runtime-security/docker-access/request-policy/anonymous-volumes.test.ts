@@ -142,7 +142,7 @@ test("anonymous Binds, Volumes, and Mounts are named in order", () => {
   });
 });
 
-test("complete is pure: it never changes its input and two calls are independent", () => {
+test("completing a body twice fills each copy from its own reserved names and leaves the original body unchanged", () => {
   const body = anonymousBody();
   const before = structuredClone(body);
   const needingNames = completedBody(allowWithAnonymousVolumes(reviewedRequest(body), body));

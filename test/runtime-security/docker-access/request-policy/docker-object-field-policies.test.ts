@@ -21,7 +21,7 @@ function reviewed(value: unknown, field = "Links") {
   return denial;
 }
 
-test("[agent-container-reference] references come from a name, a short ID, a full ID, and a name with an alias", () => {
+test("[agent-container-reference] a name, short ID, full ID, or name with an alias is looked up as that container reference", () => {
   for (const [value, expected] of [
     ["agent-db", "agent-db"],
     ["cccccccccccc", "cccccccccccc"],
@@ -35,13 +35,13 @@ test("[agent-container-reference] references come from a name, a short ID, a ful
   }
 });
 
-test("[agent-container-reference] a value that is not a string names nothing", () => {
+test("[agent-container-reference] a value that is not a string is not looked up", () => {
   for (const value of [undefined, null, 42, true, {}, []]) {
     assert.deepEqual(policy.references?.(value), noDockerObjectReferences);
   }
 });
 
-test("[agent-container-reference] a malformed container reference names nothing", () => {
+test("[agent-container-reference] a malformed container reference is not looked up", () => {
   for (const value of ["", "a/b", "a\\b", "a\0b"]) {
     assert.deepEqual(policy.references?.(value), noDockerObjectReferences);
   }
@@ -53,7 +53,7 @@ test("[agent-container-reference] the agent's container is allowed by a name, a 
   }
 });
 
-test("[agent-container-reference] another agent's container is denied forbidden", () => {
+test("[agent-container-reference] another agent's container is rejected with forbidden status", () => {
   for (const [value, source] of [
     ["other-db", "other-db"],
     ["other-db:db", "other-db"],
@@ -65,14 +65,14 @@ test("[agent-container-reference] another agent's container is denied forbidden"
   }
 });
 
-test("[agent-container-reference] a container the daemon does not know is denied not-found", () => {
+test("[agent-container-reference] a container the daemon does not know is rejected with not-found status", () => {
   assertDenies(reviewed("missing"), {
     status: "not-found",
     reason: "no such container: missing",
   });
 });
 
-test("[agent-container-reference] a malformed reference is denied not-found", () => {
+test("[agent-container-reference] a malformed reference is rejected with not-found status", () => {
   for (const value of ["a/b", ""]) {
     assertDenies(reviewed(value), {
       status: "not-found",
@@ -81,7 +81,7 @@ test("[agent-container-reference] a malformed reference is denied not-found", ()
   }
 });
 
-test("[agent-container-reference] a value that is not a string is denied forbidden", () => {
+test("[agent-container-reference] a value that is not a string is rejected with forbidden status", () => {
   assertDenies(reviewed(42), { status: "forbidden", reason: "Links must be a string" });
 });
 
