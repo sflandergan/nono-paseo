@@ -3,7 +3,7 @@ import {
   denyUnlessAgentContainer,
   denyUnlessExecInAgentContainer,
 } from "../agent-docker-object-checks.ts";
-import { mustBeEmpty, unrestricted } from "../docker-field-policy-combinators.ts";
+import { mustBeEmpty, unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import { allow, type DockerPolicyDecision } from "../docker-policy-decision.ts";
 import { targetContainerReference, targetExecId } from "../docker-route-path.ts";

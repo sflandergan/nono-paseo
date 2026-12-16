@@ -1,5 +1,5 @@
 import { networkReference, type NetworkReference } from "../../docker-object-reference.ts";
-import { text, unrestricted } from "../docker-field-policy-combinators.ts";
+import { text, unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../docker-field-policy.ts";
 import {
   isDaemonDefaultNetworkMode,

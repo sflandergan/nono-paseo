@@ -7,7 +7,7 @@ import {
   isNoNetworking,
 } from "../../docker-network-modes.ts";
 import { CONTAINER_MODE_PREFIX, parseContainerMode } from "../../docker-namespace-modes.ts";
-import { nestedFields, objectKeyedBy } from "../../docker-field-policy-combinators.ts";
+import { nestedFields, objectKeyedBy } from "../../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicy } from "../../docker-field-policy.ts";
 import { noDockerObjectReferences } from "../../docker-object-references.ts";
 import { deny, type Deny } from "../../docker-policy-decision.ts";

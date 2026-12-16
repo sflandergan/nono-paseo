@@ -61,21 +61,21 @@ export interface DockerAccess {
 export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess {
   const daemonSocket = createDockerDaemonSocket(deps.env ?? process.env, deps.logger);
   const resolvePaseoHome = deps.resolvePaseoHome ?? resolvePaseoHomeDirectory;
-  const agentDockerObjectsFilesOnce = memoizeAgentDockerObjectsFiles(resolvePaseoHome, deps.logger);
+  const loadAgentDockerObjectsFiles = memoizeAgentDockerObjectsFiles(resolvePaseoHome, deps.logger);
   const proxyRegistry = createAgentProxyRegistry({
     logger: deps.logger,
     daemonSocket,
     resolvePaseoHome,
-    agentDockerObjectsFilesOnce,
+    loadAgentDockerObjectsFiles,
   });
   const removal = createAgentDockerObjectsRemoval({
     logger: deps.logger,
     daemonSocket,
-    agentDockerObjectsFilesOnce,
+    loadAgentDockerObjectsFiles,
   });
   const cleanUp = createArchivedAgentCleanUp({
     logger: deps.logger,
-    agentDockerObjectsFilesOnce,
+    loadAgentDockerObjectsFiles,
     removal,
   });
   return {
@@ -95,19 +95,23 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
   };
 }
 
+/**
+ * Returns the shared files that keep agents' Docker objects, resolving the Paseo home on first
+ * call; a rejection is not cached.
+ */
 function memoizeAgentDockerObjectsFiles(
   resolvePaseoHome: () => Promise<DirectoryPath>,
   logger: DockerAccessLogger,
 ): () => Promise<AgentDockerObjectsFiles> {
-  let filesOnce: Promise<AgentDockerObjectsFiles> | null = null;
+  let pendingFiles: Promise<AgentDockerObjectsFiles> | null = null;
   return () => {
-    if (filesOnce !== null) return filesOnce;
+    if (pendingFiles !== null) return pendingFiles;
     const pending = resolvePaseoHome().then((paseoHome) =>
       agentDockerObjectsFiles(paseoHome, logger),
     );
-    filesOnce = pending;
+    pendingFiles = pending;
     void pending.catch(() => {
-      if (filesOnce === pending) filesOnce = null;
+      if (pendingFiles === pending) pendingFiles = null;
     });
     return pending;
   };

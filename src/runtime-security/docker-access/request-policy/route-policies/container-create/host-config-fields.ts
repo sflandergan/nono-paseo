@@ -4,7 +4,7 @@ import {
   nestedFields,
   oneOf,
   unrestricted,
-} from "../../docker-field-policy-combinators.ts";
+} from "../../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies } from "../../docker-field-policy.ts";
 import { agentContainerReference } from "../../docker-object-field-policies.ts";
 import { resourceLimitFields } from "../../resource-limit-fields.ts";

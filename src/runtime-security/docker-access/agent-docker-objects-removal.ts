@@ -23,11 +23,8 @@ export interface AgentDockerObjectsRemovalDependencies {
   readonly logger: DockerAccessLogger;
   /** The host's Docker daemon socket check. */
   readonly daemonSocket: DockerDaemonSocket;
-  /**
-   * Returns the shared files that keep agents' Docker objects, resolving the Paseo home on first
-   * call; a rejection is not cached.
-   */
-  readonly agentDockerObjectsFilesOnce: () => Promise<AgentDockerObjectsFiles>;
+  /** Returns the shared files that keep agents' Docker objects. */
+  readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
 }
 
 /**
@@ -42,7 +39,7 @@ export function createAgentDockerObjectsRemoval(
     const daemonSocket = await deps.daemonSocket.available();
     if (daemonSocket === null) return;
     const daemon = createDockerDaemonClient(daemonSocket);
-    const files = await deps.agentDockerObjectsFilesOnce();
+    const files = await deps.loadAgentDockerObjectsFiles();
     const objects = await files.getOrCreate(agentId);
     await removeEach(daemon, objects.containers(), containerPath, deps.logger, (id) =>
       objects.remove({ kind: "container", id }),

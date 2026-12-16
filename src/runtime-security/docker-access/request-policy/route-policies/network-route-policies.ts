@@ -14,7 +14,7 @@ import {
   oneOf,
   text,
   unrestricted,
-} from "../docker-field-policy-combinators.ts";
+} from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
 import {
   isDefaultDockerBridgeNetwork,

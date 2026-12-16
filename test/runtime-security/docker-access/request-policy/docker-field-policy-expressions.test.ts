@@ -8,11 +8,11 @@ import {
   oneOf,
   text,
   unrestricted,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy-combinators.ts";
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy-expressions.ts";
 import type { DockerFieldPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy.ts";
 import { resolvedObjects, snapshot } from "./request-policy-test-support.ts";
 
-/** The Docker field policy combinators. */
+/** The Docker field policy expressions. */
 
 function review(policy: DockerFieldPolicy, value: unknown, field = "Field"): string | null {
   const denial = policy.review(value, field, snapshot(), resolvedObjects());

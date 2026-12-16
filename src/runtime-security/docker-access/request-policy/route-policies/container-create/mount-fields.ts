@@ -6,7 +6,7 @@ import {
   nestedFields,
   text,
   unrestricted,
-} from "../../docker-field-policy-combinators.ts";
+} from "../../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../../docker-field-policy.ts";
 import { deny } from "../../docker-policy-decision.ts";
 import { reviewFields } from "../../request-fields.ts";

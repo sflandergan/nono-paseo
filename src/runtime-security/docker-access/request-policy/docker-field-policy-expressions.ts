@@ -8,8 +8,8 @@ import {
 import { collectFieldReferences, forwardFields, reviewFields } from "./request-fields.ts";
 
 /**
- * Reusable Docker field policies: accept anything, require an empty value, a string, one of a list,
- * or apply other field policies to nested objects and lists.
+ * Reusable Docker field policy expressions: accept anything, require an empty value, a string, one
+ * of a list, or apply field policies to nested objects and lists.
  */
 
 /** Accepts any value; used for fields that cannot reach host resources. */

@@ -21,11 +21,8 @@ export interface ArchivedAgentCleanUp {
 export interface ArchivedAgentCleanUpDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
   readonly logger: DockerAccessLogger;
-  /**
-   * Returns the shared files that keep agents' Docker objects, resolving the Paseo home on first
-   * call; a rejection is not cached.
-   */
-  readonly agentDockerObjectsFilesOnce: () => Promise<AgentDockerObjectsFiles>;
+  /** Returns the shared files that keep agents' Docker objects. */
+  readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
   /** Removes an archived agent's Docker objects from the daemon. */
   readonly removal: AgentDockerObjectsRemoval;
 }
@@ -60,7 +57,7 @@ async function cleanUpArchivedAgents(
   context: PluginHookContext,
   deps: ArchivedAgentCleanUpDependencies,
 ): Promise<void> {
-  const files = await deps.agentDockerObjectsFilesOnce();
+  const files = await deps.loadAgentDockerObjectsFiles();
   for (const agentId of await files.agentsWithFiles()) {
     if (await isArchivedOrMissing(agentId, context, deps.logger))
       await deps.removal.remove(agentId);

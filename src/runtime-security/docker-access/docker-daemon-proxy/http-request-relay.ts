@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import { collectBody, DaemonReplyTooLargeError, parseJsonOrNull } from "../docker-daemon-client.ts";
+import { DaemonReplyTooLargeError, parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import { matchDockerRoute } from "../request-policy/docker-request-policy.ts";
 import type {
@@ -156,9 +156,9 @@ async function relayDaemonReply(
     daemonResponse.pipe(res);
     return;
   }
-  const text = await collectReplyBody(daemonResponse, status, inFlight, context);
+  const text = await readReplyBody(daemonResponse, status, inFlight, context);
   const json = parseJsonOrNull(text);
-  await recordReplyChanges(status, text, json, inFlight, context);
+  await applyReplyObjectChanges(status, text, json, inFlight, context);
   const shaped =
     handling?.body === undefined
       ? json
@@ -178,27 +178,24 @@ function daemonResponseContext(inFlight: ForwardedDockerRequest): DaemonResponse
 }
 
 /**
- * Collects a buffered reply. When a 2xx reply on a route with object changes cannot be read, it
+ * Reads a buffered reply. When a 2xx reply on a route with object changes cannot be read, it
  * records every change that does not need the reply before leaving a warning and reporting the
  * failure.
  */
-async function collectReplyBody(
+async function readReplyBody(
   daemonResponse: IncomingMessage,
   status: number,
   inFlight: ForwardedDockerRequest,
   context: DockerProxyContext,
 ): Promise<string> {
   try {
-    return await collectBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+    return await readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
   } catch (error: unknown) {
     const changes = inFlight.request.routeMatch.policy.daemonResponse?.changes;
     if (status >= 200 && status < 300 && changes !== undefined) {
       await applyObjectChanges(changes(null, daemonResponseContext(inFlight)), context.objects);
-      warnReplyNotRecorded(
-        inFlight,
-        context,
-        status,
-        `its reply could not be read (${describeError(error)})`,
+      context.logger.warn(
+        `nono-paseo: ${inFlight.request.routeMatch.policy.route.name} succeeded (status ${status}) but its reply could not be read (${describeError(error)}); an object it created may not be recorded`,
       );
     }
     throw error;
@@ -206,7 +203,7 @@ async function collectReplyBody(
 }
 
 /** Applies a 2xx reply's object changes, warning when a non-empty reply was not JSON. */
-async function recordReplyChanges(
+async function applyReplyObjectChanges(
   status: number,
   text: string,
   json: unknown,
@@ -216,21 +213,11 @@ async function recordReplyChanges(
   const changes = inFlight.request.routeMatch.policy.daemonResponse?.changes;
   if (status < 200 || status >= 300 || changes === undefined) return;
   if (json === null && text !== "") {
-    warnReplyNotRecorded(inFlight, context, status, "its reply was not JSON");
+    context.logger.warn(
+      `nono-paseo: ${inFlight.request.routeMatch.policy.route.name} succeeded (status ${status}) but its reply was not JSON; an object it created may not be recorded`,
+    );
   }
   await applyObjectChanges(changes(json, daemonResponseContext(inFlight)), context.objects);
-}
-
-/** Logs that a successful reply could not record every object change it may have made. */
-function warnReplyNotRecorded(
-  inFlight: ForwardedDockerRequest,
-  context: DockerProxyContext,
-  status: number,
-  unreadableReply: string,
-): void {
-  context.logger.warn(
-    `nono-paseo: ${inFlight.request.routeMatch.policy.route.name} succeeded (status ${status}) but ${unreadableReply}; an object it created may not be recorded`,
-  );
 }
 
 /** Applies every object change in order; each change is saved before the next one starts. */

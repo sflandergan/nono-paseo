@@ -6,7 +6,7 @@ import {
   parseVolumeName,
 } from "../../volume-name.ts";
 import { denyUnlessAgentVolume } from "../agent-docker-object-checks.ts";
-import { mustBeEmpty, oneOf, unrestricted } from "../docker-field-policy-combinators.ts";
+import { mustBeEmpty, oneOf, unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../docker-field-policy.ts";
 import { noDockerObjectReferences } from "../docker-object-references.ts";
 import { allow, deny, type DockerPolicyDecision } from "../docker-policy-decision.ts";

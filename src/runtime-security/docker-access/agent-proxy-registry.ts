@@ -36,11 +36,8 @@ export interface AgentProxyRegistryDependencies {
   readonly daemonSocket: DockerDaemonSocket;
   /** Resolves the canonical Paseo home directory. */
   readonly resolvePaseoHome: () => Promise<DirectoryPath>;
-  /**
-   * Returns the shared files that keep agents' Docker objects, resolving the Paseo home on first
-   * call; a rejection is not cached.
-   */
-  readonly agentDockerObjectsFilesOnce: () => Promise<AgentDockerObjectsFiles>;
+  /** Returns the shared files that keep agents' Docker objects. */
+  readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
 }
 
 /**
@@ -99,7 +96,7 @@ async function startAgentProxy(
     if (daemonSocket === null) return null;
     const paseoHome = await deps.resolvePaseoHome();
     const socketPath = dockerDaemonProxySocketPath(paseoHome, agentId);
-    const files = await deps.agentDockerObjectsFilesOnce();
+    const files = await deps.loadAgentDockerObjectsFiles();
     const objects = await files.getOrCreate(agentId);
     return await startDockerDaemonProxy({
       socketPath,

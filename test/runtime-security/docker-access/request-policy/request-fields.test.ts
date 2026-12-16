@@ -11,7 +11,7 @@ import {
   oneOf,
   text,
   unrestricted,
-} from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy-combinators.ts";
+} from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-field-policy.ts";
 import { noDockerObjectReferences } from "../../../../src/runtime-security/docker-access/request-policy/docker-object-references.ts";
 import {

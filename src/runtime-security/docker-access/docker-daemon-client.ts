@@ -100,7 +100,7 @@ export function createDockerDaemonClient(socketPath: UnixSocketPath): DockerDaem
 }
 
 /** Reads a whole daemon response body as UTF-8; rejects when it exceeds `limit` bytes. */
-export async function collectBody(stream: AsyncIterable<unknown>, limit: number): Promise<string> {
+export async function readBody(stream: AsyncIterable<unknown>, limit: number): Promise<string> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of stream) {
@@ -135,7 +135,7 @@ function requestJson(
       headers["Content-Length"] = String(Buffer.byteLength(body, "utf8"));
     }
     const req = httpRequest({ socketPath, method, path, headers }, (res) => {
-      collectBody(res, DAEMON_RESPONSE_LIMIT_BYTES).then(
+      readBody(res, DAEMON_RESPONSE_LIMIT_BYTES).then(
         (text) =>
           resolve({
             reachable: true,

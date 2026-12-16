@@ -93,6 +93,9 @@ function matchRouteIn(
 ): DockerRouteMatch | Deny {
   const path = parseDockerApiPath(pathname);
   if ("reason" in path) return deny(path.reason, "forbidden");
+  // Docker clients negotiate their API version from `/_ping` and `/version`, which the proxy caps
+  // at the reviewed version (see `daemon-route-policies.ts`), so only a client that forces a newer
+  // version — for example with `DOCKER_API_VERSION` — reaches this refusal.
   if (
     path.version !== null &&
     compareDockerApiVersions(path.version, REVIEWED_DOCKER_API_VERSION) > 0

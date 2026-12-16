@@ -1,7 +1,7 @@
 import type { ClientRequest, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { describeError } from "../../error-description.ts";
-import { collectBody } from "../docker-daemon-client.ts";
+import { readBody } from "../docker-daemon-client.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import {
   matchDockerRoute,
@@ -177,7 +177,7 @@ function joinUpgradedStreams(
     acceptUpgradedStream(socket, early, context, daemonResponse, upgradedSocket, daemonHead);
   });
   daemonRequest.on("response", (daemonResponse) => {
-    collectBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES).then(
+    readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES).then(
       (text) => writeRawErrorReply(socket, daemonResponse.statusCode ?? 502, text),
       (error: unknown) => failUpgrade(socket, context, error),
     );
