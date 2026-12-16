@@ -63,14 +63,14 @@ test("nestedFields accepts an absent value or an object", () => {
   assert.equal(review(policy, "value"), "Field must be an object");
 });
 
-test("nestedFields reviews its own fields and denies an unreviewed one by its reviewed spelling", () => {
+test("nestedFields reviews its own fields and denies an unknown one by its reviewed spelling", () => {
   const policy = nestedFields({ Name: text });
   assert.equal(review(policy, { Name: "value" }), null);
   assert.equal(
     review(policy, { name: "value" }),
     'Field field "name" has the wrong case; the Docker API field is "Name"',
   );
-  assert.equal(review(policy, { Other: 1 }), 'unreviewed field "Other" in Field is not allowed');
+  assert.equal(review(policy, { Other: 1 }), 'unknown field "Other" in Field is not allowed');
 });
 
 test("nestedFields forwards a new object and leaves its input unchanged", () => {

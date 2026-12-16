@@ -135,7 +135,7 @@ test("[pipeline] an unlisted query parameter is denied forbidden", () => {
   const policies = [fakePolicy({ queryParameters: { listed: unrestricted } })];
   assertDenies(decide({ path: "/_ping", query: "other=1" }, policies), {
     status: "forbidden",
-    reason: 'unreviewed parameter "other" is not allowed',
+    reason: 'unknown parameter "other" is not allowed',
   });
 });
 
@@ -228,7 +228,7 @@ test("[pipeline] an unlisted body field is denied forbidden", () => {
   const policies = [jsonPolicy({ Name: text })];
   assertDenies(decide({ method: "POST", path: "/fake", bodyText: '{"Other":1}' }, policies), {
     status: "forbidden",
-    reason: 'unreviewed field "Other" in fake-route is not allowed',
+    reason: 'unknown field "Other" in fake-route is not allowed',
   });
 });
 

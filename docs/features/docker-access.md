@@ -8,7 +8,7 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
   socket and `DOCKER_HOST` pointing at it, and the proxy is the only path to the daemon.
 - The proxy is default-deny.
 - Request bodies are parsed strictly (every repeated key is refused, including equal values, along
-  with case-variant keys and unreviewed fields) and re-serialised before forwarding.
+  with case-variant keys and unknown fields) and re-serialised before forwarding.
 - No host bind mounts or privileged containers (nor added capabilities, devices, or host
   namespaces).
 - Every container and network reference is resolved to its full ID through the daemon before the

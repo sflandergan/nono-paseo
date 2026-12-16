@@ -47,7 +47,7 @@ function forwardedQuery(query: string): string {
   return new URLSearchParams(query).toString();
 }
 
-test("[registry-login] reviewed credentials are forwarded as JSON", () => {
+test("[registry-login] credentials are forwarded as JSON", () => {
   assertAllowsForwarding(
     decide({
       method: "POST",
@@ -58,7 +58,7 @@ test("[registry-login] reviewed credentials are forwarded as JSON", () => {
   );
 });
 
-test("[registry-login] an unreviewed field is denied forbidden", () => {
+test("[registry-login] an unknown field is denied forbidden", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -67,7 +67,7 @@ test("[registry-login] an unreviewed field is denied forbidden", () => {
     }),
     {
       status: "forbidden",
-      reason: 'unreviewed field "tokenfile" in registry-login is not allowed',
+      reason: 'unknown field "tokenfile" in registry-login is not allowed',
     },
   );
 });
@@ -79,7 +79,7 @@ test("[registry-login] malformed JSON is denied malformed", () => {
   });
 });
 
-test("[registry-login] an unreviewed field is refused without echoing the password", () => {
+test("[registry-login] an unknown field is refused without echoing the password", () => {
   const denied = assertDenies(
     decide({
       method: "POST",
@@ -88,7 +88,7 @@ test("[registry-login] an unreviewed field is refused without echoing the passwo
     }),
     {
       status: "forbidden",
-      reason: 'unreviewed field "tokenfile" in registry-login is not allowed',
+      reason: 'unknown field "tokenfile" in registry-login is not allowed',
     },
   );
   assert.ok(!denied.reason.includes("hunter2"));
@@ -112,7 +112,7 @@ test("[registry-login] a denial never contains the password value", () => {
 test("[registry-login] a query parameter is denied", () => {
   assertDenies(decide({ method: "POST", path: "/auth", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -143,7 +143,7 @@ test("[image-pull] a pull with fromSrc is denied forbidden", () => {
     decide({ method: "POST", path: "/images/create", query: "fromImage=alpine&fromSrc=-" }),
     {
       status: "forbidden",
-      reason: 'unreviewed parameter "fromSrc" is not allowed',
+      reason: 'unknown parameter "fromSrc" is not allowed',
     },
   );
 });
@@ -156,10 +156,10 @@ test("[image-list] the listing parameters are forwarded", () => {
   });
 });
 
-test("[image-list] an unreviewed parameter is denied", () => {
+test("[image-list] an unknown parameter is denied", () => {
   assertDenies(decide({ path: "/images/json", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -169,10 +169,10 @@ test("[image-inspect] a multi-segment image name is inspected", () => {
   });
 });
 
-test("[image-inspect] an unreviewed parameter is denied", () => {
+test("[image-inspect] an unknown parameter is denied", () => {
   assertDenies(decide({ path: "/images/alpine/json", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -186,10 +186,10 @@ test("[image-history] platform is forwarded", () => {
   );
 });
 
-test("[image-history] an unreviewed parameter is denied", () => {
+test("[image-history] an unknown parameter is denied", () => {
   assertDenies(decide({ path: "/images/alpine/history", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -199,10 +199,10 @@ test("[image-distribution] an image's distribution is read", () => {
   });
 });
 
-test("[image-distribution] an unreviewed parameter is denied", () => {
+test("[image-distribution] an unknown parameter is denied", () => {
   assertDenies(decide({ path: "/distribution/library/alpine/json", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -216,10 +216,10 @@ test("[image-tag] repo and tag are forwarded", () => {
   );
 });
 
-test("[image-tag] an unreviewed parameter is denied", () => {
+test("[image-tag] an unknown parameter is denied", () => {
   assertDenies(decide({ method: "POST", path: "/images/alpine/tag", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -231,10 +231,10 @@ test("[image-remove] force, noprune, and platforms are forwarded", () => {
   });
 });
 
-test("[image-remove] an unreviewed parameter is denied", () => {
+test("[image-remove] an unknown parameter is denied", () => {
   assertDenies(decide({ method: "DELETE", path: "/images/library/alpine", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -246,10 +246,10 @@ test("[image-load] quiet and platform are forwarded", () => {
   });
 });
 
-test("[image-load] an unreviewed parameter is denied", () => {
+test("[image-load] an unknown parameter is denied", () => {
   assertDenies(decide({ method: "POST", path: "/images/load", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -261,10 +261,10 @@ test("[image-save] repeated names are forwarded in order", () => {
   });
 });
 
-test("[image-save] an unreviewed parameter is denied", () => {
+test("[image-save] an unknown parameter is denied", () => {
   assertDenies(decide({ path: "/images/get", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -289,7 +289,7 @@ test("[image-build] parameters outside the reviewed list are denied", () => {
       decide({ method: "POST", path: "/build", query: forwardedQuery(`${name}=${value}`) }),
       {
         status: "forbidden",
-        reason: `unreviewed parameter "${name}" is not allowed`,
+        reason: `unknown parameter "${name}" is not allowed`,
       },
     );
   }

@@ -243,17 +243,17 @@ test("[volume-create] a cluster volume spec is denied forbidden", () => {
   );
 });
 
-test("[volume-create] an unreviewed field is denied forbidden", () => {
+test("[volume-create] an unknown field is denied forbidden", () => {
   assertDenies(decide({ method: "POST", path: "/volumes/create", bodyText: '{"Mode":"rw"}' }), {
     status: "forbidden",
-    reason: 'unreviewed field "Mode" in volume-create is not allowed',
+    reason: 'unknown field "Mode" in volume-create is not allowed',
   });
 });
 
 test("[volume-create] a query parameter is denied forbidden", () => {
   assertDenies(decide({ method: "POST", path: "/volumes/create", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -306,10 +306,10 @@ test("[volume-list] filters are forwarded", () => {
   });
 });
 
-test("[volume-list] an unreviewed parameter is denied forbidden", () => {
+test("[volume-list] an unknown parameter is denied forbidden", () => {
   assertDenies(decide({ path: "/volumes", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -333,10 +333,10 @@ test("[volume-inspect] a volume the daemon has never recorded is denied forbidde
   });
 });
 
-test("[volume-inspect] an unreviewed parameter is denied forbidden", () => {
+test("[volume-inspect] an unknown parameter is denied forbidden", () => {
   assertDenies(decide({ path: "/volumes/agent-data", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -367,9 +367,9 @@ test("[volume-remove] a path that is not a volume name changes nothing", () => {
   assert.deepEqual(changes("volume-remove", {}, request), []);
 });
 
-test("[volume-remove] an unreviewed parameter is denied forbidden", () => {
+test("[volume-remove] an unknown parameter is denied forbidden", () => {
   assertDenies(decide({ method: "DELETE", path: "/volumes/agent-data", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });

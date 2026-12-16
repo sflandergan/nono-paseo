@@ -23,7 +23,7 @@ adds a heavy host dependency.
 The plugin runs one in-process Docker daemon proxy per agent on a plugin-owned unix socket outside
 every sandbox grant. Launches of supported providers receive a connect-only grant for that socket
 and `DOCKER_HOST` pointing at it; the real daemon socket is never granted. The proxy is default-deny: it parses
-bodies with exact-case keys, rejects case-variant and duplicate keys and unreviewed fields,
+bodies with exact-case keys, rejects case-variant and duplicate keys and unknown fields,
 forwards its own re-serialised body, refuses every host bind mount, privileged mode, added
 capabilities, devices and host namespaces, and restricts operations to agent Docker objects
 recorded on the host side (labels are informational only). Only the legacy builder is supported.

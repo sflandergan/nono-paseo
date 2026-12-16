@@ -112,7 +112,7 @@ test("[ping] the reply advertises an older daemon's API version", () => {
 test("[ping] a query parameter is denied", () => {
   assertDenies(decide({ path: "/_ping", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -161,7 +161,7 @@ test("[version] a version reply that is not an object is unchanged", () => {
 test("[version] a query parameter is denied", () => {
   assertDenies(decide({ path: "/version", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -172,7 +172,7 @@ test("[info] a daemon read is allowed at the reviewed version", () => {
 test("[info] a query parameter is denied", () => {
   assertDenies(decide({ path: "/info", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -240,9 +240,9 @@ test("[events] non-JSON filters are denied malformed", () => {
   });
 });
 
-test("[events] an unreviewed parameter is denied", () => {
+test("[events] an unknown parameter is denied", () => {
   assertDenies(decide({ path: "/events", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });

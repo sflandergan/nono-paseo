@@ -132,8 +132,8 @@ function readRequestIn(
     readonly daemonApiVersion: DockerApiVersion;
   },
 ): DockerRequest | Deny {
-  const unreviewed = firstUnreviewedQueryParameter(matched.policy.queryParameters, request.query);
-  if (unreviewed !== null) return deny(unreviewed, "forbidden");
+  const unknown = firstUnknownQueryParameter(matched.policy.queryParameters, request.query);
+  if (unknown !== null) return deny(unknown, "forbidden");
   const bodyRead = parseRequestBody(matched.policy.requestBody, request.bodyText);
   if (isDeny(bodyRead)) return bodyRead;
   const body = bodyRead.body;
@@ -200,12 +200,12 @@ function parseRequestBody(
     : deny("request body must be a JSON object", "malformed");
 }
 
-function firstUnreviewedQueryParameter(
+function firstUnknownQueryParameter(
   fields: DockerFieldPolicies,
   query: URLSearchParams,
 ): string | null {
   for (const name of query.keys()) {
-    if (!Object.hasOwn(fields, name)) return `unreviewed parameter "${name}" is not allowed`;
+    if (!Object.hasOwn(fields, name)) return `unknown parameter "${name}" is not allowed`;
   }
   return null;
 }

@@ -68,11 +68,11 @@ test("collectFieldReferences tolerates a field value with the wrong shape", () =
   );
 });
 
-test("reviewFields denies an unreviewed body field with its label", () => {
+test("reviewFields denies an unknown body field with its label", () => {
   assert.equal(
     reviewFields({ Name: text }, { Other: 1 }, "network create", snapshot(), resolvedObjects())
       ?.reason,
-    'unreviewed field "Other" in network create is not allowed',
+    'unknown field "Other" in network create is not allowed',
   );
 });
 
@@ -84,7 +84,7 @@ test("reviewFields names the reviewed spelling of a field that differs only by c
   );
 });
 
-test("reviewFields denies an unreviewed query parameter", () => {
+test("reviewFields denies an unknown query parameter", () => {
   assert.equal(
     reviewFields(
       { listed: unrestricted },
@@ -93,7 +93,7 @@ test("reviewFields denies an unreviewed query parameter", () => {
       snapshot(),
       resolvedObjects(),
     )?.reason,
-    'unreviewed parameter "other" is not allowed',
+    'unknown parameter "other" is not allowed',
   );
 });
 

@@ -171,7 +171,7 @@ test("[container-create] a minimal create is allowed and labelled with the ownin
   });
 });
 
-test("[container-create] name and platform are the reviewed query parameters", () => {
+test("[container-create] name and platform are the query parameters", () => {
   const query = "name=work&platform=linux%2Famd64";
   assertAllowsForwarding(decideCreate(createBody(), { query }), {
     path: "/v1.56/containers/create",
@@ -183,7 +183,7 @@ test("[container-create] name and platform are the reviewed query parameters", (
 test("[container-create] an unlisted query parameter is denied forbidden", () => {
   assertDenies(decideCreate(createBody(), { query: "name=work&x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -389,11 +389,11 @@ test("[container-create] a non-empty BindOptions is denied", () => {
   });
 });
 
-test("[container-create] an unreviewed mount field is denied", () => {
+test("[container-create] an unknown mount field is denied", () => {
   const mount = { Type: "volume", Target: "/data", Unexpected: true };
   assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
     status: "forbidden",
-    reason: 'unreviewed field "Unexpected" in mount is not allowed',
+    reason: 'unknown field "Unexpected" in mount is not allowed',
   });
 });
 
@@ -652,14 +652,14 @@ test("[container-create] client labels in the nono-paseo namespace are denied", 
   });
 });
 
-test("[container-create] unreviewed create fields are denied at every level", () => {
+test("[container-create] unknown create fields are denied at every level", () => {
   assertDenies(decideCreate(createBody({ Unexpected: true })), {
     status: "forbidden",
-    reason: 'unreviewed field "Unexpected" in container-create is not allowed',
+    reason: 'unknown field "Unexpected" in container-create is not allowed',
   });
   assertDenies(decideCreate(withHostConfig({ UnexpectedHostField: true })), {
     status: "forbidden",
-    reason: 'unreviewed field "UnexpectedHostField" in HostConfig is not allowed',
+    reason: 'unknown field "UnexpectedHostField" in HostConfig is not allowed',
   });
 });
 

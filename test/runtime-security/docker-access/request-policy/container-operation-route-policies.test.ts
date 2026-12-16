@@ -243,7 +243,7 @@ for (const route of CONTAINER_OPERATION_ROUTES) {
         query,
         bodyText: route.bodyText,
       }),
-      { status: "forbidden", reason: 'unreviewed parameter "x" is not allowed' },
+      { status: "forbidden", reason: 'unknown parameter "x" is not allowed' },
     );
   });
 }
@@ -329,7 +329,7 @@ test("[container-update] host cgroup and device fields must stay empty", () => {
   }
 });
 
-test("[container-update] an unreviewed field is denied forbidden", () => {
+test("[container-update] an unknown field is denied forbidden", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -338,7 +338,7 @@ test("[container-update] an unreviewed field is denied forbidden", () => {
     }),
     {
       status: "forbidden",
-      reason: 'unreviewed field "Cgroup" in container-update is not allowed',
+      reason: 'unknown field "Cgroup" in container-update is not allowed',
     },
   );
 });
@@ -438,9 +438,9 @@ test("[container-list] the listing parameters are forwarded", () => {
   });
 });
 
-test("[container-list] an unreviewed parameter is denied forbidden", () => {
+test("[container-list] an unknown parameter is denied forbidden", () => {
   assertDenies(decide({ path: "/containers/json", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });

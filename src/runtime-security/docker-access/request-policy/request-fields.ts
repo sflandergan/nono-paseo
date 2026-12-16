@@ -38,7 +38,7 @@ export function collectFieldReferences(
 /**
  * Reviews every request field. A body field without a policy is denied, naming the reviewed
  * spelling when it differs only by case; a query parameter without a policy is denied as
- * unreviewed. A repeated query parameter has each value reviewed separately.
+ * unknown. A repeated query parameter has each value reviewed separately.
  */
 export function reviewFields(
   fields: DockerFieldPolicies,
@@ -107,7 +107,7 @@ function reviewQueryFields(
   for (const [name, entry] of query.entries()) {
     const policy = fieldPolicy(fields, name);
     if (policy === undefined)
-      return deny(`unreviewed parameter "${name}" is not allowed`, "forbidden");
+      return deny(`unknown parameter "${name}" is not allowed`, "forbidden");
     const denial = policy.review(entry, name, agent, dockerObjects);
     if (denial !== null) return denial;
   }
@@ -123,7 +123,7 @@ function reviewBodyFields(
 ): Deny | null {
   for (const field of Object.keys(object)) {
     const policy = fieldPolicy(fields, field);
-    if (policy === undefined) return deny(unreviewedFieldReason(field, fields, label), "forbidden");
+    if (policy === undefined) return deny(unknownFieldReason(field, fields, label), "forbidden");
     const denial = policy.review(object[field], field, agent, dockerObjects);
     if (denial !== null) return denial;
   }
@@ -162,9 +162,11 @@ function fieldPolicy(fields: DockerFieldPolicies, field: string): DockerFieldPol
   return Object.hasOwn(fields, field) ? fields[field] : undefined;
 }
 
-function unreviewedFieldReason(field: string, fields: DockerFieldPolicies, label: string): string {
-  const reviewed = Object.keys(fields).find((name) => name.toLowerCase() === field.toLowerCase());
-  return reviewed === undefined
-    ? `unreviewed field "${field}" in ${label} is not allowed`
-    : `${label} field "${field}" has the wrong case; the Docker API field is "${reviewed}"`;
+function unknownFieldReason(field: string, fields: DockerFieldPolicies, label: string): string {
+  const listedField = Object.keys(fields).find(
+    (name) => name.toLowerCase() === field.toLowerCase(),
+  );
+  return listedField === undefined
+    ? `unknown field "${field}" in ${label} is not allowed`
+    : `${label} field "${field}" has the wrong case; the Docker API field is "${listedField}"`;
 }

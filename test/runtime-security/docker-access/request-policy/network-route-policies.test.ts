@@ -236,7 +236,7 @@ test("[network-create] interface options other than the MTU are denied forbidden
     }),
     {
       status: "forbidden",
-      reason: 'unreviewed field "com.docker.network.bridge.name" in Options is not allowed',
+      reason: 'unknown field "com.docker.network.bridge.name" in Options is not allowed',
     },
   );
 });
@@ -264,7 +264,7 @@ test("[network-create] a reserved label is denied forbidden", () => {
   );
 });
 
-test("[network-create] an unreviewed field is denied forbidden", () => {
+test("[network-create] an unknown field is denied forbidden", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -273,7 +273,7 @@ test("[network-create] an unreviewed field is denied forbidden", () => {
     }),
     {
       status: "forbidden",
-      reason: 'unreviewed field "EnableIPMasquerade" in network-create is not allowed',
+      reason: 'unknown field "EnableIPMasquerade" in network-create is not allowed',
     },
   );
 });
@@ -281,7 +281,7 @@ test("[network-create] an unreviewed field is denied forbidden", () => {
 test("[network-create] a query parameter is denied forbidden", () => {
   assertDenies(decide({ method: "POST", path: "/networks/create", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -372,10 +372,10 @@ test("[network-inspect] verbose and scope are forwarded", () => {
   });
 });
 
-test("[network-inspect] an unreviewed parameter is denied forbidden", () => {
+test("[network-inspect] an unknown parameter is denied forbidden", () => {
   assertDenies(decide({ path: "/networks/agent-net", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -401,10 +401,10 @@ test("[network-list] filters are forwarded", () => {
   });
 });
 
-test("[network-list] an unreviewed parameter is denied forbidden", () => {
+test("[network-list] an unknown parameter is denied forbidden", () => {
   assertDenies(decide({ path: "/networks", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -573,7 +573,7 @@ test("[network-connect] joining a shared network is allowed", () => {
 test("[network-connect] a query parameter is denied forbidden", () => {
   assertDenies(decide({ method: "POST", path: "/networks/agent-net/connect", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -616,7 +616,7 @@ test("[network-disconnect] a network that is not the agent's or shared is denied
   );
 });
 
-test("[network-disconnect] an unreviewed field is denied forbidden", () => {
+test("[network-disconnect] an unknown field is denied forbidden", () => {
   assertDenies(
     decide({
       method: "POST",
@@ -625,7 +625,7 @@ test("[network-disconnect] an unreviewed field is denied forbidden", () => {
     }),
     {
       status: "forbidden",
-      reason: 'unreviewed field "EndpointConfig" in network-disconnect is not allowed',
+      reason: 'unknown field "EndpointConfig" in network-disconnect is not allowed',
     },
   );
 });
@@ -633,7 +633,7 @@ test("[network-disconnect] an unreviewed field is denied forbidden", () => {
 test("[network-disconnect] a query parameter is denied forbidden", () => {
   assertDenies(decide({ method: "POST", path: "/networks/agent-net/disconnect", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -667,6 +667,6 @@ test("[network-remove] the removal is a removed change", () => {
 test("[network-remove] a query parameter is denied forbidden", () => {
   assertDenies(decide({ method: "DELETE", path: "/networks/agent-net", query: "x=1" }), {
     status: "forbidden",
-    reason: 'unreviewed parameter "x" is not allowed',
+    reason: 'unknown parameter "x" is not allowed',
   });
 });
