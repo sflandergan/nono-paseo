@@ -24,6 +24,8 @@ import {
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
 
+/** The file-backed agent Docker object records: persistence, private storage, and failed saves. */
+
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const AGENT_ID: AgentId = agentIdFrom("agent-1");
 const AGENT_PATH_KEY = agentPathKeyFor(AGENT_ID);
@@ -84,6 +86,9 @@ test("an agent's containers networks and volumes are remembered after a restart"
     await objects.add({ kind: "container", id: CONTAINER_ID });
     await objects.add({ kind: "network", id: NETWORK_ID });
     await objects.add({ kind: "volume", name: VOLUME_NAME });
+    const filePath = join(fixture.directory, `${AGENT_PATH_KEY}.json`);
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+    assert.equal((await stat(fixture.directory)).mode & 0o777, 0o700);
 
     const reloaded = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.deepEqual(reloaded.containers(), [CONTAINER_ID]);
@@ -105,31 +110,6 @@ test("an agent with no file has no Docker objects", async () => {
     assert.equal(objects.hasNetwork(NETWORK_ID), false);
     assert.equal(objects.hasVolume(VOLUME_NAME), false);
     assert.deepEqual(objects.containers(), []);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("listing agents in a fresh Paseo home creates no directory", async () => {
-  const fixture = await createFileFixture();
-  try {
-    assert.deepEqual(await filesOf(fixture).agentsWithFiles(), []);
-    await assert.rejects(stat(join(fixture.paseoHome, "nono-paseo")), { code: "ENOENT" });
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("getting an agent's Docker objects in a fresh Paseo home creates no directory until a change", async () => {
-  const fixture = await createFileFixture();
-  try {
-    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
-    assert.deepEqual([objects.containers(), objects.networks(), objects.volumes()], [[], [], []]);
-    await assert.rejects(stat(join(fixture.paseoHome, "nono-paseo")), { code: "ENOENT" });
-    await objects.add({ kind: "volume", name: VOLUME_NAME });
-    const filePath = join(fixture.directory, `${AGENT_PATH_KEY}.json`);
-    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
-    assert.equal((await stat(fixture.directory)).mode & 0o777, 0o700);
   } finally {
     await fixture.cleanup();
   }

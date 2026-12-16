@@ -57,30 +57,30 @@ function referencesOf(policy: DockerFieldPolicy, value: unknown): DockerObjectRe
   return policy.references(value);
 }
 
-test("[container-create] networkMode accepts an absent value, the daemon default, bridge, none, and empty", () => {
+test("networkMode accepts an absent value, the daemon default, bridge, none, and empty", () => {
   for (const value of [undefined, null, "", "default", "bridge", "none"]) {
     allowed(networkMode, value, "NetworkMode");
   }
 });
 
-test("[container-create] networkMode denies a non-string", () => {
+test("networkMode denies a non-string", () => {
   const denial = denialOf(networkMode, 42, "NetworkMode");
   assert.equal(denial.status, "forbidden");
   assert.equal(denial.reason, "NetworkMode must be a string");
 });
 
-test("[container-create] networkMode denies the host network", () => {
+test("networkMode denies the host network", () => {
   const denial = denialOf(networkMode, "host", "NetworkMode");
   assert.equal(denial.status, "forbidden");
   assert.equal(denial.reason, "NetworkMode host is not allowed for sandboxed containers");
 });
 
-test("[container-create] networkMode allows the agent's container namespace and forwards its full ID", () => {
+test("networkMode allows the agent's container namespace and forwards its full ID", () => {
   allowed(networkMode, "container:agent-db", "NetworkMode");
   assert.equal(forwarded(networkMode, "container:agent-db"), `container:${AGENT_CONTAINER_ID}`);
 });
 
-test("[container-create] networkMode denies another agent's container namespace", () => {
+test("networkMode denies another agent's container namespace", () => {
   const denial = denialOf(networkMode, "container:other-db", "NetworkMode");
   assert.equal(denial.status, "forbidden");
   assert.equal(
@@ -89,7 +89,7 @@ test("[container-create] networkMode denies another agent's container namespace"
   );
 });
 
-test("[container-create] networkMode denies a malformed or unknown container not-found", () => {
+test("networkMode denies a malformed or unknown container not-found", () => {
   const malformed = denialOf(networkMode, "container:a/b", "NetworkMode");
   assert.equal(malformed.status, "not-found");
   assert.equal(malformed.reason, "no such container: a/b");
@@ -98,12 +98,12 @@ test("[container-create] networkMode denies a malformed or unknown container not
   assert.equal(unknown.reason, "no such container: missing");
 });
 
-test("[container-create] networkMode allows the agent's network and forwards its full ID", () => {
+test("networkMode allows the agent's network and forwards its full ID", () => {
   allowed(networkMode, "agent-net", "NetworkMode");
   assert.equal(forwarded(networkMode, "agent-net"), AGENT_NETWORK_ID);
 });
 
-test("[container-create] networkMode denies another agent's network", () => {
+test("networkMode denies another agent's network", () => {
   const denial = denialOf(networkMode, "other-net", "NetworkMode");
   assert.equal(denial.status, "forbidden");
   assert.equal(
@@ -112,7 +112,7 @@ test("[container-create] networkMode denies another agent's network", () => {
   );
 });
 
-test("[container-create] networkMode denies a malformed or unknown network not-found", () => {
+test("networkMode denies a malformed or unknown network not-found", () => {
   const malformed = denialOf(networkMode, "a/b", "NetworkMode");
   assert.equal(malformed.status, "not-found");
   assert.equal(malformed.reason, "no such network: a/b");
@@ -121,7 +121,7 @@ test("[container-create] networkMode denies a malformed or unknown network not-f
   assert.equal(unknown.reason, "no such network: missing-net");
 });
 
-test("[container-create] networkMode references the container or network it names", () => {
+test("networkMode references the container or network it names", () => {
   assert.deepEqual(referencesOf(networkMode, "container:agent-db"), {
     ...noDockerObjectReferences,
     containers: ["agent-db"],
@@ -135,7 +135,7 @@ test("[container-create] networkMode references the container or network it name
   }
 });
 
-test("[container-create] containerNamespaceMode accepts its listed values", () => {
+test("containerNamespaceMode accepts its listed values", () => {
   for (const value of ["", "none", "private", "shareable"]) {
     allowed(ipcMode, value, "IpcMode");
   }
@@ -143,7 +143,7 @@ test("[container-create] containerNamespaceMode accepts its listed values", () =
   allowed(pidMode, "", "PidMode");
 });
 
-test("[container-create] containerNamespaceMode denies a value outside its list", () => {
+test("containerNamespaceMode denies a value outside its list", () => {
   const ipcDenial = denialOf(ipcMode, "host", "IpcMode");
   assert.equal(ipcDenial.status, "forbidden");
   assert.equal(ipcDenial.reason, 'IpcMode value "host" is not allowed for sandboxed containers');
@@ -152,18 +152,18 @@ test("[container-create] containerNamespaceMode denies a value outside its list"
   assert.equal(pidDenial.reason, 'PidMode value "host" is not allowed for sandboxed containers');
 });
 
-test("[container-create] containerNamespaceMode denies a non-string", () => {
+test("containerNamespaceMode denies a non-string", () => {
   const denial = denialOf(pidMode, 42, "PidMode");
   assert.equal(denial.status, "forbidden");
   assert.equal(denial.reason, "PidMode must be a string");
 });
 
-test("[container-create] containerNamespaceMode allows the agent's container and forwards its full ID", () => {
+test("containerNamespaceMode allows the agent's container and forwards its full ID", () => {
   allowed(ipcMode, "container:agent-db", "IpcMode");
   assert.equal(forwarded(ipcMode, "container:agent-db"), `container:${AGENT_CONTAINER_ID}`);
 });
 
-test("[container-create] containerNamespaceMode denies another agent's container", () => {
+test("containerNamespaceMode denies another agent's container", () => {
   const denial = denialOf(ipcMode, "container:other-db", "IpcMode");
   assert.equal(denial.status, "forbidden");
   assert.equal(
@@ -172,13 +172,13 @@ test("[container-create] containerNamespaceMode denies another agent's container
   );
 });
 
-test("[container-create] containerNamespaceMode denies a malformed container not-found", () => {
+test("containerNamespaceMode denies a malformed container not-found", () => {
   const denial = denialOf(pidMode, "container:a/b", "PidMode");
   assert.equal(denial.status, "not-found");
   assert.equal(denial.reason, "no such container: a/b");
 });
 
-test("[container-create] containerNamespaceMode references the container it names", () => {
+test("containerNamespaceMode references the container it names", () => {
   assert.deepEqual(referencesOf(ipcMode, "container:agent-db"), {
     ...noDockerObjectReferences,
     containers: ["agent-db"],
@@ -186,7 +186,7 @@ test("[container-create] containerNamespaceMode references the container it name
   assert.deepEqual(referencesOf(ipcMode, "shareable"), noDockerObjectReferences);
 });
 
-test("[container-create] endpoint keys accept the predefined networks and an absent value", () => {
+test("endpoint keys accept the predefined networks and an absent value", () => {
   for (const value of [undefined, null]) {
     allowed(endpointsConfig, value, "EndpointsConfig");
   }
@@ -194,7 +194,7 @@ test("[container-create] endpoint keys accept the predefined networks and an abs
   allowed(endpointsConfig, endpoints, "EndpointsConfig");
 });
 
-test("[container-create] predefined endpoint keys are forwarded unchanged", () => {
+test("predefined endpoint keys are forwarded unchanged", () => {
   const endpoints = JSON.parse('{"":{},"default":{},"bridge":{},"none":{}}') as Record<
     string,
     unknown
@@ -204,13 +204,13 @@ test("[container-create] predefined endpoint keys are forwarded unchanged", () =
   assert.equal(Object.getPrototypeOf(result), null);
 });
 
-test("[container-create] endpoint keys require an object", () => {
+test("endpoint keys require an object", () => {
   const denial = denialOf(endpointsConfig, [], "EndpointsConfig");
   assert.equal(denial.status, "forbidden");
   assert.equal(denial.reason, "EndpointsConfig must be an object");
 });
 
-test("[container-create] an endpoint key naming the agent's network is forwarded by full ID", () => {
+test("an endpoint key naming the agent's network is forwarded by full ID", () => {
   const endpoints = { "agent-net": { Aliases: ["db"] } };
   allowed(endpointsConfig, endpoints, "EndpointsConfig");
   const result = forwarded(endpointsConfig, endpoints) as Record<string, unknown>;
@@ -221,25 +221,25 @@ test("[container-create] an endpoint key naming the agent's network is forwarded
   assert.equal(Object.getPrototypeOf(result), null);
 });
 
-test("[container-create] an endpoint key naming another agent's network is denied", () => {
+test("an endpoint key naming another agent's network is denied", () => {
   const denial = denialOf(endpointsConfig, { "other-net": {} }, "EndpointsConfig");
   assert.equal(denial.status, "forbidden");
   assert.equal(denial.reason, 'network "other-net" does not belong to this agent');
 });
 
-test("[container-create] an endpoint key naming the host network is denied", () => {
+test("an endpoint key naming the host network is denied", () => {
   const denial = denialOf(endpointsConfig, { host: {} }, "EndpointsConfig");
   assert.equal(denial.status, "forbidden");
   assert.equal(denial.reason, "joining the host network is not allowed");
 });
 
-test("[container-create] an endpoint key that is a malformed network is denied not-found", () => {
+test("an endpoint key that is a malformed network is denied not-found", () => {
   const denial = denialOf(endpointsConfig, { "a/b": {} }, "EndpointsConfig");
   assert.equal(denial.status, "not-found");
   assert.equal(denial.reason, "no such network: a/b");
 });
 
-test("[container-create] endpoint references are the networks the keys name", () => {
+test("endpoint references are the networks the keys name", () => {
   const endpoints = JSON.parse('{"agent-net":{},"bridge":{},"__skip":{}}') as Record<
     string,
     unknown
@@ -250,7 +250,7 @@ test("[container-create] endpoint references are the networks the keys name", ()
   });
 });
 
-test("[container-create] a __proto__ endpoint key is resolved as data and never a prototype", () => {
+test("a __proto__ endpoint key is resolved as data and never a prototype", () => {
   const endpoints = JSON.parse('{"__proto__":{"Aliases":["x"]}}') as Record<string, unknown>;
   const base = resolvedObjects();
   const daemon: ResolvedDockerObjects = {
@@ -270,7 +270,7 @@ test("[container-create] a __proto__ endpoint key is resolved as data and never 
   assert.equal(({} as Record<string, unknown>)["x"], undefined);
 });
 
-test("[container-create] another endpoint key than the agent's network is denied when it resolves elsewhere", () => {
+test("another endpoint key than the agent's network is denied when it resolves elsewhere", () => {
   const daemon = resolvedObjects({
     networks: { "agent-net": { id: OTHER_NETWORK_ID, name: "agent-net" } },
   });

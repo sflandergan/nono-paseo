@@ -219,11 +219,17 @@ export interface DenialExpectation {
 }
 
 /** Asserts a denial with the exact status and a reason compared exactly or by pattern. */
-export function assertDenies(decision: DockerPolicyDecision, expected: DenialExpectation): Deny {
-  assert.equal(decision.decision, "deny", JSON.stringify(decision));
-  assert.equal(decision.status, expected.status, JSON.stringify(decision));
-  if (typeof expected.reason === "string") assert.equal(decision.reason, expected.reason);
-  else assert.match(decision.reason, expected.reason);
+export function assertDenies(
+  decision: DockerPolicyDecision,
+  expected: DenialExpectation,
+  message?: string,
+): Deny {
+  const context =
+    message === undefined ? JSON.stringify(decision) : `${message}: ${JSON.stringify(decision)}`;
+  assert.equal(decision.decision, "deny", context);
+  assert.equal(decision.status, expected.status, context);
+  if (typeof expected.reason === "string") assert.equal(decision.reason, expected.reason, context);
+  else assert.match(decision.reason, expected.reason, context);
   return decision;
 }
 

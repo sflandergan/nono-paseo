@@ -93,7 +93,7 @@ function anonymousBody(): Record<string, unknown> {
   };
 }
 
-test("[container-create] a body without anonymous volumes is forwarded as its text", () => {
+test("a body without anonymous volumes is forwarded as its text", () => {
   const body = {
     Image: "alpine:3.20",
     Volumes: {},
@@ -113,7 +113,7 @@ test("[container-create] a body without anonymous volumes is forwarded as its te
   assert.deepEqual(body, before);
 });
 
-test("[container-create] anonymous Binds, Volumes, and Mounts are named in order", () => {
+test("anonymous Binds, Volumes, and Mounts are named in order", () => {
   const body = anonymousBody();
   const decision = allowWithAnonymousVolumes(reviewedRequest(body), body);
   const needingNames = completedBody(decision);
@@ -142,7 +142,7 @@ test("[container-create] anonymous Binds, Volumes, and Mounts are named in order
   });
 });
 
-test("[container-create] complete is pure: it never changes its input and two calls are independent", () => {
+test("complete is pure: it never changes its input and two calls are independent", () => {
   const body = anonymousBody();
   const before = structuredClone(body);
   const needingNames = completedBody(allowWithAnonymousVolumes(reviewedRequest(body), body));
@@ -179,7 +179,7 @@ test("[container-create] complete is pure: it never changes its input and two ca
   assert.deepEqual(body, before);
 });
 
-test("[container-create] each anonymous volume reserves one name, in Binds, Volumes, Mounts order", () => {
+test("each anonymous volume reserves one name, in Binds, Volumes, Mounts order", () => {
   const body = anonymousBody();
   const needingNames = completedBody(allowWithAnonymousVolumes(reviewedRequest(body), body));
   let reserved = 0;

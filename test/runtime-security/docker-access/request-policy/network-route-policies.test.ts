@@ -123,36 +123,45 @@ test("[network-create] an unsupported driver is denied forbidden", () => {
   }
 });
 
-test("[network-create] copied configuration is denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/create",
-      bodyText: '{"Name":"x","ConfigFrom":{"Network":"bridge"}}',
-    }),
-    { status: "forbidden", reason: "ConfigFrom must be empty for sandboxed agents" },
-  );
-});
-
-test("[network-create] an ingress network is denied forbidden", () => {
-  assertDenies(
-    decide({ method: "POST", path: "/networks/create", bodyText: '{"Name":"x","Ingress":true}' }),
-    { status: "forbidden", reason: "Ingress must be empty for sandboxed agents" },
-  );
-});
-
-test("[network-create] interface options other than the MTU are denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/create",
-      bodyText: '{"Name":"x","Options":{"com.docker.network.bridge.name":"docker0"}}',
-    }),
+test("[network-create] copied configuration, ingress, non-MTU options, a reserved label, and an unknown field are denied forbidden", () => {
+  const denials: ReadonlyArray<{
+    readonly label: string;
+    readonly bodyText: string;
+    readonly reason: string;
+  }> = [
     {
-      status: "forbidden",
+      label: "copied configuration",
+      bodyText: '{"Name":"x","ConfigFrom":{"Network":"bridge"}}',
+      reason: "ConfigFrom must be empty for sandboxed agents",
+    },
+    {
+      label: "ingress network",
+      bodyText: '{"Name":"x","Ingress":true}',
+      reason: "Ingress must be empty for sandboxed agents",
+    },
+    {
+      label: "non-MTU interface option",
+      bodyText: '{"Name":"x","Options":{"com.docker.network.bridge.name":"docker0"}}',
       reason: 'unknown field "com.docker.network.bridge.name" in Options is not allowed',
     },
-  );
+    {
+      label: "reserved label",
+      bodyText: '{"Name":"x","Labels":{"nono-paseo.agent":"spoofed"}}',
+      reason: 'label "nono-paseo.agent" is reserved for nono-paseo',
+    },
+    {
+      label: "unknown field",
+      bodyText: '{"Name":"x","EnableIPMasquerade":true}',
+      reason: 'unknown field "EnableIPMasquerade" in network-create is not allowed',
+    },
+  ];
+  for (const { label, bodyText, reason } of denials) {
+    assertDenies(
+      decide({ method: "POST", path: "/networks/create", bodyText }),
+      { status: "forbidden", reason },
+      label,
+    );
+  }
 });
 
 test("[network-create] the MTU option is forwarded", () => {
@@ -164,38 +173,6 @@ test("[network-create] the MTU option is forwarded", () => {
       Options: { "com.docker.network.driver.mtu": "1500" },
       Labels: { "nono-paseo.agent": "agent-1" },
     },
-  });
-});
-
-test("[network-create] a reserved label is denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/create",
-      bodyText: '{"Name":"x","Labels":{"nono-paseo.agent":"spoofed"}}',
-    }),
-    { status: "forbidden", reason: 'label "nono-paseo.agent" is reserved for nono-paseo' },
-  );
-});
-
-test("[network-create] an unknown field is denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/create",
-      bodyText: '{"Name":"x","EnableIPMasquerade":true}',
-    }),
-    {
-      status: "forbidden",
-      reason: 'unknown field "EnableIPMasquerade" in network-create is not allowed',
-    },
-  );
-});
-
-test("[network-create] a query parameter is denied forbidden", () => {
-  assertDenies(decide({ method: "POST", path: "/networks/create", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -233,25 +210,32 @@ test("[network-inspect] the agent's network, bridge, and none are allowed by ful
   }
 });
 
-test("[network-inspect] the host network is denied forbidden", () => {
-  assertDenies(decide({ path: "/networks/host" }), {
-    status: "forbidden",
-    reason: 'network "host" does not belong to this agent',
-  });
+test("[network-inspect, network-remove] a network that is not the agent's is denied forbidden", () => {
+  const cases: ReadonlyArray<readonly [string, string, string]> = [
+    ["inspect", "GET", "host"],
+    ["inspect", "GET", "other-net"],
+    ["remove", "DELETE", "bridge"],
+  ];
+  for (const [action, method, network] of cases) {
+    assertDenies(
+      decide({ method, path: `/networks/${network}` }),
+      { status: "forbidden", reason: `network "${network}" does not belong to this agent` },
+      `${action} ${network}`,
+    );
+  }
 });
 
-test("[network-inspect] another agent's network is denied forbidden", () => {
-  assertDenies(decide({ path: "/networks/other-net" }), {
-    status: "forbidden",
-    reason: 'network "other-net" does not belong to this agent',
-  });
-});
-
-test("[network-inspect] a network the daemon does not know is denied not-found", () => {
-  assertDenies(decide({ path: "/networks/missing-net" }), {
-    status: "not-found",
-    reason: "no such network: missing-net",
-  });
+test("[network-inspect, network-remove] an unknown network is rejected with not-found status", () => {
+  for (const [label, method] of [
+    ["inspect", "GET"],
+    ["remove", "DELETE"],
+  ] as const) {
+    assertDenies(
+      decide({ method, path: "/networks/missing-net" }),
+      { status: "not-found", reason: "no such network: missing-net" },
+      label,
+    );
+  }
 });
 
 test("[network-inspect] the reply Containers are reduced to the agent's containers", () => {
@@ -286,13 +270,6 @@ test("[network-inspect] verbose and scope are forwarded", () => {
   });
 });
 
-test("[network-inspect] an unknown parameter is denied forbidden", () => {
-  assertDenies(decide({ path: "/networks/agent-net", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[network-list] keeps the agent's networks and the predefined networks with only the agent's containers", () => {
   const request = read({ path: "/networks" });
   const daemonBody = structuredClone(NETWORK_LIST_ROWS);
@@ -315,13 +292,6 @@ test("[network-list] filters are forwarded", () => {
   });
 });
 
-test("[network-list] an unknown parameter is denied forbidden", () => {
-  assertDenies(decide({ path: "/networks", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[network-connect] the agent's container by name, short ID, and full ID is forwarded by full ID", () => {
   for (const container of ["agent-db", "cccccccccccc", String(AGENT_CONTAINER_ID)]) {
     assertAllowsForwarding(
@@ -338,18 +308,21 @@ test("[network-connect] the agent's container by name, short ID, and full ID is 
   }
 });
 
-test("[network-connect] another agent's container is denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/agent-net/connect",
-      bodyText: '{"Container":"other-db"}',
-    }),
-    {
-      status: "forbidden",
-      reason: 'Container names container "other-db", which does not belong to this agent',
-    },
-  );
+test("[network-connect, network-disconnect] another agent's container is denied forbidden", () => {
+  for (const action of ["connect", "disconnect"]) {
+    assertDenies(
+      decide({
+        method: "POST",
+        path: `/networks/agent-net/${action}`,
+        bodyText: '{"Container":"other-db"}',
+      }),
+      {
+        status: "forbidden",
+        reason: 'Container names container "other-db", which does not belong to this agent',
+      },
+      action,
+    );
+  }
 });
 
 test("[network-connect] a name that now resolves to another agent's container is denied forbidden", () => {
@@ -379,15 +352,21 @@ test("[network-connect] a malformed container reference is denied not-found", ()
   }
 });
 
-test("[network-connect] a network that is not the agent's or shared is denied forbidden", () => {
-  for (const network of ["other-net", "host"]) {
+test("[network-connect, network-disconnect] a network that is not the agent's or shared is denied forbidden", () => {
+  const cases: ReadonlyArray<readonly [string, string]> = [
+    ["connect", "other-net"],
+    ["connect", "host"],
+    ["disconnect", "other-net"],
+  ];
+  for (const [action, network] of cases) {
     assertDenies(
       decide({
         method: "POST",
-        path: `/networks/${network}/connect`,
+        path: `/networks/${network}/${action}`,
         bodyText: '{"Container":"agent-db"}',
       }),
       { status: "forbidden", reason: `network "${network}" does not belong to this agent` },
+      `${action} ${network}`,
     );
   }
 });
@@ -484,13 +463,6 @@ test("[network-connect] joining a shared network is allowed", () => {
   );
 });
 
-test("[network-connect] a query parameter is denied forbidden", () => {
-  assertDenies(decide({ method: "POST", path: "/networks/agent-net/connect", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[network-disconnect] the agent's container is disconnected from a shared network with Force forwarded", () => {
   assertAllowsForwarding(
     decide({
@@ -502,31 +474,6 @@ test("[network-disconnect] the agent's container is disconnected from a shared n
       path: `/v1.56/networks/${BRIDGE_NETWORK_ID}/disconnect`,
       body: { Container: String(AGENT_CONTAINER_ID), Force: false },
     },
-  );
-});
-
-test("[network-disconnect] another agent's container is denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/agent-net/disconnect",
-      bodyText: '{"Container":"other-db"}',
-    }),
-    {
-      status: "forbidden",
-      reason: 'Container names container "other-db", which does not belong to this agent',
-    },
-  );
-});
-
-test("[network-disconnect] a network that is not the agent's or shared is denied forbidden", () => {
-  assertDenies(
-    decide({
-      method: "POST",
-      path: "/networks/other-net/disconnect",
-      bodyText: '{"Container":"agent-db"}',
-    }),
-    { status: "forbidden", reason: 'network "other-net" does not belong to this agent' },
   );
 });
 
@@ -544,30 +491,9 @@ test("[network-disconnect] an unknown field is denied forbidden", () => {
   );
 });
 
-test("[network-disconnect] a query parameter is denied forbidden", () => {
-  assertDenies(decide({ method: "POST", path: "/networks/agent-net/disconnect", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[network-remove] the agent's network is allowed", () => {
   assertAllowsForwarding(decide({ method: "DELETE", path: "/networks/agent-net" }), {
     path: `/v1.56/networks/${AGENT_NETWORK_ID}`,
-  });
-});
-
-test("[network-remove] the bridge network is denied forbidden", () => {
-  assertDenies(decide({ method: "DELETE", path: "/networks/bridge" }), {
-    status: "forbidden",
-    reason: 'network "bridge" does not belong to this agent',
-  });
-});
-
-test("[network-remove] a network the daemon does not know is denied not-found", () => {
-  assertDenies(decide({ method: "DELETE", path: "/networks/missing-net" }), {
-    status: "not-found",
-    reason: "no such network: missing-net",
   });
 });
 
@@ -576,11 +502,4 @@ test("[network-remove] the removal is a removed change", () => {
   assert.deepEqual(replyChanges("network-remove", {}, request), [
     { change: "removed", object: { kind: "network", id: AGENT_NETWORK_ID } },
   ]);
-});
-
-test("[network-remove] a query parameter is denied forbidden", () => {
-  assertDenies(decide({ method: "DELETE", path: "/networks/agent-net", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
 });

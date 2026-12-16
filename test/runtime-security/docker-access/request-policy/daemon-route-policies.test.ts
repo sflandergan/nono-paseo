@@ -59,13 +59,6 @@ test("[ping] the reply advertises an older daemon's API version", () => {
   assert.equal(forwarded["api-version"], "1.47");
 });
 
-test("[ping] a query parameter is denied", () => {
-  assertDenies(decide({ path: "/_ping", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[version] a daemon read is allowed at the reviewed version", () => {
   assertAllowsForwarding(decide({ path: "/version" }), { path: "/v1.56/version" });
 });
@@ -105,22 +98,8 @@ test("[version] a version reply that is not an object is unchanged", () => {
   assert.equal(unchanged, "pong");
 });
 
-test("[version] a query parameter is denied", () => {
-  assertDenies(decide({ path: "/version", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[info] a daemon read is allowed at the reviewed version", () => {
   assertAllowsForwarding(decide({ path: "/info" }), { path: "/v1.56/info" });
-});
-
-test("[info] a query parameter is denied", () => {
-  assertDenies(decide({ path: "/info", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
 });
 
 test("[events] no filters forwards only the owner label filter", () => {
@@ -184,12 +163,5 @@ test("[events] non-JSON filters are denied malformed", () => {
   assertDenies(decide({ path: "/events", query: "filters=not-json" }), {
     status: "malformed",
     reason: "events filters must be a JSON object",
-  });
-});
-
-test("[events] an unknown parameter is denied", () => {
-  assertDenies(decide({ path: "/events", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });

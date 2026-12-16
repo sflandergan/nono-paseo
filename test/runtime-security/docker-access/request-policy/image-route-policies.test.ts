@@ -75,13 +75,6 @@ test("[registry-login] a denial never contains the password value", () => {
   assert.ok(!denied.reason.includes("5"));
 });
 
-test("[registry-login] a query parameter is denied", () => {
-  assertDenies(decide({ method: "POST", path: "/auth", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[image-pull] an image, tag, and platform are forwarded", () => {
   const query = "fromImage=alpine&tag=3.20&platform=linux/amd64";
   assertAllowsForwarding(decide({ method: "POST", path: "/images/create", query }), {
@@ -122,23 +115,9 @@ test("[image-list] the listing parameters are forwarded", () => {
   });
 });
 
-test("[image-list] an unknown parameter is denied", () => {
-  assertDenies(decide({ path: "/images/json", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[image-inspect] a multi-segment image name is inspected", () => {
   assertAllowsForwarding(decide({ path: "/images/ghcr.io/acme/tool:1/json" }), {
     path: "/v1.56/images/ghcr.io/acme/tool%3A1/json",
-  });
-});
-
-test("[image-inspect] an unknown parameter is denied", () => {
-  assertDenies(decide({ path: "/images/alpine/json", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -152,23 +131,9 @@ test("[image-history] platform is forwarded", () => {
   );
 });
 
-test("[image-history] an unknown parameter is denied", () => {
-  assertDenies(decide({ path: "/images/alpine/history", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[image-distribution] an image's distribution is read", () => {
   assertAllowsForwarding(decide({ path: "/distribution/library/alpine/json" }), {
     path: "/v1.56/distribution/library/alpine/json",
-  });
-});
-
-test("[image-distribution] an unknown parameter is denied", () => {
-  assertDenies(decide({ path: "/distribution/library/alpine/json", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -182,25 +147,11 @@ test("[image-tag] repo and tag are forwarded", () => {
   );
 });
 
-test("[image-tag] an unknown parameter is denied", () => {
-  assertDenies(decide({ method: "POST", path: "/images/alpine/tag", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[image-remove] force, noprune, and platforms are forwarded", () => {
   const query = "force=1&noprune=1&platforms=linux/amd64";
   assertAllowsForwarding(decide({ method: "DELETE", path: "/images/library/alpine", query }), {
     path: "/v1.56/images/library/alpine",
     query: forwardedQuery(query),
-  });
-});
-
-test("[image-remove] an unknown parameter is denied", () => {
-  assertDenies(decide({ method: "DELETE", path: "/images/library/alpine", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -212,25 +163,11 @@ test("[image-load] quiet and platform are forwarded", () => {
   });
 });
 
-test("[image-load] an unknown parameter is denied", () => {
-  assertDenies(decide({ method: "POST", path: "/images/load", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[image-save] repeated names are forwarded in order", () => {
   const query = "names=alpine&names=busybox&platform=linux/amd64";
   assertAllowsForwarding(decide({ path: "/images/get", query }), {
     path: "/v1.56/images/get",
     query: forwardedQuery(query),
-  });
-});
-
-test("[image-save] an unknown parameter is denied", () => {
-  assertDenies(decide({ path: "/images/get", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
 

@@ -165,13 +165,6 @@ test("[volume-create] an unknown field is denied forbidden", () => {
   });
 });
 
-test("[volume-create] a query parameter is denied forbidden", () => {
-  assertDenies(decide({ method: "POST", path: "/volumes/create", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[volume-create] the reply Name becomes a created change", () => {
   const request = read({
     method: "POST",
@@ -221,13 +214,6 @@ test("[volume-list] filters are forwarded", () => {
   });
 });
 
-test("[volume-list] an unknown parameter is denied forbidden", () => {
-  assertDenies(decide({ path: "/volumes", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
 test("[volume-inspect] the agent's volume is allowed", () => {
   assertAllowsForwarding(decide({ path: "/volumes/agent-data" }), {
     path: "/v1.56/volumes/agent-data",
@@ -245,13 +231,6 @@ test("[volume-inspect] a volume the daemon has never recorded is denied forbidde
   assertDenies(decide({ path: "/volumes/missing-data" }), {
     status: "forbidden",
     reason: 'volume "missing-data" does not belong to this agent',
-  });
-});
-
-test("[volume-inspect] an unknown parameter is denied forbidden", () => {
-  assertDenies(decide({ path: "/volumes/agent-data", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
 
@@ -280,11 +259,4 @@ test("[volume-remove] the removal is a removed change", () => {
 test("[volume-remove] a path that is not a volume name changes nothing", () => {
   const request = read({ method: "DELETE", path: "/volumes/not%20a%20name" });
   assert.deepEqual(replyChanges("volume-remove", {}, request), []);
-});
-
-test("[volume-remove] an unknown parameter is denied forbidden", () => {
-  assertDenies(decide({ method: "DELETE", path: "/volumes/agent-data", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
 });

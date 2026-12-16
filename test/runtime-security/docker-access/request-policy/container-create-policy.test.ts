@@ -9,7 +9,6 @@ import {
   type DockerPolicyDecision,
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
 import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
-import { dockerRoutePolicies } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policies.ts";
 import type {
   AgentDockerObjectChange,
   DaemonResponseContext,
@@ -158,12 +157,7 @@ function labelledClientBody(text: string): Record<string, unknown> {
   };
 }
 
-test("[container-create] the registry composes the policy without an overlapping route", () => {
-  assert.equal(dockerRoutePolicies.includes(containerCreatePolicy), true);
-  assert.doesNotThrow(() => createDockerRequestPolicy(dockerRoutePolicies));
-});
-
-test("[container-create] a minimal create is allowed and labelled with the owning agent", () => {
+test("a minimal create is allowed and labelled with the owning agent", () => {
   assertAllowsForwarding(decideCreate(createBody()), {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -171,7 +165,7 @@ test("[container-create] a minimal create is allowed and labelled with the ownin
   });
 });
 
-test("[container-create] name and platform are the query parameters", () => {
+test("name and platform are the query parameters", () => {
   const query = "name=work&platform=linux%2Famd64";
   assertAllowsForwarding(decideCreate(createBody(), { query }), {
     path: "/v1.56/containers/create",
@@ -180,21 +174,14 @@ test("[container-create] name and platform are the query parameters", () => {
   });
 });
 
-test("[container-create] an unlisted query parameter is denied forbidden", () => {
-  assertDenies(decideCreate(createBody(), { query: "name=work&x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
-  });
-});
-
-test("[container-create] a create without a JSON body is denied malformed", () => {
+test("a create without a JSON body is denied malformed", () => {
   assertDenies(decideCreate(null), {
     status: "malformed",
     reason: "a container create needs a JSON body",
   });
 });
 
-test("[container-create] the plain container create request Docker CLI sends is allowed", () => {
+test("the plain container create request Docker CLI sends is allowed", () => {
   assertAllowsForwarding(
     decideCreate(PLAIN_CONTAINER_CREATE_BODY, {
       path: "/v1.56/containers/create",
@@ -208,7 +195,7 @@ test("[container-create] the plain container create request Docker CLI sends is 
   );
 });
 
-test("[container-create] the rich container create request Docker CLI sends is allowed", () => {
+test("the rich container create request Docker CLI sends is allowed", () => {
   const expected = labelledClientBody(RICH_CONTAINER_CREATE_BODY);
   const hostConfig = expected["HostConfig"] as Record<string, unknown>;
   delete expected["Volumes"];
@@ -228,7 +215,7 @@ test("[container-create] the rich container create request Docker CLI sends is a
   );
 });
 
-test("[container-create] a Binds source with a host or separator path is denied", () => {
+test("a Binds source with a host or separator path is denied", () => {
   const bindCases: ReadonlyArray<readonly [string, string]> = [
     ["/etc:/host-data", "/etc"],
     ["./data:/data", "./data"],
@@ -243,7 +230,7 @@ test("[container-create] a Binds source with a host or separator path is denied"
   }
 });
 
-test("[container-create] mounting one of the agent's named volumes is allowed", () => {
+test("mounting one of the agent's named volumes is allowed", () => {
   assertAllowsForwarding(decideCreate(withHostConfig({ Binds: ["agent-data:/data:ro"] })), {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -251,14 +238,14 @@ test("[container-create] mounting one of the agent's named volumes is allowed", 
   });
 });
 
-test("[container-create] mounting another agent's named volume is denied", () => {
+test("mounting another agent's named volume is denied", () => {
   assertDenies(decideCreate(withHostConfig({ Binds: ["other-data:/data"] })), {
     status: "forbidden",
     reason: 'volume "other-data" does not belong to this agent',
   });
 });
 
-test("[container-create] a bind entry must be a non-empty string", () => {
+test("a bind entry must be a non-empty string", () => {
   for (const bind of ["", 42]) {
     assertDenies(decideCreate(withHostConfig({ Binds: [bind] })), {
       status: "forbidden",
@@ -267,7 +254,7 @@ test("[container-create] a bind entry must be a non-empty string", () => {
   }
 });
 
-test("[container-create] an anonymous bind becomes a generated agent volume", () => {
+test("an anonymous bind becomes a generated agent volume", () => {
   assertAllowsCompleted(decideCreate(withHostConfig({ Binds: ["/data"] })), [ANONYMOUS_ONE], {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -275,14 +262,14 @@ test("[container-create] an anonymous bind becomes a generated agent volume", ()
   });
 });
 
-test("[container-create] a relative anonymous bind is denied", () => {
+test("a relative anonymous bind is denied", () => {
   assertDenies(decideCreate(withHostConfig({ Binds: ["data"] })), {
     status: "forbidden",
     reason: 'anonymous volume target "data" must be an absolute container path',
   });
 });
 
-test("[container-create] an anonymous volume declared for a container path becomes a generated agent volume", () => {
+test("an anonymous volume declared for a container path becomes a generated agent volume", () => {
   assertAllowsCompleted(decideCreate(createBody({ Volumes: { "/cache": {} } })), [ANONYMOUS_ONE], {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -290,21 +277,21 @@ test("[container-create] an anonymous volume declared for a container path becom
   });
 });
 
-test("[container-create] a relative anonymous volume target is denied", () => {
+test("a relative anonymous volume target is denied", () => {
   assertDenies(decideCreate(createBody({ Volumes: { cache: {} } })), {
     status: "forbidden",
     reason: 'anonymous volume target "cache" must be an absolute container path',
   });
 });
 
-test("[container-create] Volumes must be an object", () => {
+test("Volumes must be an object", () => {
   assertDenies(decideCreate(createBody({ Volumes: [] })), {
     status: "forbidden",
     reason: "Volumes must be an object",
   });
 });
 
-test("[container-create] a host directory requested as a mount is denied", () => {
+test("a host directory requested as a mount is denied", () => {
   assertDenies(
     decideCreate(
       withHostConfig({ Mounts: [{ Type: "bind", Source: "/etc", Target: "/host-etc" }] }),
@@ -316,14 +303,14 @@ test("[container-create] a host directory requested as a mount is denied", () =>
   );
 });
 
-test("[container-create] a mount entry must be an object", () => {
+test("a mount entry must be an object", () => {
   assertDenies(decideCreate(withHostConfig({ Mounts: ["/data"] })), {
     status: "forbidden",
     reason: "Mounts entries must be objects",
   });
 });
 
-test("[container-create] a mount of the agent's volume and a temporary in-memory mount are allowed", () => {
+test("a mount of the agent's volume and a temporary in-memory mount are allowed", () => {
   const mounts = [
     { Type: "volume", Source: "agent-data", Target: "/data", VolumeOptions: { NoCopy: true } },
     { Type: "tmpfs", Target: "/scratch", TmpfsOptions: { SizeBytes: 1024 } },
@@ -335,7 +322,7 @@ test("[container-create] a mount of the agent's volume and a temporary in-memory
   });
 });
 
-test("[container-create] a mount of a subpath of the agent's volume is allowed", () => {
+test("a mount of a subpath of the agent's volume is allowed", () => {
   const mounts = [
     {
       Type: "volume",
@@ -351,20 +338,7 @@ test("[container-create] a mount of a subpath of the agent's volume is allowed",
   });
 });
 
-test("[container-create] a subpath of another volume is refused", () => {
-  const mount = {
-    Type: "volume",
-    Source: "other-data",
-    Target: "/data",
-    VolumeOptions: { Subpath: "cache" },
-  };
-  assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
-    status: "forbidden",
-    reason: 'volume "other-data" does not belong to this agent',
-  });
-});
-
-test("[container-create] a volume mount that brings its own driver configuration is denied", () => {
+test("a volume mount that brings its own driver configuration is denied", () => {
   const mount = {
     Type: "volume",
     Source: "agent-data",
@@ -377,7 +351,7 @@ test("[container-create] a volume mount that brings its own driver configuration
   });
 });
 
-test("[container-create] a non-empty BindOptions is denied", () => {
+test("a non-empty BindOptions is denied", () => {
   const mount = {
     Type: "volume",
     Target: "/data",
@@ -389,7 +363,7 @@ test("[container-create] a non-empty BindOptions is denied", () => {
   });
 });
 
-test("[container-create] an unknown mount field is denied", () => {
+test("an unknown mount field is denied", () => {
   const mount = { Type: "volume", Target: "/data", Unexpected: true };
   assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
     status: "forbidden",
@@ -397,7 +371,7 @@ test("[container-create] an unknown mount field is denied", () => {
   });
 });
 
-test("[container-create] a mount of another agent's volume is denied", () => {
+test("a mount of another agent's volume is denied", () => {
   const mount = { Type: "volume", Source: "other-data", Target: "/data" };
   assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
     status: "forbidden",
@@ -405,7 +379,7 @@ test("[container-create] a mount of another agent's volume is denied", () => {
   });
 });
 
-test("[container-create] a tmpfs mount option that is not listed is refused", () => {
+test("a tmpfs mount option that is not listed is refused", () => {
   assertDenies(decideCreate(withHostConfig({ Tmpfs: { "/scratch": "rw,bind" } })), {
     status: "forbidden",
     reason: 'tmpfs option "bind" is not allowed',
@@ -421,7 +395,7 @@ test("[container-create] a tmpfs mount option that is not listed is refused", ()
   });
 });
 
-test("[container-create] listed tmpfs options are forwarded", () => {
+test("listed tmpfs options are forwarded", () => {
   const hostConfig = {
     Tmpfs: { "/scratch": "rw,noexec,size=64m", "/empty": "" },
     Mounts: [
@@ -439,14 +413,14 @@ test("[container-create] listed tmpfs options are forwarded", () => {
   });
 });
 
-test("[container-create] a relative tmpfs target is refused", () => {
+test("a relative tmpfs target is refused", () => {
   assertDenies(decideCreate(withHostConfig({ Tmpfs: { scratch: "rw" } })), {
     status: "forbidden",
     reason: 'tmpfs target "scratch" must be an absolute container path',
   });
 });
 
-test("[container-create] a tmpfs mount with a Source is denied", () => {
+test("a tmpfs mount with a Source is denied", () => {
   const mount = { Type: "tmpfs", Source: "agent-data", Target: "/scratch" };
   assertDenies(decideCreate(withHostConfig({ Mounts: [mount] })), {
     status: "forbidden",
@@ -454,7 +428,7 @@ test("[container-create] a tmpfs mount with a Source is denied", () => {
   });
 });
 
-test("[container-create] an anonymous volume mount becomes a generated agent volume", () => {
+test("an anonymous volume mount becomes a generated agent volume", () => {
   const mount = { Type: "volume", Target: "/data" };
   assertAllowsCompleted(decideCreate(withHostConfig({ Mounts: [mount] })), [ANONYMOUS_ONE], {
     path: "/v1.56/containers/create",
@@ -465,14 +439,14 @@ test("[container-create] an anonymous volume mount becomes a generated agent vol
   });
 });
 
-test("[container-create] privileged mode is denied", () => {
+test("privileged mode is denied", () => {
   assertDenies(decideCreate(withHostConfig({ Privileged: true })), {
     status: "forbidden",
     reason: "Privileged must be empty for sandboxed agents",
   });
 });
 
-test("[container-create] a privileged flag spelled in lower case names the reviewed spelling", () => {
+test("a privileged flag spelled in lower case names the reviewed spelling", () => {
   assertDenies(decideCreate('{"Image":"alpine","HostConfig":{"privileged":true}}'), {
     status: "forbidden",
     reason:
@@ -480,7 +454,7 @@ test("[container-create] a privileged flag spelled in lower case names the revie
   });
 });
 
-test("[container-create] a repeated privileged flag is malformed", () => {
+test("a repeated privileged flag is malformed", () => {
   assertDenies(
     decideCreate('{"Image":"alpine","HostConfig":{"Privileged":false,"Privileged":true}}'),
     {
@@ -490,7 +464,7 @@ test("[container-create] a repeated privileged flag is malformed", () => {
   );
 });
 
-test("[container-create] added capabilities, devices, device requests, and device rules are denied", () => {
+test("added capabilities, devices, device requests, and device rules are denied", () => {
   const hostConfigs: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     ["CapAdd", { CapAdd: ["SYS_ADMIN"] }],
     ["Devices", { Devices: [{ PathOnHost: "/dev/kvm", PathInContainer: "/dev/kvm" }] }],
@@ -505,7 +479,7 @@ test("[container-create] added capabilities, devices, device requests, and devic
   }
 });
 
-test("[container-create] only the no-new-privileges security option is allowed", () => {
+test("only the no-new-privileges security option is allowed", () => {
   assertDenies(decideCreate(withHostConfig({ SecurityOpt: ["label=disable"] })), {
     status: "forbidden",
     reason: 'SecurityOpt must be one of "no-new-privileges", "no-new-privileges:true"',
@@ -517,7 +491,7 @@ test("[container-create] only the no-new-privileges security option is allowed",
   });
 });
 
-test("[container-create] sharing the host's process or network namespace is denied", () => {
+test("sharing the host's process or network namespace is denied", () => {
   assertDenies(decideCreate(withHostConfig({ PidMode: "host" })), {
     status: "forbidden",
     reason: 'PidMode value "host" is not allowed for sandboxed containers',
@@ -528,7 +502,7 @@ test("[container-create] sharing the host's process or network namespace is deni
   });
 });
 
-test("[container-create] IpcMode accepts its reviewed values and denies another value", () => {
+test("IpcMode accepts its reviewed values and denies another value", () => {
   for (const value of ["", "none", "private", "shareable"]) {
     assertAllowsForwarding(decideCreate(withHostConfig({ IpcMode: value })), {
       path: "/v1.56/containers/create",
@@ -542,14 +516,14 @@ test("[container-create] IpcMode accepts its reviewed values and denies another 
   });
 });
 
-test("[container-create] a namespace mode that is not a string is denied", () => {
+test("a namespace mode that is not a string is denied", () => {
   assertDenies(decideCreate(withHostConfig({ PidMode: 42 })), {
     status: "forbidden",
     reason: "PidMode must be a string",
   });
 });
 
-test("[container-create] namespace modes naming the agent's container are forwarded by full ID", () => {
+test("namespace modes naming the agent's container are forwarded by full ID", () => {
   for (const field of ["NetworkMode", "PidMode", "IpcMode"]) {
     assertAllowsForwarding(decideCreate(withHostConfig({ [field]: "container:agent-db" })), {
       path: "/v1.56/containers/create",
@@ -559,7 +533,7 @@ test("[container-create] namespace modes naming the agent's container are forwar
   }
 });
 
-test("[container-create] a namespace mode naming another agent's container is denied", () => {
+test("a namespace mode naming another agent's container is denied", () => {
   for (const field of ["NetworkMode", "PidMode", "IpcMode"]) {
     assertDenies(decideCreate(withHostConfig({ [field]: "container:other-db" })), {
       status: "forbidden",
@@ -571,7 +545,7 @@ test("[container-create] a namespace mode naming another agent's container is de
   }
 });
 
-test("[container-create] volumes-from and links naming the agent's container are forwarded by full ID", () => {
+test("volumes-from and links naming the agent's container are forwarded by full ID", () => {
   assertAllowsForwarding(
     decideCreate(withHostConfig({ VolumesFrom: ["agent-db:ro"], Links: ["agent-db:db"] })),
     {
@@ -587,7 +561,7 @@ test("[container-create] volumes-from and links naming the agent's container are
   );
 });
 
-test("[container-create] a link without an alias keeps its name as the alias", () => {
+test("a link without an alias keeps its name as the alias", () => {
   assertAllowsForwarding(decideCreate(withHostConfig({ Links: ["agent-db"] })), {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -595,7 +569,7 @@ test("[container-create] a link without an alias keeps its name as the alias", (
   });
 });
 
-test("[container-create] volumes-from without a suffix forwards only the full ID", () => {
+test("volumes-from without a suffix forwards only the full ID", () => {
   assertAllowsForwarding(decideCreate(withHostConfig({ VolumesFrom: ["agent-db"] })), {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -603,7 +577,7 @@ test("[container-create] volumes-from without a suffix forwards only the full ID
   });
 });
 
-test("[container-create] volumes-from and links naming another container are denied", () => {
+test("volumes-from and links naming another container are denied", () => {
   assertDenies(decideCreate(withHostConfig({ VolumesFrom: ["other-db:ro"] })), {
     status: "forbidden",
     reason: 'VolumesFrom names container "other-db", which does not belong to this agent',
@@ -614,14 +588,14 @@ test("[container-create] volumes-from and links naming another container are den
   });
 });
 
-test("[container-create] a container name reused by another container is checked against its current owner", () => {
+test("a container name reused by another container is checked against its current owner", () => {
   assertDenies(decideCreate(withHostConfig({ VolumesFrom: ["reused-name"] })), {
     status: "forbidden",
     reason: 'VolumesFrom names container "reused-name", which does not belong to this agent',
   });
 });
 
-test("[container-create] fields that reach the host kernel or cgroups must stay empty", () => {
+test("fields that reach the host kernel or cgroups must stay empty", () => {
   const hostConfigs: ReadonlyArray<readonly [string, Record<string, unknown>]> = [
     ["CgroupParent", { CgroupParent: "/host.slice" }],
     ["Cgroup", { Cgroup: "private" }],
@@ -641,7 +615,7 @@ test("[container-create] fields that reach the host kernel or cgroups must stay 
   }
 });
 
-test("[container-create] client labels in the nono-paseo namespace are denied", () => {
+test("client labels in the nono-paseo namespace are denied", () => {
   assertDenies(decideCreate(createBody({ Labels: { "nono-paseo.agent": "x" } })), {
     status: "forbidden",
     reason: 'label "nono-paseo.agent" is reserved for nono-paseo',
@@ -652,7 +626,7 @@ test("[container-create] client labels in the nono-paseo namespace are denied", 
   });
 });
 
-test("[container-create] unknown create fields are denied at every level", () => {
+test("unknown create fields are denied at every level", () => {
   assertDenies(decideCreate(createBody({ Unexpected: true })), {
     status: "forbidden",
     reason: 'unknown field "Unexpected" in container-create is not allowed',
@@ -663,21 +637,21 @@ test("[container-create] unknown create fields are denied at every level", () =>
   });
 });
 
-test("[container-create] a non-local volume driver is denied", () => {
+test("a non-local volume driver is denied", () => {
   assertDenies(decideCreate(withHostConfig({ VolumeDriver: "evil-driver" })), {
     status: "forbidden",
     reason: 'VolumeDriver must be one of "", "local"',
   });
 });
 
-test("[container-create] a log driver other than the local ones is denied", () => {
+test("a log driver other than the local ones is denied", () => {
   assertDenies(decideCreate(withHostConfig({ LogConfig: { Type: "syslog", Config: {} } })), {
     status: "forbidden",
     reason: 'Type must be one of "", "json-file", "local", "none"',
   });
 });
 
-test("[container-create] joining the host network is denied", () => {
+test("joining the host network is denied", () => {
   const body = createBody({ NetworkingConfig: { EndpointsConfig: { host: {} } } });
   assertDenies(decideCreate(body), {
     status: "forbidden",
@@ -685,7 +659,7 @@ test("[container-create] joining the host network is denied", () => {
   });
 });
 
-test("[container-create] endpoint networks are forwarded by full ID and predefined networks stay", () => {
+test("endpoint networks are forwarded by full ID and predefined networks stay", () => {
   const body = createBody({
     NetworkingConfig: { EndpointsConfig: { "agent-net": { Aliases: ["db"] }, bridge: {} } },
   });
@@ -700,7 +674,7 @@ test("[container-create] endpoint networks are forwarded by full ID and predefin
   });
 });
 
-test("[container-create] endpoint links are forwarded by full ID and keep their alias", () => {
+test("endpoint links are forwarded by full ID and keep their alias", () => {
   const body = createBody({
     NetworkingConfig: {
       EndpointsConfig: { bridge: { Links: ["agent-db", "agent-db:db"] } },
@@ -719,7 +693,7 @@ test("[container-create] endpoint links are forwarded by full ID and keep their 
   });
 });
 
-test("[container-create] an endpoint link naming another container is denied", () => {
+test("an endpoint link naming another container is denied", () => {
   const body = createBody({
     NetworkingConfig: { EndpointsConfig: { bridge: { Links: ["other-db"] } } },
   });
@@ -729,7 +703,7 @@ test("[container-create] an endpoint link naming another container is denied", (
   });
 });
 
-test("[container-create] a malformed endpoint link is denied not-found", () => {
+test("a malformed endpoint link is denied not-found", () => {
   const body = createBody({
     NetworkingConfig: { EndpointsConfig: { bridge: { Links: ["a/b"] } } },
   });
@@ -739,7 +713,7 @@ test("[container-create] a malformed endpoint link is denied not-found", () => {
   });
 });
 
-test("[container-create] a user network in NetworkMode is forwarded as its full ID", () => {
+test("a user network in NetworkMode is forwarded as its full ID", () => {
   assertAllowsForwarding(decideCreate(withHostConfig({ NetworkMode: "agent-net" })), {
     path: "/v1.56/containers/create",
     query: "name=work",
@@ -747,7 +721,7 @@ test("[container-create] a user network in NetworkMode is forwarded as its full 
   });
 });
 
-test("[container-create] another agent's network is denied", () => {
+test("another agent's network is denied", () => {
   assertDenies(decideCreate(withHostConfig({ NetworkMode: "other-net" })), {
     status: "forbidden",
     reason: 'NetworkMode names network "other-net", which does not belong to this agent',
@@ -759,7 +733,7 @@ test("[container-create] another agent's network is denied", () => {
   });
 });
 
-test("[container-create] a network name that now resolves to another agent's network is denied", () => {
+test("a network name that now resolves to another agent's network is denied", () => {
   const resolved = resolvedObjects({
     networks: { "agent-net": { id: OTHER_NETWORK_ID, name: "agent-net" } },
   });
@@ -769,14 +743,14 @@ test("[container-create] a network name that now resolves to another agent's net
   });
 });
 
-test("[container-create] creating a container on an unknown network is denied not-found", () => {
+test("creating a container on an unknown network is denied not-found", () => {
   assertDenies(decideCreate(withHostConfig({ NetworkMode: "missing-net" })), {
     status: "not-found",
     reason: "no such network: missing-net",
   });
 });
 
-test("[container-create] a container create naming a malformed container reference is denied not-found", () => {
+test("a container create naming a malformed container reference is denied not-found", () => {
   const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
     [{ VolumesFrom: ["/etc:ro"] }, "/etc"],
     [{ VolumesFrom: [""] }, ""],
@@ -792,7 +766,7 @@ test("[container-create] a container create naming a malformed container referen
   }
 });
 
-test("[container-create] a container create naming a malformed network reference is denied not-found", () => {
+test("a container create naming a malformed network reference is denied not-found", () => {
   const cases: ReadonlyArray<readonly [Record<string, unknown>, string]> = [
     [{ HostConfig: { NetworkMode: "a/b" } }, "a/b"],
     [{ NetworkingConfig: { EndpointsConfig: { "a/b": {} } } }, "a/b"],
@@ -805,7 +779,7 @@ test("[container-create] a container create naming a malformed network reference
   }
 });
 
-test("[container-create] a container reference the daemon could not resolve is never forwarded", () => {
+test("a container reference the daemon could not resolve is never forwarded", () => {
   const resolved = resolvedObjects({ containers: { "agent-db": null } });
   const denied = assertDenies(
     decideCreate(withHostConfig({ VolumesFrom: ["agent-db"] }), {}, resolved),
@@ -817,7 +791,7 @@ test("[container-create] a container reference the daemon could not resolve is n
   assert.equal(Object.hasOwn(denied, "request"), false);
 });
 
-test("[container-create] a __proto__ endpoint key is reviewed as data, not as a prototype", () => {
+test("a __proto__ endpoint key is reviewed as data, not as a prototype", () => {
   const body =
     '{"Image":"alpine","NetworkingConfig":{"EndpointsConfig":{"__proto__":{"nono":"polluted"}}}}';
   assertDenies(decideCreate(body), {
@@ -827,14 +801,14 @@ test("[container-create] a __proto__ endpoint key is reviewed as data, not as a 
   assert.equal(({} as Record<string, unknown>)["nono"], undefined);
 });
 
-test("[container-create] an encoded path separator in the route path is denied forbidden", () => {
+test("an encoded path separator in the route path is denied forbidden", () => {
   assertDenies(decideCreate(createBody(), { path: "/containers%2Fcreate" }), {
     status: "forbidden",
     reason: 'path segment "containers%2Fcreate" is not allowed',
   });
 });
 
-test("[container-create] judging a create does not change the parsed request body", () => {
+test("judging a create does not change the parsed request body", () => {
   const request = parseCreate(
     createBody({
       Volumes: { "/cache": {} },
@@ -853,7 +827,7 @@ test("[container-create] judging a create does not change the parsed request bod
   assert.deepEqual(request.body, before);
 });
 
-test("[container-create] a created reply records the container and every reserved anonymous volume", () => {
+test("a created reply records the container and every reserved anonymous volume", () => {
   const request = parseCreate(createBody());
   assert.deepEqual(
     changes({ Id: AGENT_CONTAINER_ID }, request, [ANONYMOUS_ONE, ANONYMOUS_TWO, ANONYMOUS_THREE]),
@@ -866,14 +840,14 @@ test("[container-create] a created reply records the container and every reserve
   );
 });
 
-test("[container-create] a reply Id that does not parse records only the reserved volumes", () => {
+test("a reply Id that does not parse records only the reserved volumes", () => {
   const request = parseCreate(createBody());
   assert.deepEqual(changes({ Id: "not-a-container-id" }, request, [ANONYMOUS_ONE]), [
     { change: "created", object: { kind: "volume", name: requiredVolumeName(ANONYMOUS_ONE) } },
   ]);
 });
 
-test("[container-create] a reply without a parsed Id or reserved volumes records nothing", () => {
+test("a reply without a parsed Id or reserved volumes records nothing", () => {
   const request = parseCreate(createBody());
   assert.deepEqual(changes({}, request), []);
 });

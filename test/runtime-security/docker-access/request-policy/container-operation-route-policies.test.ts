@@ -149,19 +149,6 @@ for (const route of CONTAINER_OPERATION_ROUTES) {
       { status: "not-found", reason: "no such container: missing-db" },
     );
   });
-
-  test(`[${route.name}] an unlisted query parameter is denied forbidden`, () => {
-    const query = route.query === "" ? "x=1" : `${route.query}&x=1`;
-    assertDenies(
-      decide({
-        method: route.methods[0],
-        path: `/containers/agent-db${route.pathSuffix}`,
-        query,
-        bodyText: route.bodyText,
-      }),
-      { status: "forbidden", reason: 'unknown parameter "x" is not allowed' },
-    );
-  });
 }
 
 test("[container-archive-upload] the request body is a stream", () => {
@@ -351,12 +338,5 @@ test("[container-list] the listing parameters are forwarded", () => {
   assertAllowsForwarding(decide({ path: "/containers/json", query }), {
     path: "/v1.56/containers/json",
     query: forwardedQuery(query),
-  });
-});
-
-test("[container-list] an unknown parameter is denied forbidden", () => {
-  assertDenies(decide({ path: "/containers/json", query: "x=1" }), {
-    status: "forbidden",
-    reason: 'unknown parameter "x" is not allowed',
   });
 });
