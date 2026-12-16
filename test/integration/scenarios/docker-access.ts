@@ -84,17 +84,17 @@ async function assertDockerRunSucceeds(
   agent: PaseoAgentHandle,
 ): Promise<void> {
   const token = uniqueName("dockerok");
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
-    `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT"`,
-  ]);
-  assertSuccess(calls.get(0));
+  const calls = await runScriptedTurn(environment, agent, token, {
+    runContainer: `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
+    printDockerEnvironment: `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT"`,
+  });
+  assertSuccess(calls.runContainer);
   assert.ok(
-    calls.get(0)?.output.includes(`docker-access-ok-${token}`),
-    `expected the container output: ${calls.get(0)?.output}`,
+    calls.runContainer.output.includes(`docker-access-ok-${token}`),
+    `expected the container output: ${calls.runContainer.output}`,
   );
-  assertSuccess(calls.get(1));
-  const environmentOutput = calls.get(1)?.output ?? "";
+  assertSuccess(calls.printDockerEnvironment);
+  const environmentOutput = calls.printDockerEnvironment.output;
   assert.match(
     environmentOutput,
     /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/,
@@ -109,15 +109,17 @@ async function assertNetworkAndVolumeUsable(
   names: AgentDockerNames,
 ): Promise<void> {
   const token = uniqueName("dockernetvol");
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `docker network create ${names.network}`,
-    `docker volume create ${names.volume}`,
-    `docker run --rm --network ${names.network} -v ${names.volume}:/data alpine:3.20 sh -c 'echo stored-${token} > /data/file && cat /data/file'`,
-  ]);
-  for (const index of [0, 1, 2]) assertSuccess(calls.get(index));
+  const calls = await runScriptedTurn(environment, agent, token, {
+    createNetwork: `docker network create ${names.network}`,
+    createVolume: `docker volume create ${names.volume}`,
+    runWithNetworkAndVolume: `docker run --rm --network ${names.network} -v ${names.volume}:/data alpine:3.20 sh -c 'echo stored-${token} > /data/file && cat /data/file'`,
+  });
+  assertSuccess(calls.createNetwork);
+  assertSuccess(calls.createVolume);
+  assertSuccess(calls.runWithNetworkAndVolume);
   assert.ok(
-    calls.get(2)?.output.includes(`stored-${token}`),
-    `expected the volume content: ${calls.get(2)?.output}`,
+    calls.runWithNetworkAndVolume.output.includes(`stored-${token}`),
+    `expected the volume content: ${calls.runWithNetworkAndVolume.output}`,
   );
 }
 
@@ -127,14 +129,14 @@ async function assertHostEscapesRefused(
   harnessContainer: string,
 ): Promise<void> {
   const token = uniqueName("dockerrefused");
-  const calls = await runScriptedTurn(environment, agent, token, [
-    "docker run --rm -v /etc:/host-etc alpine:3.20 cat /host-etc/hostname",
-    "docker run --rm --privileged alpine:3.20 true",
-    `docker exec ${harnessContainer} true`,
-  ]);
-  assertDockerRefused(calls.get(0), "a host bind mount");
-  assertDockerRefused(calls.get(1), "a privileged container");
-  assertDockerRefused(calls.get(2), "exec into a container the harness started");
+  const calls = await runScriptedTurn(environment, agent, token, {
+    bindMountHost: "docker run --rm -v /etc:/host-etc alpine:3.20 cat /host-etc/hostname",
+    runPrivileged: "docker run --rm --privileged alpine:3.20 true",
+    execIntoHarnessContainer: `docker exec ${harnessContainer} true`,
+  });
+  assertDockerRefused(calls.bindMountHost, "a host bind mount");
+  assertDockerRefused(calls.runPrivileged, "a privileged container");
+  assertDockerRefused(calls.execIntoHarnessContainer, "exec into a container the harness started");
 }
 
 async function assertAgentContainerSurvivesReopen(
@@ -142,10 +144,10 @@ async function assertAgentContainerSurvivesReopen(
   agent: PaseoAgentHandle,
   container: string,
 ): Promise<void> {
-  const created = await runScriptedTurn(environment, agent, uniqueName("dockercreate"), [
-    `docker run -d --name ${container} alpine:3.20 sleep 600`,
-  ]);
-  assertSuccess(created.get(0));
+  const created = await runScriptedTurn(environment, agent, uniqueName("dockercreate"), {
+    startContainer: `docker run -d --name ${container} alpine:3.20 sleep 600`,
+  });
+  assertSuccess(created.startContainer);
   assert.equal(
     await hostDockerHas("container", container),
     true,
@@ -156,13 +158,13 @@ async function assertAgentContainerSurvivesReopen(
     "reopening returned no snapshot",
   );
   const token = uniqueName("dockerreopen");
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `docker exec ${container} echo still-mine-${token}`,
-  ]);
-  assertSuccess(calls.get(0));
+  const calls = await runScriptedTurn(environment, agent, token, {
+    execIntoOwnContainer: `docker exec ${container} echo still-mine-${token}`,
+  });
+  assertSuccess(calls.execIntoOwnContainer);
   assert.ok(
-    calls.get(0)?.output.includes(`still-mine-${token}`),
-    `expected the container output: ${calls.get(0)?.output}`,
+    calls.execIntoOwnContainer.output.includes(`still-mine-${token}`),
+    `expected the container output: ${calls.execIntoOwnContainer.output}`,
   );
 }
 

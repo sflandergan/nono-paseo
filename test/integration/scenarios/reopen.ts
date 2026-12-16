@@ -19,10 +19,10 @@ export async function scenarioReopen(
   const token = uniqueName("reopened");
   const output = `${WORKTREE}/reopened-result-${token}`;
   const beforeContent = await readContainerFile(environment.container, DENIED_HOME);
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `cat ${DENIED_HOME} > ${output}`,
-  ]);
-  assertDeniedRead(calls.get(0), DENIED_HOME, output);
+  const calls = await runScriptedTurn(environment, agent, token, {
+    readDeniedHome: `cat ${DENIED_HOME} > ${output}`,
+  });
+  assertDeniedRead(calls.readDeniedHome, DENIED_HOME, output);
   assert.equal((await readContainerFile(environment.container, output)).length, 0);
   assert.deepEqual(await readContainerFile(environment.container, DENIED_HOME), beforeContent);
 }

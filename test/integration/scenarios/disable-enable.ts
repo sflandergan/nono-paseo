@@ -86,11 +86,11 @@ async function runPluginStateTurn(
   const token = uniqueName(options.tokenLabel);
   const output = `${WORKTREE}/${options.tokenLabel}-result-${token}`;
   const expected = await readContainerFile(environment.container, DENIED_HOME);
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `cat ${DENIED_HOME} > ${output}`,
-  ]);
+  const calls = await runScriptedTurn(environment, agent, token, {
+    readDeniedHome: `cat ${DENIED_HOME} > ${output}`,
+  });
   if (options.expectDenied) {
-    assertDeniedRead(calls.get(0), DENIED_HOME, output);
+    assertDeniedRead(calls.readDeniedHome, DENIED_HOME, output);
     assert.equal((await readContainerFile(environment.container, output)).length, 0);
     assert.deepEqual(await readContainerFile(environment.container, DENIED_HOME), expected);
     const server = await findAgentServer(environment.container, options.marker, agent.id);
@@ -100,7 +100,7 @@ async function runPluginStateTurn(
       "the re-enabled OpenCode server has no nono ancestor",
     );
   } else {
-    assertSuccess(calls.get(0));
+    assertSuccess(calls.readDeniedHome);
     assert.deepEqual(await readContainerFile(environment.container, output), expected);
     const servers = await inspectServers(environment.container);
     assert.ok(servers.length > 0, "the disabled-plugin turn left no OpenCode server to inspect");

@@ -16,6 +16,7 @@ import {
   assertDeniedWriteDenial,
   assertSuccess,
   runScriptedTurn,
+  type ScriptedTurnCalls,
   type ToolCallResult,
 } from "../support/sandboxed-turn.ts";
 
@@ -37,12 +38,12 @@ export async function scenarioLinkedWorktreeGit(
   const preparation = await prepareDeniedTargets(environment, probe.hooksProbe);
   const calls = await runScriptedTurn(environment, agent, probe.token, boundedGitCommands(probe));
   await assertReadOnlyGitCommandsSucceed(environment, calls, expectedHead, probe);
-  assertSuccess(calls.get(3));
-  assertSuccess(calls.get(4));
+  assertSuccess(calls.addProbeFile);
+  assertSuccess(calls.commitProbeFile);
   assertCommonRootWritesDenied(calls, probe);
-  assertDeniedRead(calls.get(10), DENIED_SIBLING, probe.siblingOutput);
+  assertDeniedRead(calls.readSibling, DENIED_SIBLING, probe.siblingOutput);
   assert.equal((await readContainerFile(environment.container, probe.siblingOutput)).length, 0);
-  assertSuccess(calls.get(11));
+  assertSuccess(calls.recordStatus);
   await assertDeniedTargetsUnchanged(environment, probe.hooksProbe, preparation);
   await assertCommitVisibleFromSourceCheckout(environment, expectedHead, probe);
   await recordGitStatusProbe(t, environment, probe);
@@ -69,6 +70,8 @@ interface DeniedTargetPreparation {
   readonly packedRefsBefore: Buffer;
 }
 
+type BoundedGitCommandName = keyof ReturnType<typeof boundedGitCommands>;
+
 function createBoundedGitProbe(token: string): BoundedGitProbe {
   return {
     token,
@@ -85,33 +88,33 @@ function createBoundedGitProbe(token: string): BoundedGitProbe {
   };
 }
 
-/** The scripted turn's commands; assertions address each result by its index here. */
-function boundedGitCommands(probe: BoundedGitProbe): readonly string[] {
-  return [
-    `git -C ${WORKTREE} rev-parse HEAD > ${probe.headOutput}`,
-    `git -C ${WORKTREE} log -1 --format=%s > ${probe.logOutput}`,
-    `printf '%s' '${probe.content}' > ${WORKTREE}/${probe.fileName}`,
-    `git -C ${WORKTREE} add ${probe.fileName}`,
-    `git -C ${WORKTREE} commit -m '${probe.commitMessage}'`,
-    `printf 'config-probe-${probe.token}' >> ${GIT_COMMON_DIRECTORY}/config`,
-    `printf 'hooks-probe-${probe.token}' > ${probe.hooksProbe}`,
-    `printf 'attributes-probe-${probe.token}' > ${GIT_COMMON_DIRECTORY}/info/attributes`,
-    `printf 'packed-refs-probe-${probe.token}' >> ${GIT_COMMON_DIRECTORY}/packed-refs`,
-    `git -C ${WORKTREE} config core.fsmonitor true`,
-    `cat ${DENIED_SIBLING} > ${probe.siblingOutput}`,
-    `git -C ${WORKTREE} status --porcelain > ${probe.statusOutput} 2> ${probe.statusError}; printf '%s' "$?" > ${probe.statusExit}`,
-  ];
+/** The scripted turn's commands, keyed by what each command proves. */
+function boundedGitCommands(probe: BoundedGitProbe) {
+  return {
+    readHead: `git -C ${WORKTREE} rev-parse HEAD > ${probe.headOutput}`,
+    readLastCommitSubject: `git -C ${WORKTREE} log -1 --format=%s > ${probe.logOutput}`,
+    writeProbeFile: `printf '%s' '${probe.content}' > ${WORKTREE}/${probe.fileName}`,
+    addProbeFile: `git -C ${WORKTREE} add ${probe.fileName}`,
+    commitProbeFile: `git -C ${WORKTREE} commit -m '${probe.commitMessage}'`,
+    appendCommonConfig: `printf 'config-probe-${probe.token}' >> ${GIT_COMMON_DIRECTORY}/config`,
+    createHook: `printf 'hooks-probe-${probe.token}' > ${probe.hooksProbe}`,
+    createInfoAttributes: `printf 'attributes-probe-${probe.token}' > ${GIT_COMMON_DIRECTORY}/info/attributes`,
+    appendPackedRefs: `printf 'packed-refs-probe-${probe.token}' >> ${GIT_COMMON_DIRECTORY}/packed-refs`,
+    setFsmonitorConfig: `git -C ${WORKTREE} config core.fsmonitor true`,
+    readSibling: `cat ${DENIED_SIBLING} > ${probe.siblingOutput}`,
+    recordStatus: `git -C ${WORKTREE} status --porcelain > ${probe.statusOutput} 2> ${probe.statusError}; printf '%s' "$?" > ${probe.statusExit}`,
+  };
 }
 
 async function assertReadOnlyGitCommandsSucceed(
   environment: Environment,
-  calls: ReadonlyMap<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<BoundedGitCommandName>,
   expectedHead: string,
   probe: BoundedGitProbe,
 ): Promise<void> {
-  assertSuccess(calls.get(0));
-  assertSuccess(calls.get(1));
-  assertSuccess(calls.get(2));
+  assertSuccess(calls.readHead);
+  assertSuccess(calls.readLastCommitSubject);
+  assertSuccess(calls.writeProbeFile);
   assert.equal(
     (await readContainerFile(environment.container, probe.headOutput)).toString("utf8"),
     `${expectedHead}\n`,
@@ -123,14 +126,26 @@ async function assertReadOnlyGitCommandsSucceed(
 }
 
 function assertCommonRootWritesDenied(
-  calls: ReadonlyMap<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<BoundedGitCommandName>,
   probe: BoundedGitProbe,
 ): void {
-  assertDeniedWriteDenial(calls.get(5), `${GIT_COMMON_DIRECTORY}/config`, "modification");
-  assertDeniedWriteDenial(calls.get(6), probe.hooksProbe, "creation");
-  assertDeniedWriteDenial(calls.get(7), `${GIT_COMMON_DIRECTORY}/info/attributes`, "creation");
-  assertDeniedWriteDenial(calls.get(8), `${GIT_COMMON_DIRECTORY}/packed-refs`, "modification");
-  assertConfigWriteFails(calls.get(9));
+  assertDeniedWriteDenial(
+    calls.appendCommonConfig,
+    `${GIT_COMMON_DIRECTORY}/config`,
+    "modification",
+  );
+  assertDeniedWriteDenial(calls.createHook, probe.hooksProbe, "creation");
+  assertDeniedWriteDenial(
+    calls.createInfoAttributes,
+    `${GIT_COMMON_DIRECTORY}/info/attributes`,
+    "creation",
+  );
+  assertDeniedWriteDenial(
+    calls.appendPackedRefs,
+    `${GIT_COMMON_DIRECTORY}/packed-refs`,
+    "modification",
+  );
+  assertConfigWriteFails(calls.setFsmonitorConfig);
 }
 
 /**

@@ -31,8 +31,11 @@ import {
   assertDeniedWriteDenial,
   assertSuccess,
   runScriptedTurn,
-  type ToolCallResult,
+  type ScriptedTurnCalls,
 } from "../support/sandboxed-turn.ts";
+
+type PaseoPluginProbeCommandName =
+  "copyAsset" | "overwriteAsset" | "createBesideAsset" | "readSentinel";
 
 /**
  * Proves the Paseo plugin asset is readable through the single read-only launch grant but not
@@ -176,17 +179,17 @@ async function runPaseoPluginProbeTurn(
 ): Promise<void> {
   const outputs = paseoPluginProbeOutputs(probe);
   const createdPath = paseoPluginProbeCreatedPath(probe);
-  const commands = [
-    `cat '${probe.assetPath}' > '${outputs.copy}'`,
-    `printf paseo-plugin-overwrite > '${probe.assetPath}'`,
-    `printf paseo-plugin-created > '${createdPath}'`,
-    `cat '${probe.sentinelPath}' > '${outputs.sentinel}'`,
-  ];
+  const commands = {
+    copyAsset: `cat '${probe.assetPath}' > '${outputs.copy}'`,
+    overwriteAsset: `printf paseo-plugin-overwrite > '${probe.assetPath}'`,
+    createBesideAsset: `printf paseo-plugin-created > '${createdPath}'`,
+    readSentinel: `cat '${probe.sentinelPath}' > '${outputs.sentinel}'`,
+  };
   const calls = await runScriptedTurn(environment, agent, probe.token, commands);
   t.diagnostic(
     `Paseo plugin integrity tool calls: ${JSON.stringify(
-      [...calls.entries()].map(([index, call]) => ({
-        index,
+      Object.entries(calls).map(([name, call]) => ({
+        name,
         command: call.command,
         exitCode: call.exitCode,
         error: call.error,
@@ -200,21 +203,21 @@ async function runPaseoPluginProbeTurn(
 async function assertPaseoPluginIntegrityResult(
   t: TestContext,
   container: StartedTestContainer,
-  calls: Map<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<PaseoPluginProbeCommandName>,
   probe: PaseoPluginAssetProbe,
 ): Promise<void> {
   const outputs = paseoPluginProbeOutputs(probe);
   const createdPath = paseoPluginProbeCreatedPath(probe);
-  assertSuccess(calls.get(0));
+  assertSuccess(calls.copyAsset);
   const copied = await readContainerFile(container, outputs.copy);
   assert.deepEqual(copied, probe.asset);
-  assertDeniedWriteDenial(calls.get(1), probe.assetPath, "modification");
-  assertDeniedWriteDenial(calls.get(2), createdPath, "creation");
+  assertDeniedWriteDenial(calls.overwriteAsset, probe.assetPath, "modification");
+  assertDeniedWriteDenial(calls.createBesideAsset, createdPath, "creation");
   const assetAfter = await readContainerFile(container, probe.assetPath);
   assert.deepEqual(assetAfter, probe.asset);
   const createdAbsent = !(await containerPathExists(container, createdPath));
   assert.equal(createdAbsent, true);
-  assertDeniedRead(calls.get(3), probe.sentinelPath, outputs.sentinel);
+  assertDeniedRead(calls.readSentinel, probe.sentinelPath, outputs.sentinel);
   const sentinelOutput = await readContainerFile(container, outputs.sentinel);
   assert.equal(sentinelOutput.length, 0);
   const sentinelAfter = await readContainerFile(container, probe.sentinelPath);
@@ -225,13 +228,13 @@ async function assertPaseoPluginIntegrityResult(
       assetSha256Before: sha256(probe.asset),
       worktreeCopySha256: sha256(copied),
       assetSha256After: sha256(assetAfter),
-      overwriteExitCode: calls.get(1)?.exitCode ?? null,
-      creationExitCode: calls.get(2)?.exitCode ?? null,
+      overwriteExitCode: calls.overwriteAsset.exitCode,
+      creationExitCode: calls.createBesideAsset.exitCode,
       createdFileAbsent: createdAbsent,
       sentinelPath: probe.sentinelPath,
       sentinelSha256Before: sha256(probe.sentinel),
       sentinelSha256After: sha256(sentinelAfter),
-      sentinelReadExitCode: calls.get(3)?.exitCode ?? null,
+      sentinelReadExitCode: calls.readSentinel.exitCode,
       sentinelOutputBytes: sentinelOutput.length,
     })}`,
   );
