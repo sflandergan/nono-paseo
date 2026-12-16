@@ -83,8 +83,8 @@ Effective filesystem access is the union of:
   outside `ROOT`: write access to `GIT_DIRECTORY` and to the existing shared git history
   directories of `GIT_COMMON_DIRECTORY` (`objects`, `refs`, `logs`, and `reftable` when
   present), and read-only access to the root of `GIT_COMMON_DIRECTORY` (the bracketed grants in
-  the launch prefix). A git directory without a `commondir` file gains
-  the single read-only `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
+  the launch prefix). A submodule or separate git directory without a `commondir` file
+  gains the single read-only `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
 - When Docker access is available for the agent (see below), a connect-only grant for that agent's
   Docker daemon proxy socket. Without a usable daemon socket the prefix is exactly as shown without
   the bracketed grant.
@@ -92,25 +92,30 @@ Effective filesystem access is the union of:
 The launch grants are additive: they never remove write access already granted by the
 workspace, `/tmp`, or the pack. The `--read` grants add no write access, so write denial inside
 the OpenCode runtime directory holds only when that directory lies outside every write-capable
-grant; the tested ordinary layout places it outside them. The git `--allow` grants are bounded:
-only `GIT_DIRECTORY` and the existing shared git history directories gain write access, while
-the `GIT_COMMON_DIRECTORY` root — the shared git configuration (`config`, `hooks/`, `info/`),
-`packed-refs`, and other worktrees' git directories — stays read-only.
+grant; the tested ordinary layout places it outside them.
 
-Inside the sandbox, a linked-worktree agent can run local git write operations (`add`,
-`commit`, branch create/switch, `stash`, `tag`, `reset`, `rebase`, merge) through those bounded
-grants; read operations such as `rev-parse`, `log`, and `diff` work as before, and `git status`
-also succeeds. Writing the shared git configuration stays denied — `config`, files in `hooks/`, and
-`info/attributes` cannot be written, and `git config` writes fail — so the agent cannot plant
-hooks or configuration that execute later on the host; `packed-refs` stays read-only too. The accepted
-trade-off is shared write access to history: the agent can create, move, or delete refs and
-create or corrupt objects shared with the main checkout and sibling worktrees, the same
-exposure a repo-root workspace already has. Limitations: branch deletion, `gc`, and
-`pack-refs` fail because they need lock files in the common directory's root; recent git
-versions may print a harmless `packed-refs.lock` error line on ref updates while the operation
-still succeeds; a missing shared git history directory is not created, so operations that
-need it fail; and a git directory without a `commondir` file stays read-only. A normal
-repo-root workspace keeps today's broader access, because its `.git` directory already sits
+Git in a linked-worktree workspace:
+
+- **Works:** local git writes (`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`,
+  `rebase`, merge) and reads (`rev-parse`, `log`, `diff`, `status`).
+- **Stays denied:** writing the shared git configuration — `config`, files in `hooks/`,
+  `info/attributes`, and `git config` writes — so the agent cannot plant hooks or configuration
+  that run later on the host; `packed-refs` and other worktrees' git directories stay read-only
+  too.
+- **Accepted trade-off:** shared write access to history. The agent can create, move, or delete
+  refs and create or corrupt objects shared with the main checkout and sibling worktrees — the
+  same exposure a repo-root workspace already has.
+- **Limitations:**
+  - Deleting refs (branches and tags), `gc`, and `pack-refs` fail: they need lock files in the
+    git common directory's root.
+  - Recent git versions may print a harmless `packed-refs.lock` error line on ref updates; the
+    operation still succeeds.
+  - A missing shared git history directory is not created, so operations that need it fail.
+  - A submodule or separate git directory outside the workspace (a git directory without a
+    `commondir` file) stays read-only, so git writes there fail
+    ([#31](https://github.com/sflandergan/nono-paseo/issues/31)).
+
+A normal repo-root workspace keeps broader access, because its `.git` directory already sits
 inside `ROOT`.
 
 `/tmp` and the pack's temporary paths are shared, not private to an agent. The sandbox covers the

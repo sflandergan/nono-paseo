@@ -1,7 +1,6 @@
 # ADR 0002 — Grant bounded git access for linked worktrees
 
-Status: Accepted 2026-12-16. This rewrites the read-only grant recorded here on 2026-12-11 in
-place (same number); it replaces that grant rather than superseding it from a new ADR.
+Status: Accepted 2026-12-16.
 
 ## Context
 
@@ -19,39 +18,36 @@ state git commits into, read-only access to the common directory's root.
 
 ## Decision
 
-Before a covered launch, the plugin inspects only the worktree directory's own `.git` on the
-trusted host, under the same link-back conditions as the read-only grant: `.git` is a plain file
-(not a symbolic link); its `gitdir:` pointer resolves to the git directory; the git directory
-holds `HEAD` and links back to this worktree; and either its `commondir` file names a git common
-directory holding `objects/` and `refs/` with the git directory exactly one level under the
-common directory's `worktrees/` folder, or there is no `commondir` file and the git directory
-itself holds `objects/` and `refs/`.
+Before launching a supported provider, the plugin inspects only the worktree directory's own
+`.git` on the trusted host. It grants git access only when:
 
-When the git directory has a `commondir` file (linked shape), the launch grants, in this fixed
-order:
+- `.git` is a plain file, not a symbolic link;
+- its `gitdir:` pointer resolves to the git directory;
+- the git directory holds `HEAD` and links back to this worktree;
+- either a `commondir` file names a git common directory holding `objects/` and `refs/` with the
+  git directory directly under its `worktrees/` folder, or there is no `commondir` file and the
+  git directory itself holds `objects/` and `refs/`.
 
-```text
---allow GIT_DIRECTORY
---read GIT_COMMON_DIRECTORY
---allow GIT_COMMON_DIRECTORY/objects
---allow GIT_COMMON_DIRECTORY/refs
---allow GIT_COMMON_DIRECTORY/logs
---allow GIT_COMMON_DIRECTORY/reftable
-```
+For a linked worktree (its git directory has a `commondir` file):
+
+| Directory | Access |
+|---|---|
+| Git directory (`<common>/worktrees/<name>`) | read-write |
+| Git common directory root, including the shared git configuration (`config`, `hooks/`, `info/`), `packed-refs`, and other worktrees' git directories | read-only |
+| Shared git history directories `objects/`, `refs/`, `logs/`, `reftable/` of the git common directory, each when it is a real directory | read-write |
+
+For a main worktree whose `.git` file names a git directory elsewhere (no `commondir` file, such
+as a submodule or a separate git directory), that git directory is its own git common
+directory, holding its own shared git configuration, and is read-only.
 
 The `objects`, `refs`, `logs`, and `reftable` subdirectories hold the shared git history; each is
 granted only when it is a real directory — not a symbolic link, with its canonical path equal to
-`GIT_COMMON_DIRECTORY/<name>` — and that single grant is omitted otherwise. The git common
-directory's root stays read-only: the shared git configuration (`config`, `hooks/`, `info/`),
-`packed-refs` (shared git history that git updates through lock files in the root), other root
-files, and the other worktrees' git directories under `worktrees/`. No `deny` rule is used, so the grants
-enforce identically under Seatbelt (macOS) and Landlock (Linux): Landlock cannot deny inside an
-allowed directory, and nono refuses to start on such a profile. Without a `commondir` file the git
-directory is its own common directory holding its own `config` and `hooks/`, and keeps the single
-read-only grant. A directory already inside the scope gets no argument. Any malformed or missing
-input, failed check, or IO error grants nothing and never refuses the launch, as before. The
-access is on by default for every qualifying opening; there is no per-project configuration surface
-yet to gate it with.
+`GIT_COMMON_DIRECTORY/<name>` — and that single grant is omitted otherwise. No `deny` rule is used,
+so the grants enforce identically under Seatbelt (macOS) and Landlock (Linux): Landlock cannot deny
+inside an allowed directory, and nono refuses to start on such a profile. A directory already
+inside the scope gets no grant. Any malformed or missing input, failed check, or IO error grants
+nothing and never refuses the launch. The access is on by default for every qualifying opening;
+there is no per-project configuration surface yet to gate it with.
 
 The per-worktree git directory may be read-write because its writable files (`commondir`,
 `gitdir`, `config.worktree`, `HEAD`, `index`, `logs/`) affect only git run in this worktree. The
@@ -86,10 +82,11 @@ Rejected alternatives:
   too.
 - Unchanged: read access to the shared git history and shared git configuration, including
   credential-bearing remote URLs.
-- Limitations (also in the README): branch deletion, `gc`, and `pack-refs` fail because they need
-  lock files in the git common directory's root; recent git versions may print a harmless
-  `packed-refs.lock` error line on ref updates while the operation still succeeds; a missing
-  shared git history directory (for example no `logs/`) is not created, so operations needing
-  it fail; a git directory without a `commondir` file stays read-only.
+- Limitations (also in the README): deleting refs (branches and tags), `gc`, and `pack-refs`
+  fail because they need lock files in the git common directory's root; recent git versions may
+  print a harmless `packed-refs.lock` error line on ref updates while the operation still
+  succeeds; a missing shared git history directory (for example no `logs/`) is not created, so
+  operations needing it fail; a main worktree's git directory outside the workspace (submodule or
+  separate git directory) stays read-only (issue #31).
 - Rollback is a plain revert. Discovery writes no state; existing openings gain the write grants
   on their next opening and already-running agents keep their launch grants until reopened.
