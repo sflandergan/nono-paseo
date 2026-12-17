@@ -3,32 +3,26 @@ import { dirname, join, resolve } from "node:path";
 import { type DirectoryPath, type DirectoryRole, resolveDirectoryPath } from "./directory-path.ts";
 
 /**
- * Discovers a worktree's git directory, its git common directory, and the git common directory's
- * subdirectories that hold shared git history.
+ * Discovers a worktree's git directory and, for a linked worktree, its git common directory.
  */
 
 /**
  * The git directories discovered for a worktree, by role. A linked worktree's `commondir` file
- * names a git common directory distinct from its git directory, and `sharedGitHistoryDirectories`
- * lists which of that directory's `objects`, `refs`, `logs`, and `reftable` subdirectories exist as
- * real directories, in that order. A main worktree whose `.git` file names a git directory
- * elsewhere (a submodule or a separate git directory) has no `commondir` file; its git directory is
- * its own git common directory. Every path is canonical; discovery does not consider the workspace
- * scope.
+ * names a git common directory distinct from its git directory. A main worktree whose `.git` file
+ * names a git directory elsewhere (a submodule or a separate git directory) has no `commondir`
+ * file; its git directory is its own git common directory. Every path is canonical; discovery does
+ * not consider the workspace scope.
  */
 export type GitDirectories =
   | {
       readonly worktree: "linked";
       readonly gitDirectory: DirectoryPath;
       readonly gitCommonDirectory: DirectoryPath;
-      readonly sharedGitHistoryDirectories: readonly DirectoryPath[];
     }
   | {
       readonly worktree: "main";
       readonly gitDirectory: DirectoryPath;
     };
-
-const SHARED_GIT_HISTORY_FOLDER_NAMES = ["objects", "refs", "logs", "reftable"] as const;
 
 /**
  * Resolves the git directories of the worktree at `worktreeDirectory`.
@@ -38,12 +32,9 @@ const SHARED_GIT_HISTORY_FOLDER_NAMES = ["objects", "refs", "logs", "reftable"] 
  * a symbolic link), the git directory it names links back to the worktree, and both directories
  * have the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git
  * common directory; the git directory directly under the common directory's `worktrees/` folder,
- * or the git directory itself holding `objects/` and `refs/` when there is no `commondir` file. A
- * shared git history directory is listed only when it is a real directory (not a symbolic link)
- * whose canonical path is itself under the git common directory; any other one is left out without
- * affecting the rest. Any other malformed or missing input, failed check, or IO error yields
- * `null` instead of an error: doubt resolves to no git directories and never refuses the
- * opening.
+ * or the git directory itself holding `objects/` and `refs/` when there is no `commondir` file.
+ * Any other malformed or missing input, failed check, or IO error yields `null` instead of an
+ * error: doubt resolves to no git directories and never refuses the opening.
  */
 export async function resolveGitDirectories(
   worktreeDirectory: DirectoryPath,
@@ -61,8 +52,6 @@ type GitFileName = ".git" | "HEAD" | "gitdir" | "commondir";
 
 /** Folders that discovery checks inside a git directory or git common directory. */
 type GitFolderName = "objects" | "refs" | "worktrees";
-
-type SharedGitHistoryFolderName = (typeof SHARED_GIT_HISTORY_FOLDER_NAMES)[number];
 
 async function discoverGitDirectories(
   worktreeDirectory: DirectoryPath,
@@ -141,45 +130,7 @@ async function classifyWorktree(gitDirectory: DirectoryPath): Promise<GitDirecto
     worktree: "linked",
     gitDirectory,
     gitCommonDirectory,
-    sharedGitHistoryDirectories: await resolveSharedGitHistoryDirectories(gitCommonDirectory),
   };
-}
-
-/** The git common directory's existing shared git history directories, in fixed folder order. */
-async function resolveSharedGitHistoryDirectories(
-  gitCommonDirectory: DirectoryPath,
-): Promise<readonly DirectoryPath[]> {
-  const candidates = await Promise.all(
-    SHARED_GIT_HISTORY_FOLDER_NAMES.map((name) =>
-      resolveSharedGitHistoryDirectory(gitCommonDirectory, name),
-    ),
-  );
-  return candidates.filter((directory): directory is DirectoryPath => directory !== null);
-}
-
-/**
- * One shared git history directory, or `null` when it is missing, not a directory, a symbolic
- * link, or canonicalizes anywhere other than itself under the git common directory.
- */
-async function resolveSharedGitHistoryDirectory(
-  gitCommonDirectory: DirectoryPath,
-  name: SharedGitHistoryFolderName,
-): Promise<DirectoryPath | null> {
-  const candidate = join(gitCommonDirectory, name);
-  try {
-    const entry = await lstat(candidate);
-    if (entry.isSymbolicLink() || !entry.isDirectory()) {
-      return null;
-    }
-    // Defense in depth: the git common directory is canonical and lstat rejected a symbolic
-    // link, so this only trips if a parent is swapped between the checks.
-    if ((await realpath(candidate)) !== candidate) {
-      return null;
-    }
-    return await resolveDirectoryPath(candidate, "shared git history directory");
-  } catch {
-    return null;
-  }
 }
 
 /** Resolves untrusted pointer text, relative to `base` when not absolute, to an existing directory. */

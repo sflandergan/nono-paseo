@@ -28,13 +28,12 @@ export interface ApplyProfileOptions {
  * Only openings of a supported provider are changed. The workspace attached to the request supplies
  * the filesystem scope, or the requested directory does when the agent has no workspace. The
  * OpenCode runtime directory is resolved beneath the trusted Paseo home directory and added as a
- * read-only launch grant. A linked worktree's git directory and shared git history directories are
- * added as read-write grants and its git common directory as a read-only grant when discovery finds
- * them outside that scope, so local git writes work in the sandbox without write access to the
- * shared git configuration; a git directory without a `commondir` file keeps a single read-only
- * grant. Failed discovery adds nothing and never refuses the opening. A missing workspace, an
- * inconsistent Paseo home path, a Paseo home without an OpenCode runtime directory, or an
- * unavailable nono prerequisite rejects the opening. When a Docker daemon proxy socket is supplied
+ * read-only launch grant. A linked worktree's git common directory is added as one read-write
+ * grant when discovery finds it outside that scope; a git directory without a `commondir` file
+ * keeps a single read-only grant. Failed discovery adds nothing and never refuses the opening. A
+ * missing workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
+ * directory, or an unavailable nono prerequisite rejects the opening. When a Docker daemon proxy
+ * socket is supplied
  * for this agent, the launch also gains a connect-only grant for that socket and the matching
  * `DOCKER_HOST` environment; without one, the launch is byte-identical to a profile-only opening.
  * Other providers, and every unrelated request field, pass through unchanged.

@@ -166,10 +166,7 @@ function directoriesAfterFlag(wrap: readonly string[], flag: string): string[] {
 async function createLinkedWorktreeScope(root: string): Promise<{
   readonly scopePath: string;
   readonly canonicalScope: string;
-  readonly gitDirectory: string;
   readonly gitCommonDirectory: string;
-  readonly objectsDirectory: string;
-  readonly refsDirectory: string;
 }> {
   const mainRepository = join(root, "git-main");
   const gitCommonDirectory = join(mainRepository, ".git");
@@ -186,10 +183,7 @@ async function createLinkedWorktreeScope(root: string): Promise<{
   return {
     scopePath,
     canonicalScope: await realpath(scopePath),
-    gitDirectory: await realpath(gitDirectory),
     gitCommonDirectory: await realpath(gitCommonDirectory),
-    objectsDirectory: await realpath(join(gitCommonDirectory, "objects")),
-    refsDirectory: await realpath(join(gitCommonDirectory, "refs")),
   };
 }
 
@@ -577,7 +571,7 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
   }
 });
 
-test("a linked worktree workspace launches with write access to its git directory and shared git history and read-only access to its git common directory", async () => {
+test("a linked worktree workspace launches with write access to its git common directory", async () => {
   const fixture = await createLaunchFixture();
   try {
     const worktree = await createLinkedWorktreeScope(fixture.root);
@@ -590,16 +584,11 @@ test("a linked worktree workspace launches with write access to its git director
     );
 
     assert.ok(result.wrap);
-    assert.deepEqual(readDirectories(result.wrap), [
-      fixture.openCodeRuntimeDirectory,
-      worktree.gitCommonDirectory,
-    ]);
+    assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
     assert.deepEqual(allowedDirectories(result.wrap), [
       worktree.canonicalScope,
       "/tmp",
-      worktree.gitDirectory,
-      worktree.objectsDirectory,
-      worktree.refsDirectory,
+      worktree.gitCommonDirectory,
     ]);
   } finally {
     await fixture.cleanup();

@@ -108,13 +108,12 @@ function buildNonoArguments(
 }
 
 /**
- * Renders a worktree's git directories as launch grants in the fixed order git directory, git
- * common directory, then shared git history directories. A directory inside the scope gets no
+ * Renders a worktree's git directories as launch grants. A directory inside the scope gets no
  * argument; the scope's read-write grant already covers it.
  *
- * For a linked worktree the git directory and the shared git history directories are read-write
- * and the git common directory is read-only, so the sandbox can record shared git history but
- * cannot write the shared git configuration that host git runs for every worktree.
+ * A linked worktree's git common directory is granted read-write as one grant: it contains the
+ * git directory under `worktrees/`, and ref transactions that lock `packed-refs` in its root must
+ * succeed. This makes the shared git configuration agent-writable, as accepted in ADR 0002.
  *
  * A main worktree reaches this only when its `.git` file names a git directory elsewhere, such
  * as a submodule's `.git/modules/<name>` or a separate git directory. That git directory holds
@@ -132,13 +131,7 @@ function gitDirectoryArguments(
   if (gitDirectories.worktree === "main") {
     return grantOutsideScope(scope, "--read", gitDirectories.gitDirectory);
   }
-  return [
-    ...grantOutsideScope(scope, "--allow", gitDirectories.gitDirectory),
-    ...grantOutsideScope(scope, "--read", gitDirectories.gitCommonDirectory),
-    ...gitDirectories.sharedGitHistoryDirectories.flatMap((directory) =>
-      grantOutsideScope(scope, "--allow", directory),
-    ),
-  ];
+  return grantOutsideScope(scope, "--allow", gitDirectories.gitCommonDirectory);
 }
 
 function grantOutsideScope(

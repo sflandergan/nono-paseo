@@ -96,8 +96,6 @@ interface LinkedGitDirectoriesFixture {
   readonly gitDirectories: GitDirectories;
   readonly gitDirectory: DirectoryPath;
   readonly gitCommonDirectory: DirectoryPath;
-  readonly objectsDirectory: DirectoryPath;
-  readonly refsDirectory: DirectoryPath;
 }
 
 async function createLinkedGitDirectories(root: string): Promise<LinkedGitDirectoriesFixture> {
@@ -111,25 +109,14 @@ async function createLinkedGitDirectories(root: string): Promise<LinkedGitDirect
     gitCommonDirectoryPath,
     "git common directory",
   );
-  const objectsDirectory = await resolveDirectoryPath(
-    join(gitCommonDirectoryPath, "objects"),
-    "shared git history directory",
-  );
-  const refsDirectory = await resolveDirectoryPath(
-    join(gitCommonDirectoryPath, "refs"),
-    "shared git history directory",
-  );
   return {
     gitDirectories: {
       worktree: "linked",
       gitDirectory,
       gitCommonDirectory,
-      sharedGitHistoryDirectories: [objectsDirectory, refsDirectory],
     },
     gitDirectory,
     gitCommonDirectory,
-    objectsDirectory,
-    refsDirectory,
   };
 }
 
@@ -365,7 +352,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
   }
 });
 
-test("a linked worktree launch grants write access to its git directory and shared git history and read access to its git common directory", async () => {
+test("a linked worktree launch grants write access to its git common directory", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scopeDirectory = join(fixture.root, "workspace");
@@ -381,16 +368,7 @@ test("a linked worktree launch grants write access to its git directory and shar
         await realpath(fixture.executable),
         scope,
         fixture.openCodeRuntimeDirectory,
-        [
-          "--allow",
-          linked.gitDirectory,
-          "--read",
-          linked.gitCommonDirectory,
-          "--allow",
-          linked.objectsDirectory,
-          "--allow",
-          linked.refsDirectory,
-        ],
+        ["--allow", linked.gitCommonDirectory],
       ),
     );
   } finally {
@@ -446,7 +424,7 @@ test("git directories inside the workspace launch without git grants", async () 
   }
 });
 
-test("a git directory inside the workspace still launches with bounded git common directory access", async () => {
+test("a git directory inside the workspace still launches with write access to its git common directory", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const linked = await createLinkedGitDirectories(fixture.root);
@@ -463,14 +441,7 @@ test("a git directory inside the workspace still launches with bounded git commo
         await realpath(fixture.executable),
         scope,
         fixture.openCodeRuntimeDirectory,
-        [
-          "--read",
-          linked.gitCommonDirectory,
-          "--allow",
-          linked.objectsDirectory,
-          "--allow",
-          linked.refsDirectory,
-        ],
+        ["--allow", linked.gitCommonDirectory],
       ),
     );
   } finally {
@@ -809,20 +780,6 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
       worktree: "main",
       // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
       gitDirectory: directory,
-    },
-  });
-}
-
-function assertUncheckedSharedGitHistoryDirectoryStringIsRejected(directory: string): void {
-  void buildNonoLaunchCommand({
-    scope: directory as DirectoryPath,
-    openCodeRuntimeDirectory: directory as DirectoryPath,
-    gitDirectories: {
-      worktree: "linked",
-      gitDirectory: directory as DirectoryPath,
-      gitCommonDirectory: directory as DirectoryPath,
-      // @ts-expect-error Raw shared git history directory strings must be validated with resolveDirectoryPath.
-      sharedGitHistoryDirectories: [directory],
     },
   });
 }
