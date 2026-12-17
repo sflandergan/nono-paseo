@@ -53,7 +53,7 @@ export async function applyProfile(
   const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
-  const gitDirectories = await resolveGitDirectories(scope);
+  const gitDirectories = (await resolveGitDirectories(scope)) ?? undefined;
   const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
   const launch = await buildNonoLaunchCommand(
     {

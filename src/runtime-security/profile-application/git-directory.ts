@@ -42,17 +42,17 @@ const SHARED_GIT_HISTORY_FOLDER_NAMES = ["objects", "refs", "logs", "reftable"] 
  * shared git history directory is listed only when it is a real directory (not a symbolic link)
  * whose canonical path is itself under the git common directory; any other one is left out without
  * affecting the rest. Any other malformed or missing input, failed check, or IO error yields
- * `undefined` instead of an error: doubt resolves to no git directories and never refuses the
+ * `null` instead of an error: doubt resolves to no git directories and never refuses the
  * opening.
  */
 export async function resolveGitDirectories(
   worktreeDirectory: DirectoryPath,
-): Promise<GitDirectories | undefined> {
+): Promise<GitDirectories | null> {
   try {
     return await discoverGitDirectories(worktreeDirectory);
   } catch {
     // Discovery problems are never launch failures: doubt resolves to no git directories.
-    return undefined;
+    return null;
   }
 }
 
@@ -66,16 +66,16 @@ type SharedGitHistoryFolderName = (typeof SHARED_GIT_HISTORY_FOLDER_NAMES)[numbe
 
 async function discoverGitDirectories(
   worktreeDirectory: DirectoryPath,
-): Promise<GitDirectories | undefined> {
+): Promise<GitDirectories | null> {
   const gitDirectory = await resolveGitDirectory(worktreeDirectory);
   if (gitDirectory === null) {
-    return undefined;
+    return null;
   }
   if (!(await isPlainFile(gitDirectory, "HEAD"))) {
-    return undefined;
+    return null;
   }
   if (!(await linksBack(gitDirectory, worktreeDirectory))) {
-    return undefined;
+    return null;
   }
   return classifyWorktree(gitDirectory);
 }
@@ -99,8 +99,8 @@ async function linksBack(
   gitDirectory: DirectoryPath,
   worktreeDirectory: DirectoryPath,
 ): Promise<boolean> {
-  const pointer = (await readFirstLine(gitDirectory, "gitdir"))?.trim();
-  if (pointer === undefined || pointer === "") {
+  const pointer = (await readFirstLine(gitDirectory, "gitdir"))?.trim() ?? "";
+  if (pointer === "") {
     return false;
   }
   try {
@@ -113,15 +113,15 @@ async function linksBack(
 }
 
 /** Classifies a linked-back git directory as a linked or main worktree's, checking git's structure. */
-async function classifyWorktree(gitDirectory: DirectoryPath): Promise<GitDirectories | undefined> {
+async function classifyWorktree(gitDirectory: DirectoryPath): Promise<GitDirectories | null> {
   if (!(await entryExists(gitDirectory, "commondir"))) {
     return (await hasFolders(gitDirectory, ["objects", "refs"]))
       ? { worktree: "main", gitDirectory }
-      : undefined;
+      : null;
   }
   const pointer = await readFirstLine(gitDirectory, "commondir");
   if (pointer === null) {
-    return undefined;
+    return null;
   }
   const gitCommonDirectory = await resolvePointedDirectory(
     gitDirectory,
@@ -129,13 +129,13 @@ async function classifyWorktree(gitDirectory: DirectoryPath): Promise<GitDirecto
     "git common directory",
   );
   if (gitCommonDirectory === null) {
-    return undefined;
+    return null;
   }
   if (dirname(gitDirectory) !== folderIn(gitCommonDirectory, "worktrees")) {
-    return undefined;
+    return null;
   }
   if (!(await hasFolders(gitCommonDirectory, ["objects", "refs"]))) {
-    return undefined;
+    return null;
   }
   return {
     worktree: "linked",

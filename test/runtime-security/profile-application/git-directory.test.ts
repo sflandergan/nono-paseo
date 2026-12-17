@@ -106,7 +106,7 @@ interface DiscoveryCase {
 async function assertDiscovery(
   t: TestContext,
   cases: readonly DiscoveryCase[],
-  expected: (fixture: GitFixture) => GitDirectories | undefined,
+  expected: (fixture: GitFixture) => GitDirectories | null,
 ): Promise<void> {
   for (const { situation, arrange } of cases) {
     await t.test(situation, () =>
@@ -124,7 +124,7 @@ const discoversLinkedWorktree = (fixture: GitFixture): GitDirectories => ({
   gitCommonDirectory: fixture.commonDirectory,
   sharedGitHistoryDirectories: [fixture.objectsDirectory, fixture.refsDirectory],
 });
-const discoversNothing = (): undefined => undefined;
+const discoversNothing = (): null => null;
 
 test("a linked worktree's git directories and shared git history directories are discovered", async (t) => {
   await assertDiscovery(
