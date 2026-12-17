@@ -295,9 +295,9 @@ async function assertGitStatusSucceeds(
   probe: BoundedGitProbe,
 ): Promise<void> {
   const container = environment.container;
-  const exitText = (await readContainerFile(container, probe.statusExit)).toString("utf8");
-  const exitCode = Number(exitText.trim());
-  assert.ok(Number.isInteger(exitCode), `the git status probe recorded no exit code: ${exitText}`);
+  const exitText = (await readContainerFile(container, probe.statusExit)).toString("utf8").trim();
+  assert.match(exitText, /^\d+$/, `the git status probe recorded no exit code: "${exitText}"`);
+  const exitCode = Number(exitText);
   const stdout = (await readContainerFile(container, probe.statusOutput)).toString("utf8");
   const stderr = (await readContainerFile(container, probe.statusError)).toString("utf8");
   t.diagnostic(
