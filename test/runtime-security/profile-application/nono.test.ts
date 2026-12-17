@@ -355,11 +355,6 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     );
     const executable = await realpath(fixture.executable);
 
-    assert.equal(
-      launch.includes("--read"),
-      true,
-      "the launch must grant the OpenCode runtime directory read access",
-    );
     assert.deepEqual(
       launch,
       buildExpectedLaunchVector(executable, scope, fixture.openCodeRuntimeDirectory),

@@ -164,7 +164,7 @@ test("a linked worktree's git directories and shared git history directories are
   );
 });
 
-test("a git directory without a commondir file is discovered as its own git common directory", async () => {
+test("a git directory without a commondir file is discovered as a main worktree", async () => {
   await withFixture(async (fixture) => {
     await rm(join(fixture.directory, "commondir"));
     await mkdir(join(fixture.directory, "objects"), { recursive: true });

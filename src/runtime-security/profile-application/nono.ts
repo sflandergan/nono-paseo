@@ -47,13 +47,13 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
  *
  * The nono executable is found on the daemon `PATH` and canonicalized. The installed
- * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing,
- * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
+ * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing, it
+ * is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, plus bounded grants for the git directories outside the scope and, when one is
- * supplied, a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded
- * by the Paseo hook budget.
+ * each as one literal argument, plus bounded grants for the git directories outside the scope and,
+ * when one is supplied, a connect-only grant for the agent's Docker daemon proxy socket, and
+ * remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
