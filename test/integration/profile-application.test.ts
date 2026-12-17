@@ -5,6 +5,7 @@ import { startContainer } from "./support/container.ts";
 import { createEnvironment, type Environment } from "./support/environment.ts";
 import { scenarioAllowedWorktree } from "./scenarios/allowed-worktree.ts";
 import { scenarioLinkedWorktreeGit } from "./scenarios/linked-worktree-git.ts";
+import { scenarioLinkedWorktreeGitOperations } from "./scenarios/linked-worktree-git-operations.ts";
 import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
 import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
@@ -40,6 +41,9 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
     t,
     "a linked worktree agent can record git history without writing shared git configuration",
     () => scenarioLinkedWorktreeGit(t, environment, agent),
+  );
+  await runStep(t, "a linked worktree agent can branch, stash, tag, reset, merge, and rebase", () =>
+    scenarioLinkedWorktreeGitOperations(environment, agent),
   );
   await runStep(t, "denied paths outside the workspace stay denied", () =>
     scenarioDeniedPaths(t, environment, agent),
