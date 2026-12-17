@@ -19,6 +19,7 @@ import {
   type ScriptedTurnCalls,
   type ToolCallResult,
 } from "../support/sandboxed-turn.ts";
+import { trustedGit } from "../support/trusted-git.ts";
 
 /**
  * Proves a sandboxed agent in a linked worktree can add and commit through its bounded grants —
@@ -229,27 +230,23 @@ async function assertCommitVisibleFromSourceCheckout(
 ): Promise<void> {
   const newHead = await trustedGitHead(environment);
   assert.notEqual(newHead, expectedHead, "the sandboxed commit did not advance HEAD");
-  const branchHead = await trustedSourceGit(environment, ["rev-parse", "profile-application"]);
-  assert.equal(branchHead.trim(), newHead);
-  const subject = await trustedSourceGit(environment, ["log", "-1", "--format=%s", newHead]);
-  assert.equal(subject.trim(), probe.commitMessage);
-  const committed = await trustedSourceGit(environment, ["show", `${newHead}:${probe.fileName}`]);
-  assert.equal(committed, probe.content);
-}
-
-/** Runs trusted git in the main checkout and returns its stdout, failing on a nonzero exit. */
-async function trustedSourceGit(
-  environment: Environment,
-  args: readonly string[],
-): Promise<string> {
-  const result = await execInContainer(environment.container, [
-    "git",
-    "-C",
-    SOURCE_CHECKOUT,
-    ...args,
+  const branchHead = await trustedGit(environment, SOURCE_CHECKOUT, [
+    "rev-parse",
+    "profile-application",
   ]);
-  assert.equal(result.exitCode, 0, `trusted git ${args.join(" ")} failed: ${result.stderr}`);
-  return result.stdout;
+  assert.equal(branchHead.trim(), newHead);
+  const subject = await trustedGit(environment, SOURCE_CHECKOUT, [
+    "log",
+    "-1",
+    "--format=%s",
+    newHead,
+  ]);
+  assert.equal(subject.trim(), probe.commitMessage);
+  const committed = await trustedGit(environment, SOURCE_CHECKOUT, [
+    "show",
+    `${newHead}:${probe.fileName}`,
+  ]);
+  assert.equal(committed, probe.content);
 }
 
 async function assertGitFixtureLayout(environment: Environment): Promise<void> {
