@@ -68,7 +68,7 @@ directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_DIRECTORY --read GIT_COMMON_DIRECTORY --allow GIT_COMMON_DIRECTORY/objects --allow GIT_COMMON_DIRECTORY/refs --allow GIT_COMMON_DIRECTORY/logs --allow GIT_COMMON_DIRECTORY/reftable] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
+  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_COMMON_DIRECTORY] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
 ```
 
 Effective filesystem access is the union of:
@@ -79,12 +79,11 @@ Effective filesystem access is the union of:
 - Recursive read/write access to `ROOT` and to all of `/tmp`.
 - Read-only access to `OPENCODE_RUNTIME_DIRECTORY`, Paseo's
   `<PASEO_HOME>/runtime/opencode` directory.
-- For a linked-worktree workspace whose git directory links back to it, bounded git access
-  outside `ROOT`: write access to `GIT_DIRECTORY` and to the existing shared git history
-  directories of `GIT_COMMON_DIRECTORY` (`objects`, `refs`, `logs`, and `reftable` when
-  present), and read-only access to the root of `GIT_COMMON_DIRECTORY` (the bracketed grants in
-  the launch prefix). A submodule or separate git directory without a `commondir` file
-  gains the single read-only `GIT_DIRECTORY` grant; a directory already inside `ROOT` gains none.
+- For a linked-worktree workspace whose git directory links back to it, git access outside
+  `ROOT`: write access to `GIT_COMMON_DIRECTORY`, which contains `GIT_DIRECTORY` under its
+  `worktrees/` folder (the bracketed grant in the launch prefix). A submodule or separate git
+  directory without a `commondir` file gains the single read-only `GIT_DIRECTORY` grant; a
+  directory already inside `ROOT` gains none.
 - When Docker access is available for the agent (see below), a connect-only grant for that agent's
   Docker daemon proxy socket. Without a usable daemon socket the prefix is exactly as shown without
   the bracketed grant.
@@ -98,19 +97,19 @@ Git in a linked-worktree workspace:
 
 - **Works:** local git writes (`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`,
   `rebase`, merge) and reads (`rev-parse`, `log`, `diff`, `status`).
-- **Stays denied:** writing the shared git configuration — `config`, files in `hooks/`,
-  `info/attributes`, and `git config` writes — so the agent cannot plant hooks or configuration
-  that run later on the host; `packed-refs` and other worktrees' git directories stay read-only
-  too.
-- **Accepted trade-off:** shared write access to history. The agent can create, move, or delete
-  refs and create or corrupt objects shared with the main checkout and sibling worktrees — the
-  same exposure a repo-root workspace already has.
+- **Accepted regression:** the agent can write the shared git configuration — the shared
+  `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases) and files in `hooks/` and
+  `info/` — so git run later on the host in the main checkout or any sibling worktree executes
+  that configuration and those hooks outside the sandbox. For linked worktrees the sandbox no
+  longer contains the agent against a host git invocation; this matches the exposure a repo-root
+  workspace already has.
+- **Accepted trade-off:** shared write access to history and the git common directory. The agent
+  can create, move, or delete refs, rewrite `packed-refs`, create or corrupt objects shared with
+  the main checkout and sibling worktrees, and write other worktrees' git directories — the same
+  exposure a repo-root workspace already has. Sibling worktree content stays unreadable.
 - **Limitations:**
-  - Deleting refs (branches and tags), `gc`, and `pack-refs` fail: they need lock files in the
-    git common directory's root.
-  - Recent git versions may print a harmless `packed-refs.lock` error line on ref updates; the
-    operation still succeeds.
-  - A missing shared git history directory is not created, so operations that need it fail.
+  - Branch and tag deletion, `gc`, and `pack-refs` are no longer blocked by the grants but are
+    not asserted by the integration suite.
   - A submodule or separate git directory outside the workspace (a git directory without a
     `commondir` file) stays read-only, so git writes there fail
     ([#31](https://github.com/sflandergan/nono-paseo/issues/31)).

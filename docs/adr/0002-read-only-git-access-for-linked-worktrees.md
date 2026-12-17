@@ -1,20 +1,27 @@
-# ADR 0002 — Grant bounded git access for linked worktrees
+# ADR 0002 — Grant git access for linked worktrees
 
-Status: Accepted 2026-12-16.
+Status: Accepted 2026-12-16, revised 2026-12-17.
 
 ## Context
 
 Issue #15 reported that a sandboxed OpenCode agent in a linked git worktree could not access its
 git directories, and the plugin answered with read-only grants to the git directory and git common
-directory. Read-only git commands (`rev-parse`, `log`, `diff`) then worked, but local writes
+directory. Read-only git commands (`rev-parse`, `log`, `diff`) then worked, while local writes
 (`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`, `rebase`/merge) stayed denied —
 unlike a repo-root workspace, whose `.git` directory already sits inside the read-write scope
 grant (issue #3).
 
-Granting the git common directory read-write would let sandboxed code rewrite the shared `config`
-and plant `hooks/` that execute later on the host, outside the sandbox — exactly the trust
-boundary this plugin exists to hold. The grant therefore has to be split: write access to the
-state git commits into, read-only access to the common directory's root.
+The first revision for issue #3 tried to split the grant: read-write to the per-worktree git
+directory and to the git common directory's history subdirectories (`objects/`, `refs/`, `logs/`,
+`reftable/`), read-only to the common directory's root, so the shared `config` and `hooks/` would
+stay unwritable. That split breaks supported operations. Git's files ref backend takes
+`<common>/packed-refs.lock` before deleting *any* ref, including the per-worktree pseudorefs
+(`CHERRY_PICK_HEAD`, `AUTO_MERGE`, `REBASE_HEAD`) that `rebase`, `cherry-pick`, and `revert` remove
+when they finish. With the lock denied, git ignores the failed deletion and exits 0; the leftover
+state then makes the next `git switch` fail with "cannot switch branch while cherry-picking". No
+grant narrower than the whole root fixes this: Landlock cannot grant creation of one
+not-yet-existing file. The operator therefore chose to grant the git common directory read-write
+and explicitly accepted the security regression recorded below.
 
 ## Decision
 
@@ -28,36 +35,32 @@ Before launching a supported provider, the plugin inspects only the worktree dir
   git directory directly under its `worktrees/` folder, or there is no `commondir` file and the
   git directory itself holds `objects/` and `refs/`.
 
-For a linked worktree (its git directory has a `commondir` file):
+| Shape | Directory | Access |
+|---|---|---|
+| Linked worktree (git directory has a `commondir` file) | Git common directory, which contains the git directory under its `worktrees/` folder, the shared git history, `packed-refs`, and the shared git configuration (`config`, `hooks/`, `info/`) | read-write |
+| Main worktree (no `commondir` file; submodule or separate git directory) | Its own git directory | read-only |
 
-| Directory | Access |
-|---|---|
-| Git directory (`<common>/worktrees/<name>`) | read-write |
-| Git common directory root, including the shared git configuration (`config`, `hooks/`, `info/`), `packed-refs`, and other worktrees' git directories | read-only |
-| Shared git history directories `objects/`, `refs/`, `logs/`, `reftable/` of the git common directory, each when it is a real directory | read-write |
+For a linked worktree the launch emits the single grant `--allow GIT_COMMON_DIRECTORY`. Discovery
+requires the git directory to sit directly under `GIT_COMMON_DIRECTORY/worktrees/`, so this one
+grant covers it; no separate git directory grant is emitted. A git directory without a
+`commondir` file is its own common directory and keeps the single `--read GIT_DIRECTORY` grant
+(issue #31). A git common directory already inside the scope gets no grant.
 
-For a main worktree whose `.git` file names a git directory elsewhere (no `commondir` file, such
-as a submodule or a separate git directory), that git directory is its own git common
-directory, holding its own shared git configuration, and is read-only.
-
-The `objects`, `refs`, `logs`, and `reftable` subdirectories hold the shared git history; each is
-granted only when it is a real directory — not a symbolic link, with its canonical path equal to
-`GIT_COMMON_DIRECTORY/<name>` — and that single grant is omitted otherwise. No `deny` rule is used,
-so the grants enforce identically under Seatbelt (macOS) and Landlock (Linux): Landlock cannot deny
-inside an allowed directory, and nono refuses to start on such a profile. A directory already
-inside the scope gets no grant. Any malformed or missing input, failed check, or IO error grants
-nothing and never refuses the launch. The access is on by default for every qualifying opening;
-there is no per-project configuration surface yet to gate it with.
-
-The per-worktree git directory may be read-write because its writable files (`commondir`,
-`gitdir`, `config.worktree`, `HEAD`, `index`, `logs/`) affect only git run in this worktree. The
-agent can already redirect host git for this worktree by rewriting its own `.git` file inside the
-read-write scope, so this grant adds no new host code-execution path; tampering with `gitdir` or
-`commondir` fails the link-back and `worktrees/` checks on the next opening, which then grants
-nothing.
+No `deny` rule is used, so the grants enforce identically under Seatbelt (macOS) and Landlock
+(Linux): Landlock cannot deny inside an allowed directory, and nono refuses to start on such a
+profile. Any malformed or missing input, failed check, or IO error grants nothing and never
+refuses the launch. The access is on by default for every qualifying opening; there is no
+per-project configuration surface yet to gate it with.
 
 Rejected alternatives:
 
+- **Read-only git common directory root with read-write history subdirectories** (the first
+  version of this design). Every ref deletion needs `packed-refs.lock` in the root, so branch and
+  tag deletion fail, and `rebase`, `cherry-pick`, and `revert` leave pseudorefs behind that block
+  `git switch` until removed by hand — while exiting 0.
+- **Granting only `packed-refs.lock`.** Landlock rules attach to existing inodes; a lock file
+  that git creates with `O_EXCL` cannot be granted on its own, and its rename over `packed-refs`
+  needs write access to the root directory anyway.
 - **nono `git` command sandbox with `@git:common-dir`.** Git itself can write configuration
   (`git config`, `-c`, aliases), so hook/config planting would be blocked only by brittle argv
   filtering, and it requires a custom profile layered on the official pack.
@@ -68,25 +71,30 @@ Rejected alternatives:
 
 ## Consequences
 
-- Local git write operations (`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`,
-  `rebase`/merge) work for a sandboxed agent in a linked worktree whose git directory links back
-  to the workspace, proven by the integration suite including visibility of the new commit from
-  the main checkout.
-- Accepted: shared-repository write access. The agent can create, move, or delete refs and create
-  or corrupt objects (including `objects/info/alternates`) used by the main checkout and every
-  sibling worktree — for example by writing a branch ref file directly, even though
-  `git branch -f` refuses a branch checked out elsewhere. This is integrity risk, not host code
-  execution; it matches the exposure a repo-root workspace already has via its scope grant.
-- Held: no writes to the shared git configuration. `config`, `hooks/`, and `info/` stay
-  read-only, and `git config core.fsmonitor …` fails in the sandbox; `packed-refs` stays read-only
-  too.
-- Unchanged: read access to the shared git history and shared git configuration, including
-  credential-bearing remote URLs.
-- Limitations (also in the README): deleting refs (branches and tags), `gc`, and `pack-refs`
-  fail because they need lock files in the git common directory's root; recent git versions may
-  print a harmless `packed-refs.lock` error line on ref updates while the operation still
-  succeeds; a missing shared git history directory (for example no `logs/`) is not created, so
-  operations needing it fail; a main worktree's git directory outside the workspace (submodule or
-  separate git directory) stays read-only (issue #31).
-- Rollback is a plain revert. Discovery writes no state; existing openings gain the write grants
-  on their next opening and already-running agents keep their launch grants until reopened.
+- Local git operations work for a sandboxed agent in a linked worktree whose git directory links
+  back to the workspace, as proven by the integration suite: `add`, `commit` (with the new commit
+  visible from the main checkout), branch create/switch, `stash`/`stash pop`, `tag`, `reset --hard`,
+  `merge --no-ff`, and `rebase` (finishing on `profile-application` with no leftover sequencer
+  state), plus reads (`rev-parse`, `log`, `diff`, `status`). Sibling worktree content is not
+  readable.
+- **Accepted regression: shared git configuration is agent-writable.** A linked-worktree agent can
+  rewrite the shared `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases) and plant
+  files in `hooks/` and `info/`. Git run later on the host — in the main checkout or any sibling
+  worktree, by the user or by tools — executes that configuration and those hooks outside the
+  sandbox. For linked worktrees the sandbox therefore no longer contains the agent against a host
+  git invocation. This matches the exposure a repo-root workspace already has, whose `.git`
+  directory sits inside the scope grant.
+- **Accepted: shared-repository write access.** The agent can create, move, or delete refs, rewrite
+  `packed-refs`, create or corrupt objects (including `objects/info/alternates`), and write other
+  worktrees' git directories under `worktrees/`.
+- **Held:** sibling worktree content (their checkouts outside the git common directory) stays
+  unreadable.
+- **Unchanged:** read access to the shared git configuration, including credential-bearing remote
+  URLs.
+- Limitations (also in the README): a git directory without a `commondir` file — a main worktree's
+  git directory outside the workspace, such as a submodule or separate git directory — stays
+  read-only (issue #31). Branch and tag deletion, `gc`, and `pack-refs` are no longer blocked by
+  the grants but are not asserted by the integration suite.
+- Rollback is a plain revert. Discovery writes no state; existing linked-worktree openings gain
+  the broader grant on their next opening, and already-running agents keep their launch grants
+  until reopened.
