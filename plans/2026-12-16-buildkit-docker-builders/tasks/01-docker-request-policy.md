@@ -19,7 +19,7 @@
 Append to `test/runtime-security/docker-access/request-policy/image-route-policies.test.ts`, directly after the `[image-inspect] a multi-segment image name is inspected` test:
 
 ```ts
-test("[image-inspect] the manifests parameter that docker compose sends is forwarded", () => {
+test("an image inspect with the manifests parameter that docker compose sends is forwarded", () => {
   assertAllowsForwarding(decide({ path: "/images/alpine:3.20/json", query: "manifests=1" }), {
     path: "/v1.56/images/alpine%3A3.20/json",
     query: forwardedQuery("manifests=1"),
@@ -30,7 +30,7 @@ test("[image-inspect] the manifests parameter that docker compose sends is forwa
 Append to `test/runtime-security/docker-access/request-policy/docker-request-policy.test.ts`, after the `[pipeline] a path matched at another method is denied for sandboxed agents` test:
 
 ```ts
-test("[pipeline] a BuildKit session request is refused with a message that names the nono-paseo builder", () => {
+test("a buildx request for a session with the daemon's own BuildKit is refused with a message that names the nono-paseo builder", () => {
   assertDenies(decide({ method: "POST", path: "/v1.56/session" }, [fakePolicy()]), {
     status: "forbidden",
     reason:
@@ -38,7 +38,7 @@ test("[pipeline] a BuildKit session request is refused with a message that names
   });
 });
 
-test("[pipeline] a BuildKit gRPC request is refused with a message that names the nono-paseo builder", () => {
+test("a buildx gRPC request to the daemon's own BuildKit is refused with a message that names the nono-paseo builder", () => {
   assertDenies(decide({ method: "POST", path: "/grpc" }, [fakePolicy()]), {
     status: "forbidden",
     reason:
@@ -50,7 +50,7 @@ test("[pipeline] a BuildKit gRPC request is refused with a message that names th
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `node --test test/runtime-security/docker-access/request-policy/image-route-policies.test.ts test/runtime-security/docker-access/request-policy/docker-request-policy.test.ts`
-Expected: FAIL — the `manifests` test with `unknown parameter "manifests" is not allowed`, and the two BuildKit tests with a reason that lacks the `; BuildKit builds run…` suffix.
+Expected: FAIL — the `manifests` test with `unknown parameter "manifests" is not allowed`, and the two buildx tests with a reason that lacks the `; BuildKit builds run…` suffix.
 
 - [ ] **Step 3: Implement**
 

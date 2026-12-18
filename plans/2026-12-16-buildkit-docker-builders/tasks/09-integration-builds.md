@@ -19,7 +19,7 @@
 
 The integration suite is the verification for this task: there are no unit tests to write first. The scenario below is the failing test for the missing environment pieces (buildx and compose plugins in the image, the idle override).
 
-**Implementation verification items (spec):** (1) buildx stops retrying and shows the message when the inspect returns 500; (2) the Docker builder starts in the suite's Linux daemon — if AppArmor or anything else needs more than `seccomp=unconfined`, **stop and ask for a design decision instead of widening the configuration**; (3) `docker buildx create` with `DOCKER_HOST` at the real socket only inspects the container and needs no BuildKit connection (the unit-tested launch path already depends on this; the scenario confirms it in a real daemon). Report the outcome of each in the task report. Item (1) is checked manually once with the built plugin: run `docker buildx build --load .` in a sandboxed agent after pointing the Docker builder name at an unusable image (for example with the daemon's pull denied) and confirm buildx prints the `nono-paseo: could not prepare the agent's Docker builder:` message instead of retrying for ~20 s.
+**Implementation verification items (spec):** (1) buildx stops retrying and shows the message when the inspect returns 500; (2) the Docker builder starts in the suite's Linux daemon — if AppArmor or anything else needs more than `seccomp=unconfined`, **stop and ask for a design decision instead of widening the configuration**; (3) `docker buildx create` with `DOCKER_HOST` at the real socket only inspects the container and needs no BuildKit connection (the unit-tested launch path already depends on this; the scenario confirms it in a real daemon). Report the outcome of each in the task report. Item (1) is automated by `assertFailedProvisioningIsReported` below: a second agent creates its own container under its Docker builder's name, so provisioning fails with a 409 name conflict, and the scenario asserts that `docker buildx build` fails within 15 seconds with the `nono-paseo: could not prepare the agent's Docker builder:` message instead of retrying for about 20 seconds. If the Docker request policy refuses that container name, stop and report it instead of changing the policy.
 
 - [ ] **Step 1: Give the disposable image the buildx and compose plugins**
 
@@ -158,8 +158,9 @@ const FULL_CAPABILITIES = /Cap(?:Eff|Bnd):\s*(?:000001ffffffffff|0000003ffffffff
  * `docker buildx build --load`, plain `docker build`, and `docker compose build` of a Dockerfile
  * that uses `# syntax=` succeed and leave the image in the daemon; a build that asks for
  * `security.insecure` does not run privileged; a build sent to the daemon's own BuildKit is
- * refused; the Docker builder stops when idle and starts again for the next build; archiving the
- * agent removes it. Runs on its own agent and archives it.
+ * refused; a Docker builder that cannot be provisioned fails the build promptly with the plugin's
+ * message; the Docker builder stops when idle and starts again for the next build; archiving the
+ * agent removes it. Runs on its own agents and archives them.
  */
 export async function scenarioDockerBuilds(
   t: TestContext,
@@ -172,6 +173,7 @@ export async function scenarioDockerBuilds(
     await assertBuildsSucceed(environment, agent, names);
     await assertInsecureBuildIsNotPrivileged(environment, agent, names);
     await assertDaemonBuildKitRefused(environment, agent, names);
+    await assertFailedProvisioningIsReported(environment, names.directory);
     await assertBuilderStopsWhenIdleAndStartsAgain(t, environment, agent, names);
     await archiveAgent(environment, agent.id);
     archived = true;
@@ -251,6 +253,34 @@ async function assertDaemonBuildKitRefused(
   assertDockerRefused(calls.get(0), "a build sent to the daemon's own BuildKit");
 }
 
+/**
+ * When provisioning fails, buildx shows the plugin's message instead of retrying for about 20
+ * seconds. The second agent's own container holds its Docker builder's name, so creating the
+ * Docker builder fails with a name conflict.
+ */
+async function assertFailedProvisioningIsReported(
+  environment: Environment,
+  directory: string,
+): Promise<void> {
+  const agent = await createAgent(environment, "docker-builds-name-taken", "docker builds name taken");
+  const names = buildNames(agent.id);
+  try {
+    const calls = await runScriptedTurn(environment, agent, uniqueName("nametaken"), [
+      `docker create --name ${names.builder} alpine:3.20 true`,
+      `start=$(date +%s); docker buildx build --load -t ${names.buildx} ${directory}; status=$?; echo "elapsed=$(( $(date +%s) - start ))"; exit $status`,
+    ]);
+    assertSuccess(calls.get(0));
+    const build = calls.get(1);
+    assert.ok(build, "missing tool call for the build whose Docker builder cannot be provisioned");
+    assert.notEqual(build.exitCode, 0, build.output);
+    assert.match(build.output, /nono-paseo: could not prepare the agent's Docker builder:/);
+    const elapsed = Number(/elapsed=(\d+)/.exec(build.output)?.[1]);
+    assert.ok(elapsed < 15, `buildx kept retrying for ${elapsed} s: ${build.output}`);
+  } finally {
+    await archiveAgent(environment, agent.id).catch(() => undefined);
+  }
+}
+
 async function assertBuilderStopsWhenIdleAndStartsAgain(
   t: TestContext,
   environment: Environment,
@@ -304,7 +334,7 @@ pnpm build
 pnpm test:integration
 ```
 
-Expected: every command exits 0; the integration run reports the new subtest `a sandboxed agent builds images with BuildKit through its Docker builder` passing. If the Docker builder cannot start (AppArmor or any other restriction beyond `seccomp=unconfined`), stop and report the daemon's error: the design decision is the user's. Record the three implementation verification items in the report.
+Expected: every command exits 0; the integration run reports the new subtest `a sandboxed agent builds images with BuildKit through its Docker builder` passing. If the Docker builder cannot start (AppArmor or any other restriction beyond `seccomp=unconfined`), stop and report the daemon's error: the design decision is the user's. Record the three implementation verification items in the report; item (1) passes when `assertFailedProvisioningIsReported` passes.
 
 - [ ] **Step 6: Commit**
 

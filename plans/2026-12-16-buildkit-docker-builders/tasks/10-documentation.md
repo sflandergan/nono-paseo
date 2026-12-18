@@ -29,10 +29,10 @@ ADR 0004 and the **Docker builder** glossary term are already committed; `docs/T
 
 ```markdown
 - `src/runtime-security/docker-access/docker-builder/` — the Docker builder: its name and pinned
-  image, container configuration and daemon calls, ensuring that it runs, the idle stopper, the
+  image, container configuration and daemon calls, provisioning it, the idle watchdog, the
   plugin-wide `DockerBuilders`, and the per-agent buildx builder definition written at launch.
-- `src/runtime-security/docker-access/docker-daemon-proxy/ensure-docker-builder-on-inspect.ts` —
-  the proxy step that prepares the Docker builder when buildx inspects it.
+- `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-inspect.ts` —
+  the proxy step that provisions the Docker builder when buildx inspects it.
 ```
 
 3. In "Non-obvious Decisions", replace the bullet `Only the legacy builder is supported; BuildKit (/session, /grpc) is refused (#20), and there is no per-project enablement switch (#19).` with:
@@ -46,12 +46,12 @@ ADR 0004 and the **Docker builder** glossary term are already committed; `docs/T
   switch (#19).
 - A failed `docker buildx create` at launch is logged and the launch keeps `DOCKER_BUILDKIT=0`
   without the buildx grant, so builds fall back to the legacy builder.
-- Ensuring happens on the container inspect that buildx always makes before it connects; a failure
+- Provisioning happens on the container inspect that buildx always makes before it connects; a failure
   answers that inspect with a 500 starting `nono-paseo: could not prepare the agent's Docker
   builder:` so buildx stops retrying and shows the reason.
 - The Docker builder's idle time is 15 minutes; `NONO_PASEO_DOCKER_BUILDER_IDLE_MS` overrides it for
   the integration suite only. Clean Paseo shutdown does not stop Docker builders; at the next
-  plugin start each running one of a live agent gets an idle timer.
+  plugin start the idle watchdog of each running one of a live agent is started.
 ```
 
 4. In the existing bullet beginning `The proxy advertises at most the reviewed Docker API version (1.56) and only the legacy builder;` leave the sentence unchanged (plain `docker build` still reaches BuildKit through buildx).

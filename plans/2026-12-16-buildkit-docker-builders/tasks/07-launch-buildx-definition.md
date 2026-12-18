@@ -6,10 +6,11 @@
 
 **Files:**
 - Create: `src/runtime-security/docker-access/docker-builder/buildx-builder-definition.ts`
+- Create: `src/runtime-security/docker-access/docker-access-opening.ts`
 - Modify: `src/runtime-security/profile-application/directory-path.ts` (`DirectoryRole`)
 - Modify: `src/runtime-security/profile-application/nono.ts` (`BuildNonoLaunchCommandInput`, `buildNonoArguments`)
 - Modify: `src/runtime-security/profile-application/apply-profile.ts` (`ApplyProfileOptions`, `applyProfile`, `dockerEnvironmentForSocket`)
-- Modify: `src/runtime-security/docker-access/docker-access.ts` (`DockerAccess.openAgent`, new `DockerAccessOpening`)
+- Modify: `src/runtime-security/docker-access/docker-access.ts` (`DockerAccess.openAgent`)
 - Modify: `src/index.server.ts`
 - Test: `test/runtime-security/docker-access/docker-builder/buildx-builder-definition.test.ts` (create)
 - Test: `test/runtime-security/profile-application/apply-profile.test.ts`
@@ -24,8 +25,8 @@
   - `writeBuildxBuilderDefinition(request: { paseoHome: DirectoryPath; agentId: AgentId; daemonSocket: UnixSocketPath; env: NodeJS.ProcessEnv }): Promise<BuildxBuilderDefinition>` — deletes the agent's buildx directory, creates it mode 0700, runs `docker buildx create --name nono-paseo --driver remote --driver-opt default-load=true docker-container://<Docker builder name>` with `BUILDX_CONFIG=<directory>` and `DOCKER_HOST=unix://<daemonSocket>`; rejects with docker's stderr (or the spawn error) when it fails.
   - `removeBuildxDirectory(paseoHome, agentId): Promise<void>` — deletes the directory; a missing one is not an error.
   - `DirectoryRole` gains `"buildx directory"`.
-  - `ApplyProfileOptions.buildx?: BuildxBuilderDefinition | null`; `BuildNonoLaunchCommandInput.buildxDirectory?: DirectoryPath` (adds `--allow <directory>` after the git `--read` grants and before `--allow-unix-socket`).
-  - `interface DockerAccessOpening { readonly socketPath: UnixSocketPath; readonly buildx: BuildxBuilderDefinition | null }`; `DockerAccess.openAgent(agentId, context): Promise<DockerAccessOpening | null>`.
+  - `ApplyProfileOptions.docker?: DockerAccessOpening | null`, which replaces `ApplyProfileOptions.dockerDaemonProxySocket`, so a buildx builder definition can never reach a launch without the Docker daemon proxy socket; `BuildNonoLaunchCommandInput.buildxDirectory?: DirectoryPath` (adds `--allow <directory>` after the git `--read` grants and before `--allow-unix-socket`).
+  - `interface DockerAccessOpening { readonly socketPath: UnixSocketPath; readonly buildx: BuildxBuilderDefinition | null }` in its own value module `docker-access/docker-access-opening.ts`, so `apply-profile.ts` imports the type without importing the `docker-access.ts` feature module; `DockerAccess.openAgent(agentId, context): Promise<DockerAccessOpening | null>`.
   - Launch environment with Docker access: `DOCKER_HOST`, `TESTCONTAINERS_RYUK_DISABLED=true`, and either `BUILDX_CONFIG` + `BUILDX_BUILDER` (definition written) or `DOCKER_BUILDKIT=0` (no definition).
 
 - [ ] **Step 1: Write the failing tests**
@@ -151,7 +152,7 @@ test("removing the buildx directory deletes it and tolerates one that is already
 });
 ```
 
-In `apply-profile.test.ts` add imports `resolveDirectoryPath` (from `../../../src/runtime-security/profile-application/directory-path.ts`) and append after the existing Docker-socket test:
+In `apply-profile.test.ts` add imports `resolveDirectoryPath` (from `../../../src/runtime-security/profile-application/directory-path.ts`). In the existing test `a supplied Docker daemon proxy socket adds its connect-only grant and environment`, replace the options argument `{ dockerDaemonProxySocket: socketPath }` with `{ docker: { socketPath, buildx: null } }`; its assertions, including `DOCKER_BUILDKIT: "0"`, stay unchanged and now cover a launch without a buildx builder definition. Append after it:
 
 ```ts
 test("a supplied buildx builder definition adds its read-write grant and variables and no legacy-builder switch", async () => {
@@ -172,8 +173,10 @@ test("a supplied buildx builder definition adds its read-write grant and variabl
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
         {
-          dockerDaemonProxySocket: socketPath,
-          buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
+          docker: {
+            socketPath,
+            buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
+          },
         },
       ),
     );
@@ -186,31 +189,6 @@ test("a supplied buildx builder definition adds its read-write grant and variabl
       BUILDX_CONFIG: buildxDirectory,
       BUILDX_BUILDER: "nono-paseo",
     });
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a buildx builder definition without a Docker daemon proxy socket changes nothing", async () => {
-  const fixture = await createLaunchFixture();
-  try {
-    const requested = join(fixture.root, "standalone");
-    await mkdir(requested, { recursive: true });
-    const buildxPath = join(fixture.root, "buildx");
-    await mkdir(buildxPath);
-    const buildxDirectory = await resolveDirectoryPath(buildxPath, "buildx directory");
-    const request = createRequest({ cwd: requested });
-
-    const withBuildx = await withFixtureEnvironment(fixture, () =>
-      applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
-        buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
-      }),
-    );
-    const without = await withFixtureEnvironment(fixture, () =>
-      applyProfile(request, createContext({ failOnWorkspaceAccess: true })),
-    );
-
-    assert.deepEqual(withBuildx, without);
   } finally {
     await fixture.cleanup();
   }
@@ -242,7 +220,7 @@ function openOpening(
 }
 ```
 
-(import `type DockerAccessOpening` alongside `createDockerAccess`), and the helpers:
+(import `type DockerAccessOpening` from `…/docker-access/docker-access-opening.ts`), and the helpers:
 
 ```ts
 const RECORDING_DOCKER = `#!/bin/sh
@@ -296,7 +274,7 @@ test("a failing docker buildx create opens the agent without a buildx definition
   assert.equal(fixture.daemon.pulls.length, 0);
 });
 
-test("an agent opened without a usable Docker daemon has no opening at all", async (t) => {
+test("opening an agent whose DOCKER_HOST is not a unix socket gives no Docker access", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
   assert.equal(await openOpening(access), null);
@@ -358,7 +336,7 @@ test("a launch whose buildx builder definition cannot be written keeps the legac
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `pnpm run typecheck; node --test test/runtime-security/docker-access/docker-builder/buildx-builder-definition.test.ts`
-Expected: FAIL — `Cannot find module …/buildx-builder-definition.ts`; typecheck also reports the missing `buildx` option and `DockerAccessOpening`.
+Expected: FAIL — `Cannot find module …/buildx-builder-definition.ts`; typecheck also reports the missing `docker` option and `DockerAccessOpening`.
 
 - [ ] **Step 3: Implement the buildx builder definition**
 
@@ -490,53 +468,69 @@ destructure `buildxDirectory` in `buildNonoArguments` and add, between the git `
 
 Update the `buildNonoLaunchCommand` doc comment to mention the buildx directory grant.
 
-`apply-profile.ts`: import `type BuildxBuilderDefinition` from `../docker-access/docker-builder/buildx-builder-definition.ts`; add to `ApplyProfileOptions`:
+Create `src/runtime-security/docker-access/docker-access-opening.ts`:
+
+```ts
+import type { BuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
+import type { UnixSocketPath } from "./unix-socket-path.ts";
+
+/**
+ * What an opening with Docker access hands to the agent's launch.
+ */
+
+/** What an opening with Docker access gives the launch. */
+export interface DockerAccessOpening {
+  /** The agent's Docker daemon proxy socket. */
+  readonly socketPath: UnixSocketPath;
+  /** The agent's buildx builder definition; `null` when `docker buildx create` failed. */
+  readonly buildx: BuildxBuilderDefinition | null;
+}
+```
+
+`apply-profile.ts`: add `import type { DockerAccessOpening } from "../docker-access/docker-access-opening.ts";` (drop the `UnixSocketPath` import once nothing else in the file uses it) and replace the `dockerDaemonProxySocket` field of `ApplyProfileOptions` with:
 
 ```ts
   /**
-   * The agent's buildx builder definition, supplied only together with the Docker daemon proxy
-   * socket. It adds a read-write grant for its directory plus `BUILDX_CONFIG` and `BUILDX_BUILDER`;
-   * without it the launch keeps `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
+   * The agent's Docker access for this launch; omitted or `null` without it. Its socket adds a
+   * connect-only grant and `DOCKER_HOST`. Its buildx builder definition adds a read-write grant for
+   * its directory plus `BUILDX_CONFIG` and `BUILDX_BUILDER`; without one the launch keeps
+   * `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
    */
-  readonly buildx?: BuildxBuilderDefinition | null;
+  readonly docker?: DockerAccessOpening | null;
 ```
 
 In `applyProfile`, replace the Docker lines with:
 
 ```ts
-  const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
-  const buildx = dockerDaemonProxySocket === undefined ? null : (options.buildx ?? null);
+  const docker = options.docker ?? null;
   const launch = await buildNonoLaunchCommand(
     {
       scope,
       openCodeRuntimeDirectory,
       gitReadDirectories,
-      dockerProxySocketPath: dockerDaemonProxySocket,
-      buildxDirectory: buildx?.directory,
+      dockerProxySocketPath: docker?.socketPath,
+      buildxDirectory: docker?.buildx?.directory,
     },
     { signal: context.signal },
   );
-  const dockerEnvironment = dockerEnvironmentFor(dockerDaemonProxySocket ?? null, buildx);
+  const dockerEnvironment = dockerEnvironmentFor(docker);
 ```
 
 and replace `dockerEnvironmentForSocket` with:
 
 ```ts
-function dockerEnvironmentFor(
-  socketPath: string | null,
-  buildx: BuildxBuilderDefinition | null,
-): Readonly<Record<string, string>> {
-  if (socketPath === null) {
+function dockerEnvironmentFor(docker: DockerAccessOpening | null): Readonly<Record<string, string>> {
+  if (docker === null) {
     return {};
   }
   return {
-    DOCKER_HOST: `unix://${socketPath}`,
+    DOCKER_HOST: `unix://${docker.socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
     // Without a buildx builder definition BuildKit has nowhere to run, so builds stay on the
     // legacy builder the Docker daemon proxy still supports.
-    ...(buildx === null
+    ...(docker.buildx === null
       ? { DOCKER_BUILDKIT: "0" }
-      : { BUILDX_CONFIG: buildx.directory, BUILDX_BUILDER: buildx.builderName }),
+      : { BUILDX_CONFIG: docker.buildx.directory, BUILDX_BUILDER: docker.buildx.builderName }),
   };
 }
 ```
@@ -552,18 +546,7 @@ import {
   type BuildxBuilderDefinition,
 } from "./docker-builder/buildx-builder-definition.ts";
 import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
-```
-
-add the type before `DockerAccess`:
-
-```ts
-/** What an opening with Docker access gives the launch. */
-export interface DockerAccessOpening {
-  /** The agent's Docker daemon proxy socket. */
-  readonly socketPath: UnixSocketPath;
-  /** The agent's buildx builder definition; `null` when `docker buildx create` failed. */
-  readonly buildx: BuildxBuilderDefinition | null;
-}
+import type { DockerAccessOpening } from "./docker-access-opening.ts";
 ```
 
 change `openAgent` in the interface to `Promise<DockerAccessOpening | null>` and update its doc: "Starts or reuses the agent's Docker daemon proxy, writes its buildx builder definition, and starts pulling the Docker builder image; `null` when Docker access is unavailable… A failed buildx builder definition is reported and leaves `buildx` null. Never throws."
@@ -633,18 +616,15 @@ async function writeBuildxDefinition(
 ```ts
     server.addHook("agent.open.before", async ({ request }, context) => {
       if (!isSupportedProvider(request)) return request;
-      const dockerOpening = await dockerAccess.openAgent(agentIdFrom(request.agentId), context);
-      return applyProfile(request, context, {
-        dockerDaemonProxySocket: dockerOpening?.socketPath ?? null,
-        buildx: dockerOpening?.buildx ?? null,
-      });
+      const docker = await dockerAccess.openAgent(agentIdFrom(request.agentId), context);
+      return applyProfile(request, context, { docker });
     }),
 ```
 
 - [ ] **Step 5: Run the tests to verify they pass**
 
 Run: `pnpm test && pnpm run typecheck`
-Expected: PASS. Any existing test that asserted `DOCKER_BUILDKIT: "0"` for a fully successful launch now expects the buildx variables (only the entrypoint test above did); tests that open agents with Docker access but no `docker` on `PATH` still see `DOCKER_BUILDKIT: "0"` and a warning.
+Expected: PASS. Any existing test that asserted `DOCKER_BUILDKIT: "0"` for a fully successful launch now expects the buildx variables (only the entrypoint test above did); tests that open agents with Docker access but no `docker` on `PATH` still see `DOCKER_BUILDKIT: "0"` and a warning. Typecheck names every remaining caller that passes `dockerDaemonProxySocket`; pass `docker` instead.
 
 - [ ] **Step 6: Commit**
 

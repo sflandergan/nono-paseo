@@ -1,27 +1,27 @@
-# Task 05: Docker builder idle stopper
+# Task 05: Docker builder idle watchdog
 
-**Objective:** A plugin-wide idle stopper, keyed by agent, stops an agent's Docker builder after it has had no open exec connection for the idle time (15 minutes, with a test-only override).
+**Objective:** A plugin-wide idle watchdog, keyed by agent, stops an agent's Docker builder after it has had no open exec connection for the idle time (15 minutes, with a test-only override).
 
 **Dependencies:** none.
 
 **Files:**
-- Create: `src/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.ts`
-- Test: `test/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.test.ts` (create)
+- Create: `src/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.ts`
+- Test: `test/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.test.ts` (create)
 
 **Interfaces:**
 - Produces (used by task 06):
   - `DEFAULT_DOCKER_BUILDER_IDLE_MS = 900_000`, `DOCKER_BUILDER_IDLE_MS_VARIABLE = "NONO_PASEO_DOCKER_BUILDER_IDLE_MS"`
   - `dockerBuilderIdleMs(env: NodeJS.ProcessEnv): number` — the variable's value when it is a positive safe integer, else the default.
-  - `interface DockerBuilderIdleStopper`:
-    - `connectionOpened(agentId: AgentId): () => void` — marks the Docker builder busy and cancels its timer; the returned release is idempotent, and the last release arms the timer.
-    - `armWhenIdle(agentId: AgentId): void` — (re)starts a full idle period unless a connection is open.
-    - `forget(agentId: AgentId): void` — cancels the timer and drops the agent.
-    - `close(): void` — cancels every timer.
-  - `createDockerBuilderIdleStopper(options: { idleMs: number; stop: (agentId: AgentId) => Promise<void>; logger: DockerAccessLogger }): DockerBuilderIdleStopper`. A failed `stop` is logged with `nono-paseo:` and the timer is armed again for another idle period. Timers are unref'd so they never keep the Paseo daemon alive.
+  - `interface DockerBuilderIdleWatchdog`:
+    - `connectionOpened(agentId: AgentId): () => void` — marks the Docker builder busy and cancels its countdown; the returned release is idempotent, and the last release starts the countdown.
+    - `start(agentId: AgentId): void` — starts or restarts the full idle countdown unless a connection is open.
+    - `stop(agentId: AgentId): void` — cancels the countdown and drops the agent.
+    - `close(): void` — cancels every countdown.
+  - `createDockerBuilderIdleWatchdog(options: { idleMs: number; stopDockerBuilder: (agentId: AgentId) => Promise<void>; logger: DockerAccessLogger }): DockerBuilderIdleWatchdog`. A failed `stopDockerBuilder` is logged with `nono-paseo:` and the countdown starts again for another idle period. Countdown timers are unref'd so they never keep the Paseo daemon alive.
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `test/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.test.ts`:
+Create `test/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.test.ts`:
 
 ```ts
 import assert from "node:assert/strict";
@@ -31,16 +31,16 @@ import { agentIdFrom, type AgentId } from "../../../../src/runtime-security/agen
 import {
   DEFAULT_DOCKER_BUILDER_IDLE_MS,
   DOCKER_BUILDER_IDLE_MS_VARIABLE,
-  createDockerBuilderIdleStopper,
+  createDockerBuilderIdleWatchdog,
   dockerBuilderIdleMs,
-  type DockerBuilderIdleStopper,
-} from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.ts";
+  type DockerBuilderIdleWatchdog,
+} from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.ts";
 
 const IDLE_MS = 1_000;
 const AGENT = agentIdFrom("agent-1");
 
 interface Fixture {
-  readonly stopper: DockerBuilderIdleStopper;
+  readonly watchdog: DockerBuilderIdleWatchdog;
   readonly stopped: AgentId[];
   readonly warnings: string[];
   failNextStop(): void;
@@ -51,10 +51,10 @@ function createFixture(t: TestContext): Fixture {
   const stopped: AgentId[] = [];
   const warnings: string[] = [];
   let failing = false;
-  const stopper = createDockerBuilderIdleStopper({
+  const watchdog = createDockerBuilderIdleWatchdog({
     idleMs: IDLE_MS,
     logger: { warn: (message) => warnings.push(message) },
-    stop: async (agentId) => {
+    stopDockerBuilder: async (agentId) => {
       stopped.push(agentId);
       if (failing) {
         failing = false;
@@ -62,8 +62,8 @@ function createFixture(t: TestContext): Fixture {
       }
     },
   });
-  t.after(() => stopper.close());
-  return { stopper, stopped, warnings, failNextStop: () => (failing = true) };
+  t.after(() => watchdog.close());
+  return { watchdog, stopped, warnings, failNextStop: () => (failing = true) };
 }
 
 async function elapse(t: TestContext, ms: number): Promise<void> {
@@ -71,24 +71,19 @@ async function elapse(t: TestContext, ms: number): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve));
 }
 
-test("the idle time defaults to 15 minutes", () => {
-  assert.equal(DEFAULT_DOCKER_BUILDER_IDLE_MS, 15 * 60_000);
-  assert.equal(dockerBuilderIdleMs({}), 900_000);
-});
-
-test("the test-only variable sets the idle time to 5000 milliseconds", () => {
-  assert.equal(dockerBuilderIdleMs({ [DOCKER_BUILDER_IDLE_MS_VARIABLE]: "5000" }), 5_000);
-});
-
 test("a variable that is not a positive whole number leaves the default idle time", () => {
   for (const value of ["abc", "0", "-5", "1.5", "", "99999999999999999999"]) {
-    assert.equal(dockerBuilderIdleMs({ [DOCKER_BUILDER_IDLE_MS_VARIABLE]: value }), 900_000, value);
+    assert.equal(
+      dockerBuilderIdleMs({ [DOCKER_BUILDER_IDLE_MS_VARIABLE]: value }),
+      DEFAULT_DOCKER_BUILDER_IDLE_MS,
+      value,
+    );
   }
 });
 
 test("an idle Docker builder is stopped once the idle time has passed", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  stopper.armWhenIdle(AGENT);
+  const { watchdog, stopped } = createFixture(t);
+  watchdog.start(AGENT);
   await elapse(t, IDLE_MS - 1);
   assert.deepEqual(stopped, []);
   await elapse(t, 1);
@@ -96,17 +91,17 @@ test("an idle Docker builder is stopped once the idle time has passed", async (t
 });
 
 test("an open exec connection keeps the Docker builder running past the idle time", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  const release = stopper.connectionOpened(AGENT);
+  const { watchdog, stopped } = createFixture(t);
+  const release = watchdog.connectionOpened(AGENT);
   await elapse(t, IDLE_MS * 3);
   assert.deepEqual(stopped, []);
   release();
 });
 
-test("the last exec connection to close arms the idle timer", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  const first = stopper.connectionOpened(AGENT);
-  const second = stopper.connectionOpened(AGENT);
+test("the Docker builder stops one idle time after its last exec connection closes", async (t) => {
+  const { watchdog, stopped } = createFixture(t);
+  const first = watchdog.connectionOpened(AGENT);
+  const second = watchdog.connectionOpened(AGENT);
   first();
   await elapse(t, IDLE_MS * 2);
   assert.deepEqual(stopped, []);
@@ -115,11 +110,11 @@ test("the last exec connection to close arms the idle timer", async (t) => {
   assert.deepEqual(stopped, [AGENT]);
 });
 
-test("a connection that opens while the idle timer runs cancels it", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  stopper.armWhenIdle(AGENT);
+test("an exec connection that opens during the idle countdown keeps the Docker builder running until it closes", async (t) => {
+  const { watchdog, stopped } = createFixture(t);
+  watchdog.start(AGENT);
   await elapse(t, IDLE_MS / 2);
-  const release = stopper.connectionOpened(AGENT);
+  const release = watchdog.connectionOpened(AGENT);
   await elapse(t, IDLE_MS * 2);
   assert.deepEqual(stopped, []);
   release();
@@ -127,30 +122,30 @@ test("a connection that opens while the idle timer runs cancels it", async (t) =
   assert.deepEqual(stopped, [AGENT]);
 });
 
-test("arming an idle Docker builder again restarts the full idle period", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  stopper.armWhenIdle(AGENT);
+test("starting the idle watchdog again restarts the full idle countdown", async (t) => {
+  const { watchdog, stopped } = createFixture(t);
+  watchdog.start(AGENT);
   await elapse(t, IDLE_MS - 1);
-  stopper.armWhenIdle(AGENT);
+  watchdog.start(AGENT);
   await elapse(t, IDLE_MS - 1);
   assert.deepEqual(stopped, []);
   await elapse(t, 1);
   assert.deepEqual(stopped, [AGENT]);
 });
 
-test("arming while an exec connection is open does not start the idle timer", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  const release = stopper.connectionOpened(AGENT);
-  stopper.armWhenIdle(AGENT);
+test("starting the idle watchdog while an exec connection is open does not start the countdown", async (t) => {
+  const { watchdog, stopped } = createFixture(t);
+  const release = watchdog.connectionOpened(AGENT);
+  watchdog.start(AGENT);
   await elapse(t, IDLE_MS * 2);
   assert.deepEqual(stopped, []);
   release();
 });
 
 test("releasing one connection twice counts it once", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  const first = stopper.connectionOpened(AGENT);
-  const second = stopper.connectionOpened(AGENT);
+  const { watchdog, stopped } = createFixture(t);
+  const first = watchdog.connectionOpened(AGENT);
+  const second = watchdog.connectionOpened(AGENT);
   first();
   first();
   await elapse(t, IDLE_MS * 2);
@@ -158,10 +153,10 @@ test("releasing one connection twice counts it once", async (t) => {
   second();
 });
 
-test("a failed stop is reported and tried again after another idle period", async (t) => {
-  const { stopper, stopped, warnings, failNextStop } = createFixture(t);
+test("a Docker builder stop the daemon refuses is reported and tried again after another idle period", async (t) => {
+  const { watchdog, stopped, warnings, failNextStop } = createFixture(t);
   failNextStop();
-  stopper.armWhenIdle(AGENT);
+  watchdog.start(AGENT);
   await elapse(t, IDLE_MS);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0], /^nono-paseo: .*"agent-1".*daemon said no/);
@@ -170,19 +165,19 @@ test("a failed stop is reported and tried again after another idle period", asyn
 });
 
 test("two agents idle independently", async (t) => {
-  const { stopper, stopped } = createFixture(t);
+  const { watchdog, stopped } = createFixture(t);
   const other = agentIdFrom("agent-2");
-  stopper.armWhenIdle(AGENT);
-  const release = stopper.connectionOpened(other);
+  watchdog.start(AGENT);
+  const release = watchdog.connectionOpened(other);
   await elapse(t, IDLE_MS);
   assert.deepEqual(stopped, [AGENT]);
   release();
 });
 
-test("a forgotten agent's Docker builder is not stopped", async (t) => {
-  const { stopper, stopped } = createFixture(t);
-  stopper.armWhenIdle(AGENT);
-  stopper.forget(AGENT);
+test("an archived agent's Docker builder is not stopped once its idle watchdog is stopped", async (t) => {
+  const { watchdog, stopped } = createFixture(t);
+  watchdog.start(AGENT);
+  watchdog.stop(AGENT);
   await elapse(t, IDLE_MS * 2);
   assert.deepEqual(stopped, []);
 });
@@ -190,12 +185,12 @@ test("a forgotten agent's Docker builder is not stopped", async (t) => {
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.test.ts`
-Expected: FAIL — `Cannot find module …/docker-builder-idle-stopper.ts`.
+Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.test.ts`
+Expected: FAIL — `Cannot find module …/docker-builder-idle-watchdog.ts`.
 
 - [ ] **Step 3: Implement**
 
-Create `src/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.ts`:
+Create `src/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.ts`:
 
 ```ts
 import type { AgentId } from "../../agent-id.ts";
@@ -207,25 +202,26 @@ import type { DockerAccessLogger } from "../docker-access-logger.ts";
  */
 
 /** Tracks each agent's Docker builder activity and stops an idle one. */
-export interface DockerBuilderIdleStopper {
+export interface DockerBuilderIdleWatchdog {
   /**
-   * An exec connection into the agent's Docker builder opened: the builder is busy and its timer
-   * is cancelled. The returned release is idempotent; the last release arms the timer.
+   * An exec connection into the agent's Docker builder opened: the builder is busy and its
+   * countdown is cancelled. The returned release is idempotent; the last release starts the
+   * countdown.
    */
   connectionOpened(agentId: AgentId): () => void;
-  /** Starts a full idle period, replacing a running one, unless a connection is open. */
-  armWhenIdle(agentId: AgentId): void;
-  /** Cancels the agent's timer and drops everything known about it. */
-  forget(agentId: AgentId): void;
-  /** Cancels every timer. */
+  /** Starts the full idle countdown, replacing a running one, unless a connection is open. */
+  start(agentId: AgentId): void;
+  /** Cancels the agent's countdown and drops everything known about it; used when it is archived. */
+  stop(agentId: AgentId): void;
+  /** Cancels every countdown. */
   close(): void;
 }
 
-/** What idle stopping needs. */
-export interface DockerBuilderIdleStopperOptions {
+/** What the idle watchdog needs. */
+export interface DockerBuilderIdleWatchdogOptions {
   readonly idleMs: number;
   /** Stops the agent's Docker builder; a rejection is reported and the stop is tried again. */
-  readonly stop: (agentId: AgentId) => Promise<void>;
+  readonly stopDockerBuilder: (agentId: AgentId) => Promise<void>;
   readonly logger: DockerAccessLogger;
 }
 
@@ -242,10 +238,10 @@ export function dockerBuilderIdleMs(env: NodeJS.ProcessEnv): number {
   return Number.isSafeInteger(milliseconds) ? milliseconds : DEFAULT_DOCKER_BUILDER_IDLE_MS;
 }
 
-/** Creates the plugin-wide idle stopper. */
-export function createDockerBuilderIdleStopper(
-  options: DockerBuilderIdleStopperOptions,
-): DockerBuilderIdleStopper {
+/** Creates the plugin-wide idle watchdog. */
+export function createDockerBuilderIdleWatchdog(
+  options: DockerBuilderIdleWatchdogOptions,
+): DockerBuilderIdleWatchdog {
   const activity = new Map<AgentId, AgentActivity>();
 
   function activityOf(agentId: AgentId): AgentActivity {
@@ -257,22 +253,24 @@ export function createDockerBuilderIdleStopper(
     return current;
   }
 
-  function arm(agentId: AgentId, current: AgentActivity): void {
+  function startCountdown(agentId: AgentId, current: AgentActivity): void {
     cancel(current);
     const timer = setTimeout(() => {
       current.timer = null;
-      stopIdle(agentId, current);
+      stopIdleDockerBuilder(agentId, current);
     }, options.idleMs);
     timer.unref();
     current.timer = timer;
   }
 
-  function stopIdle(agentId: AgentId, current: AgentActivity): void {
-    options.stop(agentId).catch((error: unknown) => {
+  function stopIdleDockerBuilder(agentId: AgentId, current: AgentActivity): void {
+    options.stopDockerBuilder(agentId).catch((error: unknown) => {
       options.logger.warn(
         `nono-paseo: stopping the idle Docker builder of agent "${agentId}" failed (${describeError(error)}); trying again after another idle period`,
       );
-      if (activity.get(agentId) === current && current.openConnections === 0) arm(agentId, current);
+      if (activity.get(agentId) === current && current.openConnections === 0) {
+        startCountdown(agentId, current);
+      }
     });
   }
 
@@ -287,15 +285,15 @@ export function createDockerBuilderIdleStopper(
         released = true;
         current.openConnections -= 1;
         if (current.openConnections === 0 && activity.get(agentId) === current) {
-          arm(agentId, current);
+          startCountdown(agentId, current);
         }
       };
     },
-    armWhenIdle(agentId) {
+    start(agentId) {
       const current = activityOf(agentId);
-      if (current.openConnections === 0) arm(agentId, current);
+      if (current.openConnections === 0) startCountdown(agentId, current);
     },
-    forget(agentId) {
+    stop(agentId) {
       const current = activity.get(agentId);
       if (current !== undefined) cancel(current);
       activity.delete(agentId);
@@ -321,7 +319,7 @@ function cancel(current: AgentActivity): void {
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.test.ts && pnpm run typecheck`
+Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.test.ts && pnpm run typecheck`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**

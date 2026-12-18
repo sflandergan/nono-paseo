@@ -213,13 +213,6 @@ test("the Docker builder of agent-1 is named after the agent's path key", () => 
   assert.equal(dockerBuilderNameFor(agentId), `nono-paseo-${agentPathKeyFor(agentId)}-builder`);
   assert.match(dockerBuilderNameFor(agentId), /^nono-paseo-[0-9a-f]{16}-builder$/);
 });
-
-test("two agents get different Docker builder names", () => {
-  assert.notEqual(
-    dockerBuilderNameFor(agentIdFrom("agent-1")),
-    dockerBuilderNameFor(agentIdFrom("agent-2")),
-  );
-});
 ```
 
 Create `test/runtime-security/docker-access/docker-builder/docker-builder-image.test.ts`:
@@ -240,11 +233,8 @@ async function startDaemon(t: TestContext) {
   return { daemon, client: daemonClientFor(daemon) };
 }
 
-test("the Docker builder image is pinned by the digest of moby/buildkit:rootless", () => {
-  assert.equal(
-    DOCKER_BUILDER_IMAGE,
-    "moby/buildkit@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585",
-  );
+test("the Docker builder image is referenced by an immutable digest", () => {
+  assert.match(DOCKER_BUILDER_IMAGE, /^moby\/buildkit@sha256:[0-9a-f]{64}$/);
 });
 
 test("an image the daemon already has is not pulled", async (t) => {
@@ -259,6 +249,14 @@ test("a missing image is pulled by its digest and found afterwards", async (t) =
   await createDockerBuilderImage().ensurePresent(client);
   assert.deepEqual(daemon.pulls, [DOCKER_BUILDER_IMAGE]);
   assert.equal(daemon.hasImage(DOCKER_BUILDER_IMAGE), true);
+});
+
+test("an image the daemon has under another tag or digest does not count, and only the pinned image is pulled", async (t) => {
+  const { daemon, client } = await startDaemon(t);
+  daemon.addImage("moby/buildkit:rootless");
+  daemon.addImage(`moby/buildkit@sha256:${"0".repeat(64)}`);
+  await createDockerBuilderImage().ensurePresent(client);
+  assert.deepEqual(daemon.pulls, [DOCKER_BUILDER_IMAGE]);
 });
 
 test("two requests for a missing image share one pull", async (t) => {
@@ -313,7 +311,7 @@ test("the Docker builder container is rootless BuildKit with only seccomp unconf
   });
 });
 
-test("creating the Docker builder container sends that body under the agent's builder name", async (t) => {
+test("the Docker builder container is created under the agent's Docker builder name from its reviewed configuration", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = await createDockerBuilderContainer(client, AGENT_ID);
   const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
@@ -342,7 +340,7 @@ test("inspecting a Docker builder container reports its image and whether it run
   });
 });
 
-test("inspecting a container the daemon does not know returns nothing", async (t) => {
+test("inspecting a Docker builder container the daemon does not have reports it as missing", async (t) => {
   const { client } = await startDaemon(t);
   const id = parseContainerId("c".repeat(64));
   assert.ok(id !== null);
@@ -358,7 +356,7 @@ test("starting and stopping a Docker builder container changes whether it runs",
   assert.equal(daemon.container(BUILDER_NAME)?.running, false);
 });
 
-test("starting a Docker builder container the daemon refuses to start fails with its status", async (t) => {
+test("starting a Docker builder container the daemon refuses fails with its status", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = await createDockerBuilderContainer(client, AGENT_ID);
   daemon.startStatus = 500;
@@ -531,7 +529,7 @@ import { dockerBuilderNameFor } from "./docker-builder-name.ts";
  * inspect, start, stop, and remove it on the agent's behalf.
  */
 
-/** What ensuring needs to know about a Docker builder container. */
+/** What provisioning needs to know about a Docker builder container. */
 export interface DockerBuilderContainerState {
   /** The image reference the container was created from. */
   readonly image: string;

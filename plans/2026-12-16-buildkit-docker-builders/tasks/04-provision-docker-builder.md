@@ -1,25 +1,25 @@
-# Task 04: Ensure the Docker builder runs
+# Task 04: Provision the Docker builder
 
 **Objective:** One call makes sure an agent's Docker builder exists from the pinned image, is recorded as an Agent Docker object, and is running; concurrent calls share one operation.
 
 **Dependencies:** task 02 (`dockerBuilder()`, `recordDockerBuilder`), task 03 (container operations, image, fake daemon).
 
 **Files:**
-- Create: `src/runtime-security/docker-access/docker-builder/docker-builder-ensurer.ts`
-- Test: `test/runtime-security/docker-access/docker-builder/docker-builder-ensurer.test.ts` (create)
+- Create: `src/runtime-security/docker-access/docker-builder/docker-builder-provisioner.ts`
+- Test: `test/runtime-security/docker-access/docker-builder/docker-builder-provisioner.test.ts` (create)
 
 **Interfaces:**
 - Consumes: `AgentDockerObjects` (`dockerBuilder()`, `recordDockerBuilder`, `remove`), `DockerBuilderImage.ensurePresent`, the container operations and `DOCKER_BUILDER_IMAGE` from task 03.
 - Produces (used by task 06):
-  - `interface DockerBuilderEnsurer { ensureRunning(): Promise<void> }` — resolves when the Docker builder runs; rejects with an `Error` carrying the reason otherwise.
-  - `interface DockerBuilderEnsurerDependencies { readonly agentId: AgentId; readonly objects: AgentDockerObjects; readonly daemon: () => Promise<DockerDaemonClient>; readonly image: DockerBuilderImage }`
-  - `createDockerBuilderEnsurer(deps: DockerBuilderEnsurerDependencies): DockerBuilderEnsurer`
+  - `interface DockerBuilderProvisioner { provision(): Promise<void> }` — resolves when the Docker builder runs; rejects with an `Error` carrying the reason otherwise.
+  - `interface DockerBuilderProvisionerDependencies { readonly agentId: AgentId; readonly objects: AgentDockerObjects; readonly daemon: () => Promise<DockerDaemonClient>; readonly image: DockerBuilderImage }`
+  - `createDockerBuilderProvisioner(deps: DockerBuilderProvisionerDependencies): DockerBuilderProvisioner`
 
-Behaviour (spec "Ensuring the Docker builder runs"): no recorded builder → pull if needed, create, record, start; recorded builder from another image → remove, then as above; recorded builder missing in the daemon → forget it, then as above; recorded builder stopped → start it. The builder is identified by its recorded ID only, so an agent's own container squatting on the name makes the create fail (409) and nothing else.
+Behaviour (spec "Provisioning the Docker builder"): no recorded builder → pull if needed, create, record, start; recorded builder from another image → remove, then as above; recorded builder missing in the daemon → forget it, then as above; recorded builder stopped → start it. The builder is identified by its recorded ID only, so an agent's own container squatting on the name makes the create fail (409) and nothing else.
 
 - [ ] **Step 1: Write the failing tests**
 
-Create `test/runtime-security/docker-access/docker-builder/docker-builder-ensurer.test.ts`:
+Create `test/runtime-security/docker-access/docker-builder/docker-builder-provisioner.test.ts`:
 
 ```ts
 import assert from "node:assert/strict";
@@ -29,7 +29,7 @@ import {
   createAgentDockerObjects,
   type AgentDockerObjects,
 } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
-import { createDockerBuilderEnsurer } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-ensurer.ts";
+import { createDockerBuilderProvisioner } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-provisioner.ts";
 import {
   DOCKER_BUILDER_IMAGE,
   createDockerBuilderImage,
@@ -48,11 +48,11 @@ const BUILDER_NAME = dockerBuilderNameFor(AGENT_ID);
 interface Fixture {
   readonly daemon: FakeDockerDaemon;
   readonly objects: AgentDockerObjects;
-  readonly ensureRunning: () => Promise<void>;
+  readonly provision: () => Promise<void>;
 }
 
 async function createFixture(t: TestContext): Promise<Fixture> {
-  const daemon = await startFakeDockerDaemon(await temporaryDirectory(t, "builder-ensurer-"));
+  const daemon = await startFakeDockerDaemon(await temporaryDirectory(t, "builder-provisioner-"));
   t.after(() => daemon.close());
   const client = daemonClientFor(daemon);
   const objects = createAgentDockerObjects(
@@ -66,13 +66,13 @@ async function createFixture(t: TestContext): Promise<Fixture> {
     },
     async () => {},
   );
-  const ensurer = createDockerBuilderEnsurer({
+  const provisioner = createDockerBuilderProvisioner({
     agentId: AGENT_ID,
     objects,
     daemon: async () => client,
     image: createDockerBuilderImage(),
   });
-  return { daemon, objects, ensureRunning: () => ensurer.ensureRunning() };
+  return { daemon, objects, provision: () => provisioner.provision() };
 }
 
 function containerIdOf(character: string): ContainerId {
@@ -91,9 +91,9 @@ function starts(daemon: FakeDockerDaemon): number {
   return daemon.received.filter((entry) => entry.path.endsWith("/start")).length;
 }
 
-test("the first ensure pulls the image, creates the Docker builder, records it, and starts it", async (t) => {
-  const { daemon, objects, ensureRunning } = await createFixture(t);
-  await ensureRunning();
+test("an agent without a Docker builder gets one pulled, created, recorded, and started", async (t) => {
+  const { daemon, objects, provision } = await createFixture(t);
+  await provision();
   const builder = daemon.container(BUILDER_NAME);
   assert.deepEqual(daemon.pulls, [DOCKER_BUILDER_IMAGE]);
   assert.equal(builder?.running, true);
@@ -103,31 +103,31 @@ test("the first ensure pulls the image, creates the Docker builder, records it, 
 });
 
 test("a recorded Docker builder that is stopped is started without creating another", async (t) => {
-  const { daemon, objects, ensureRunning } = await createFixture(t);
+  const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
   daemon.addContainer(BUILDER_NAME, id, { image: DOCKER_BUILDER_IMAGE, running: false });
   await objects.recordDockerBuilder(id);
-  await ensureRunning();
+  await provision();
   assert.equal(creations(daemon), 0);
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
 
 test("a recorded Docker builder that is running is left alone", async (t) => {
-  const { daemon, objects, ensureRunning } = await createFixture(t);
+  const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
   daemon.addContainer(BUILDER_NAME, id, { image: DOCKER_BUILDER_IMAGE, running: true });
   await objects.recordDockerBuilder(id);
-  await ensureRunning();
+  await provision();
   assert.equal(creations(daemon), 0);
   assert.equal(starts(daemon), 0);
 });
 
 test("a recorded Docker builder created from an older image is replaced by one from the pinned image", async (t) => {
-  const { daemon, objects, ensureRunning } = await createFixture(t);
+  const { daemon, objects, provision } = await createFixture(t);
   const old = containerIdOf("b");
   daemon.addContainer(BUILDER_NAME, old, { image: "moby/buildkit@sha256:old", running: true });
   await objects.recordDockerBuilder(old);
-  await ensureRunning();
+  await provision();
   assert.equal(daemon.container(old), undefined);
   assert.equal(objects.hasContainer(old), false);
   assert.equal(daemon.container(BUILDER_NAME)?.image, DOCKER_BUILDER_IMAGE);
@@ -135,35 +135,35 @@ test("a recorded Docker builder created from an older image is replaced by one f
 });
 
 test("a recorded Docker builder the daemon no longer has is created again", async (t) => {
-  const { daemon, objects, ensureRunning } = await createFixture(t);
+  const { daemon, objects, provision } = await createFixture(t);
   const gone = containerIdOf("b");
   await objects.recordDockerBuilder(gone);
-  await ensureRunning();
+  await provision();
   assert.equal(objects.hasContainer(gone), false);
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
   assert.equal(objects.dockerBuilder(), daemon.container(BUILDER_NAME)?.id);
 });
 
-test("three simultaneous ensures create the Docker builder once", async (t) => {
-  const { daemon, ensureRunning } = await createFixture(t);
-  await Promise.all([ensureRunning(), ensureRunning(), ensureRunning()]);
+test("three simultaneous builds create the Docker builder once", async (t) => {
+  const { daemon, provision } = await createFixture(t);
+  await Promise.all([provision(), provision(), provision()]);
   assert.equal(creations(daemon), 1);
 });
 
-test("an ensure after a failed one tries again", async (t) => {
-  const { daemon, ensureRunning } = await createFixture(t);
+test("a build after a failed Docker builder creation tries again", async (t) => {
+  const { daemon, provision } = await createFixture(t);
   daemon.createStatus = 500;
-  await assert.rejects(ensureRunning(), /creating the Docker builder container failed.*status 500/);
+  await assert.rejects(provision(), /creating the Docker builder container failed.*status 500/);
   daemon.createStatus = 201;
-  await ensureRunning();
+  await provision();
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
 
-test("an agent's own container with the Docker builder's name makes ensuring fail and stays untouched", async (t) => {
-  const { daemon, objects, ensureRunning } = await createFixture(t);
+test("an agent's own container with the Docker builder's name fails provisioning and stays untouched", async (t) => {
+  const { daemon, objects, provision } = await createFixture(t);
   const squatter = containerIdOf("e");
   daemon.addContainer(BUILDER_NAME, squatter, { image: "alpine", running: true });
-  await assert.rejects(ensureRunning(), /status 409/);
+  await assert.rejects(provision(), /status 409/);
   assert.equal(daemon.container(BUILDER_NAME)?.id, squatter);
   assert.equal(objects.dockerBuilder(), null);
 });
@@ -171,12 +171,12 @@ test("an agent's own container with the Docker builder's name makes ensuring fai
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
-Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-ensurer.test.ts`
-Expected: FAIL — `Cannot find module …/docker-builder-ensurer.ts`.
+Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-provisioner.test.ts`
+Expected: FAIL — `Cannot find module …/docker-builder-provisioner.ts`.
 
 - [ ] **Step 3: Implement**
 
-Create `src/runtime-security/docker-access/docker-builder/docker-builder-ensurer.ts`:
+Create `src/runtime-security/docker-access/docker-builder/docker-builder-provisioner.ts`:
 
 ```ts
 import type { AgentId } from "../../agent-id.ts";
@@ -192,21 +192,21 @@ import {
 import { DOCKER_BUILDER_IMAGE, type DockerBuilderImage } from "./docker-builder-image.ts";
 
 /**
- * Ensures one agent's Docker builder exists, is current, is recorded as an Agent Docker object,
- * and runs.
+ * Provisions one agent's Docker builder: makes it exist from the pinned image, be recorded as an
+ * Agent Docker object, and run.
  */
 
 /** Makes an agent's Docker builder run. */
-export interface DockerBuilderEnsurer {
+export interface DockerBuilderProvisioner {
   /**
    * Resolves when the Docker builder runs. Concurrent calls share one operation; a failed
    * operation is not remembered, so the next call tries again. Rejects with the reason.
    */
-  ensureRunning(): Promise<void>;
+  provision(): Promise<void>;
 }
 
-/** What ensuring one agent's Docker builder needs. */
-export interface DockerBuilderEnsurerDependencies {
+/** What provisioning one agent's Docker builder needs. */
+export interface DockerBuilderProvisionerDependencies {
   readonly agentId: AgentId;
   /** The agent's Docker objects; the recorded container ID is the only way the builder is found. */
   readonly objects: AgentDockerObjects;
@@ -215,14 +215,14 @@ export interface DockerBuilderEnsurerDependencies {
   readonly image: DockerBuilderImage;
 }
 
-/** Creates the ensurer of one agent's Docker builder. */
-export function createDockerBuilderEnsurer(
-  deps: DockerBuilderEnsurerDependencies,
-): DockerBuilderEnsurer {
+/** Creates the provisioner of one agent's Docker builder. */
+export function createDockerBuilderProvisioner(
+  deps: DockerBuilderProvisionerDependencies,
+): DockerBuilderProvisioner {
   let inFlight: Promise<void> | null = null;
   return {
-    ensureRunning() {
-      inFlight ??= ensure(deps).finally(() => {
+    provision() {
+      inFlight ??= provisionDockerBuilder(deps).finally(() => {
         inFlight = null;
       });
       return inFlight;
@@ -230,7 +230,7 @@ export function createDockerBuilderEnsurer(
   };
 }
 
-async function ensure(deps: DockerBuilderEnsurerDependencies): Promise<void> {
+async function provisionDockerBuilder(deps: DockerBuilderProvisionerDependencies): Promise<void> {
   const daemon = await deps.daemon();
   const recorded = deps.objects.dockerBuilder();
   if (recorded !== null && (await runRecordedBuilder(daemon, recorded, deps.objects))) return;
@@ -262,7 +262,7 @@ async function runRecordedBuilder(
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
-Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-ensurer.test.ts && pnpm run typecheck`
+Run: `node --test test/runtime-security/docker-access/docker-builder/docker-builder-provisioner.test.ts && pnpm run typecheck`
 Expected: PASS.
 
 - [ ] **Step 5: Commit**
@@ -270,5 +270,5 @@ Expected: PASS.
 ```bash
 pnpm run format
 git add src/runtime-security/docker-access/docker-builder test/runtime-security/docker-access/docker-builder
-git commit -m "Ensure an agent's Docker builder exists, is current, and runs"
+git commit -m "Provision an agent's Docker builder so it exists, is current, and runs"
 ```

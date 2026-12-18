@@ -70,7 +70,7 @@ For each launch with Docker access, after the Docker daemon proxy is ready:
 If step 1 fails for any reason, the launch proceeds without the buildx grant and variables and the
 reason is logged, following the rule that failed Docker access setup never refuses a launch.
 
-### Ensuring the Docker builder runs
+### Provisioning the Docker builder
 
 buildx always inspects the container before connecting, and retries the inspect while the container
 is missing or stopped. The proxy therefore acts on `GET /containers/{name}/json` when `{name}` is
@@ -80,22 +80,23 @@ the agent's Docker builder name:
    record it.
 2. If the recorded Docker builder's image differs from the pinned image, remove and recreate it.
 3. If it is not running, start it.
-4. Cancel its idle timer.
+4. Restart its idle watchdog's countdown unless an exec connection is open.
 5. Forward the inspect as usual.
 
-Concurrent ensures for one agent share one in-flight operation. The Docker builder is identified by
-its recorded ID, never by name; an agent's own container squatting on the name is simply its own
-container and the build fails harmlessly.
+Concurrent provisionings for one agent share one in-flight operation. The Docker builder is
+identified by its recorded ID, never by name; an agent's own container squatting on the name is
+simply its own container and the build fails harmlessly.
 
-If ensuring fails, the proxy answers the inspect with a 500 whose message starts with
+If provisioning fails, the proxy answers the inspect with a 500 whose message starts with
 `nono-paseo: could not prepare the agent's Docker builder:` and the reason, and logs it.
 
-### Idle stopping
+### Idle watchdog
 
-A plugin-wide Docker builder idle stopper, keyed by agent, owns the timers. A connection relayed by
-an exec into the agent's Docker builder counts as activity; while any is open the Docker builder is
-busy. When the last one closes, a timer is armed (15 minutes); when it fires, the plugin stops the
-Docker builder. The idle time is a constant with a test-only override.
+A plugin-wide Docker builder idle watchdog, keyed by agent, owns the idle countdowns. A connection
+relayed by an exec into the agent's Docker builder counts as activity; while any is open the Docker
+builder is busy. When the last one closes, the idle watchdog starts a 15-minute countdown; when it
+runs out, the plugin stops the Docker builder. The idle time is a constant with a test-only
+override.
 
 ### Lifecycle
 
@@ -103,13 +104,13 @@ Docker builder. The idle time is a constant with a test-only override.
 |---|---|
 | Launch | buildx builder definition written, image pull started; no container |
 | Inspect of the Docker builder name | Created if missing, recreated if outdated, started if stopped |
-| Last exec connection closes | Idle timer armed; stopped when it fires |
-| Paseo start (existing plugin-start clean-up) | For each live agent whose Docker builder is running, idle timer armed |
+| Last exec connection closes | Idle watchdog started; stopped when its countdown runs out |
+| Paseo start (existing plugin-start clean-up) | For each live agent whose Docker builder is running, idle watchdog started |
 | Archive, or found archived or missing at start | Removed with the agent's other Agent Docker objects; buildx directory deleted |
 
 At Paseo start no build can be in progress, because every build connection runs through a proxy in
-the Paseo daemon process. Arming the timer instead of stopping at once avoids racing a build that
-starts right after the first hook.
+the Paseo daemon process. Starting the idle watchdog instead of stopping at once avoids racing a
+build that starts right after the first hook.
 
 ### Docker request policy change
 
@@ -122,12 +123,12 @@ refusal message for them names the `nono-paseo` builder.
 1. The agent runs `docker buildx build --load`, `docker build`, or `docker compose build`; buildx
    selects the `nono-paseo` builder through `BUILDX_CONFIG` and `BUILDX_BUILDER`.
 2. `GET /containers/<Docker builder name>/json` through the agent's Docker daemon proxy triggers
-   ensuring (above).
+   provisioning (above).
 3. buildx execs `buildctl dial-stdio` into the Docker builder, an ordinary exec into an Agent Docker
    object. The build context, secrets, and local outputs travel over this stream, read and written
    by the sandboxed client.
 4. The built image arrives as `POST /images/load`.
-5. The exec connection closes; the idle timer is armed.
+5. The exec connection closes; the idle watchdog starts its countdown.
 
 Observed in a manual experiment on Docker Desktop 29.9.3 with buildx 0.38.1 and Compose 5.7.0:
 `docker buildx build --load` used `_ping`, `info`, container inspect, exec create and start, and
@@ -141,7 +142,7 @@ buildx gives up after about 20 seconds.
 | Failure | Behaviour |
 |---|---|
 | `docker buildx create` fails at launch | Launch without the buildx grant and variables; reason logged |
-| Background image pull fails | Logged; ensuring pulls again |
+| Background image pull fails | Logged; provisioning pulls again |
 | Creating or starting the Docker builder fails | Inspect answered with a 500 carrying the reason; logged |
 | Stopping an idle Docker builder fails | Logged; the next idle period retries |
 | Agent stops or removes its Docker builder | Allowed; the next inspect starts or recreates it |
@@ -151,15 +152,15 @@ buildx gives up after about 20 seconds.
 
 Unit tests:
 
-- An inspect naming the agent's Docker builder triggers ensuring, and no other request does.
-- Ensuring creates, recreates an outdated, or starts the Docker builder, and records it as an Agent
-  Docker object; concurrent ensures share one operation; failure yields the 500 reply.
+- An inspect naming the agent's Docker builder triggers provisioning, and no other request does.
+- Provisioning creates, recreates an outdated, or starts the Docker builder, and records it as an
+  Agent Docker object; concurrent provisionings share one operation; failure yields the 500 reply.
 - The created container's configuration is exactly the one above, and agent-created containers
   still cannot set `seccomp=unconfined`.
-- The idle stopper arms on the last closed exec connection, cancels on new activity, and stops
-  when the timer fires.
-- The plugin-start clean-up arms timers for running Docker builders of live agents and removes those
-  of archived or missing agents together with their buildx directories.
+- The idle watchdog starts its countdown on the last closed exec connection, cancels it on new
+  activity, and stops the Docker builder when the countdown runs out.
+- The plugin-start clean-up starts idle watchdogs for running Docker builders of live agents and
+  removes those of archived or missing agents together with their buildx directories.
 - The launch adds the buildx grant and variables, drops `DOCKER_BUILDKIT=0`, and launches without
   them when `docker buildx create` fails.
 - `image-inspect` accepts `manifests`.

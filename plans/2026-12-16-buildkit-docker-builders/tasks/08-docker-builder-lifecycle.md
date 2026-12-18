@@ -1,8 +1,8 @@
 # Task 08: Docker builder lifecycle at archive and plugin start
 
-**Objective:** Archiving an agent (or finding it archived or missing at plugin start) removes its Docker builder with its other Agent Docker objects and deletes its buildx directory; at plugin start every running Docker builder of a live agent gets an idle timer.
+**Objective:** Archiving an agent (or finding it archived or missing at plugin start) removes its Docker builder with its other Agent Docker objects and deletes its buildx directory; at plugin start the idle watchdog of every running Docker builder of a live agent is started.
 
-**Dependencies:** tasks 06 (`DockerBuilders.forget`, `armWhenRunning`), 07 (`removeBuildxDirectory`, `createDockerAccess` wiring).
+**Dependencies:** tasks 06 (`DockerBuilders.stopIdleWatchdog`, `startIdleWatchdog`), 07 (`removeBuildxDirectory`, `createDockerAccess` wiring).
 
 **Files:**
 - Modify: `src/runtime-security/docker-access/agent-docker-objects-removal.ts`
@@ -11,14 +11,14 @@
 - Test: `test/runtime-security/docker-access/docker-access.test.ts`
 
 **Interfaces:**
-- Consumes: `DockerBuilders.forget(agentId)`, `DockerBuilders.armWhenRunning(agentId, objects)`, `removeBuildxDirectory(paseoHome, agentId)`.
+- Consumes: `DockerBuilders.stopIdleWatchdog(agentId)`, `DockerBuilders.startIdleWatchdog(agentId, objects)`, `removeBuildxDirectory(paseoHome, agentId)`.
 - Produces:
-  - `AgentDockerObjectsRemovalDependencies` gains `readonly resolvePaseoHome: () => Promise<DirectoryPath>` and `readonly dockerBuilders: Pick<DockerBuilders, "forget">`. `remove(agentId)` forgets the agent's idle timer first, and once every Agent Docker object is gone deletes the agent's buildx directory before its file.
-  - `ArchivedAgentCleanUpDependencies` gains `readonly dockerBuilders: Pick<DockerBuilders, "armWhenRunning">`. For each live agent the clean-up arms its running Docker builder's idle timer.
+  - `AgentDockerObjectsRemovalDependencies` gains `readonly resolvePaseoHome: () => Promise<DirectoryPath>` and `readonly dockerBuilders: Pick<DockerBuilders, "stopIdleWatchdog">`. `remove(agentId)` stops the agent's idle watchdog first, and once every Agent Docker object is gone deletes the agent's buildx directory before its file.
+  - `ArchivedAgentCleanUpDependencies` gains `readonly dockerBuilders: Pick<DockerBuilders, "startIdleWatchdog">`. For each live agent the clean-up starts the idle watchdog of its running Docker builder.
 
 - [ ] **Step 1: Write the failing tests**
 
-In `test/runtime-security/docker-access/docker-access.test.ts` add imports `DOCKER_BUILDER_IMAGE`, `buildxDirectoryFor`, `dockerBuilderNameFor` if task 07 has not already added them, plus `stat` from `node:fs/promises`, `createAgentDockerObjectsRemoval` (from `…/docker-access/agent-docker-objects-removal.ts`) and `unixSocketPath` (from `…/docker-access/unix-socket-path.ts`), then append:
+In `test/runtime-security/docker-access/docker-access.test.ts` add imports `DOCKER_BUILDER_IMAGE`, `buildxDirectoryFor`, `dockerBuilderNameFor` if task 07 has not already added them, plus `stat` from `node:fs/promises`, then append:
 
 ```ts
 const SHORT_IDLE_ENV = { NONO_PASEO_DOCKER_BUILDER_IDLE_MS: "60" };
@@ -68,7 +68,7 @@ test("archiving an agent that never created a Docker object still deletes its bu
   });
 });
 
-test("archiving an agent keeps its buildx directory while one of its Docker objects cannot be removed", async (t) => {
+test("archiving an agent keeps its buildx directory while the daemon refuses to remove one of its volumes", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   await openOpening(access);
@@ -78,24 +78,7 @@ test("archiving an agent keeps its buildx directory while one of its Docker obje
   await stat(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1")));
 });
 
-test("removing an agent's Docker objects first forgets the idle timer of its Docker builder", async (t) => {
-  const fixture = await createFixture(t);
-  const forgotten: string[] = [];
-  const files = agentFiles(fixture);
-  const removal = createAgentDockerObjectsRemoval({
-    logger: { warn: (message) => fixture.warnings.push(message) },
-    daemonSocket: {
-      available: async () => unixSocketPath(fixture.daemon.socketPath, "Docker daemon socket"),
-    },
-    loadAgentDockerObjectsFiles: async () => files,
-    resolvePaseoHome: async () => fixture.canonicalHome,
-    dockerBuilders: { forget: (agentId) => forgotten.push(agentId) },
-  });
-  await removal.remove(agentIdFrom("agent-1"));
-  assert.deepEqual(forgotten, ["agent-1"]);
-});
-
-test("the plugin-start clean-up arms the idle stop of a live agent's running Docker builder", async (t) => {
+test("the plugin-start clean-up starts the idle watchdog of a live agent's running Docker builder", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture, {
     DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
@@ -152,11 +135,11 @@ Add to `AgentDockerObjectsRemovalDependencies`:
 ```ts
   /** Resolves the canonical Paseo home directory. */
   readonly resolvePaseoHome: () => Promise<DirectoryPath>;
-  /** Forgets an agent's Docker builder idle timer. */
-  readonly dockerBuilders: Pick<DockerBuilders, "forget">;
+  /** Stops an archived agent's Docker builder idle watchdog. */
+  readonly dockerBuilders: Pick<DockerBuilders, "stopIdleWatchdog">;
 ```
 
-At the top of `remove` (before the daemon socket check) add `deps.dockerBuilders.forget(agentId);`. Replace the final `if (…=== 0) { await files.delete(agentId); }` with:
+At the top of `remove` (before the daemon socket check) add `deps.dockerBuilders.stopIdleWatchdog(agentId);`. No test observes this call on its own: once the Docker builder is removed its record is gone and a leftover countdown sends no stop request, so task 05's watchdog tests cover the behaviour and this call only releases the agent's countdown. Replace the final `if (…=== 0) { await files.delete(agentId); }` with:
 
 ```ts
     if (objects.containers().length + objects.networks().length + objects.volumes().length === 0) {
@@ -180,9 +163,9 @@ and add inside `createAgentDockerObjectsRemoval`, before `return { remove };`:
   }
 ```
 
-Update the file's header/doc to mention the buildx directory and the idle timer.
+Update the file's header/doc to mention the buildx directory and the idle watchdog.
 
-`archived-agent-clean-up.ts`: import `type DockerBuilders`; add to dependencies `readonly dockerBuilders: Pick<DockerBuilders, "armWhenRunning">;` ("Arms the idle stop of a live agent's running Docker builder."); change the loop in `cleanUpArchivedAgents` to:
+`archived-agent-clean-up.ts`: import `type DockerBuilders`; add to dependencies `readonly dockerBuilders: Pick<DockerBuilders, "startIdleWatchdog">;` ("Starts the idle watchdog of a live agent's running Docker builder."); change the loop in `cleanUpArchivedAgents` to:
 
 ```ts
   for (const agentId of await files.agentsWithFiles()) {
@@ -190,14 +173,14 @@ Update the file's header/doc to mention the buildx directory and the idle timer.
       await deps.removal.remove(agentId);
     } else {
       // No build can be in progress at plugin start, because every build connection runs through
-      // a proxy in this process; arming instead of stopping avoids racing a build that starts
-      // right after the first hook.
-      await deps.dockerBuilders.armWhenRunning(agentId, await files.getOrCreate(agentId));
+      // a proxy in this process; starting the idle watchdog instead of stopping avoids racing a
+      // build that starts right after the first hook.
+      await deps.dockerBuilders.startIdleWatchdog(agentId, await files.getOrCreate(agentId));
     }
   }
 ```
 
-Update the header to "removes archived and missing agents' Docker objects and arms the idle stop of live agents' running Docker builders".
+Update the header to "removes archived and missing agents' Docker objects and starts the idle watchdog of live agents' running Docker builders".
 
 `docker-access.ts`: pass `resolvePaseoHome` and `dockerBuilders` to `createAgentDockerObjectsRemoval({...})` and `dockerBuilders` to `createArchivedAgentCleanUp({...})`.
 
@@ -211,5 +194,5 @@ Expected: PASS.
 ```bash
 pnpm run format
 git add src test
-git commit -m "Remove an archived agent's Docker builder and arm idle stops at plugin start"
+git commit -m "Remove an archived agent's Docker builder and start idle watchdogs at plugin start"
 ```

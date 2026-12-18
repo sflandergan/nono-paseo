@@ -1,12 +1,12 @@
 # Task 06: Docker daemon proxy prepares and watches the Docker builder
 
-**Objective:** When buildx inspects an agent's Docker builder by name, the agent's Docker daemon proxy ensures it runs (answering a 500 with the reason when that fails), and every exec stream into the Docker builder keeps it busy for the idle stopper.
+**Objective:** When buildx inspects an agent's Docker builder by name, the agent's Docker daemon proxy provisions it (answering a 500 with the reason when that fails), and every exec stream into the Docker builder keeps it busy for the idle watchdog.
 
 **Dependencies:** tasks 02, 03, 04, 05.
 
 **Files:**
 - Create: `src/runtime-security/docker-access/docker-builder/docker-builders.ts`
-- Create: `src/runtime-security/docker-access/docker-daemon-proxy/ensure-docker-builder-on-inspect.ts`
+- Create: `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-inspect.ts`
 - Modify: `src/runtime-security/docker-access/docker-daemon-proxy/docker-request-decision.ts` (`DockerProxyContext`)
 - Modify: `src/runtime-security/docker-access/docker-daemon-proxy/docker-daemon-proxy.ts` (`DockerDaemonProxyOptions`, `proxyContext`)
 - Modify: `src/runtime-security/docker-access/docker-daemon-proxy/http-request-relay.ts` (`relayHttpRequest`)
@@ -18,10 +18,10 @@
 - Test: `test/runtime-security/docker-access/docker-daemon-proxy/docker-builder-proxy.test.ts` (create)
 
 **Interfaces:**
-- Consumes: `createDockerBuilderEnsurer`, `createDockerBuilderImage`, `createDockerBuilderIdleStopper`, `dockerBuilderIdleMs`, `dockerBuilderNameFor`, `inspectDockerBuilderContainer`, `stopDockerBuilderContainer`, `AgentDockerObjects.dockerBuilder()`.
+- Consumes: `createDockerBuilderProvisioner`, `createDockerBuilderImage`, `createDockerBuilderIdleWatchdog`, `dockerBuilderIdleMs`, `dockerBuilderNameFor`, `inspectDockerBuilderContainer`, `stopDockerBuilderContainer`, `AgentDockerObjects.dockerBuilder()`.
 - Produces (used by tasks 07, 08):
-  - `interface AgentDockerBuilder { readonly name: DockerBuilderName; ensureRunning(): Promise<void>; watchExecConnection(containerId: ContainerId): (() => void) | null }` — `ensureRunning` ensures (task 04) then restarts the idle period unless a connection is open; `watchExecConnection` returns the release function when `containerId` is the recorded Docker builder, else `null`.
-  - `interface DockerBuilders { forAgent(agentId, objects): AgentDockerBuilder; pullImageInBackground(): void; armWhenRunning(agentId, objects): Promise<void>; forget(agentId): void; close(): void }`
+  - `interface AgentDockerBuilder { readonly name: DockerBuilderName; provision(): Promise<void>; watchExecConnection(containerId: ContainerId): (() => void) | null }` — `provision` provisions the Docker builder (task 04), then restarts the idle watchdog's countdown unless a connection is open; `watchExecConnection` returns the release function when `containerId` is the recorded Docker builder, else `null`.
+  - `interface DockerBuilders { forAgent(agentId, objects): AgentDockerBuilder; pullImageInBackground(): void; startIdleWatchdog(agentId, objects): Promise<void>; stopIdleWatchdog(agentId): void; close(): void }`
   - `createDockerBuilders(deps: { logger: DockerAccessLogger; daemonSocket: DockerDaemonSocket; idleMs: number }): DockerBuilders`
   - `DockerDaemonProxyOptions.dockerBuilder: AgentDockerBuilder` (required) and `DockerProxyContext.dockerBuilder`.
   - `AgentProxyRegistryDependencies.dockerBuilders: DockerBuilders`.
@@ -37,7 +37,7 @@ In `proxy-test-support.ts`:
 import {
   createDockerBuilders,
 } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builders.ts";
-import { DEFAULT_DOCKER_BUILDER_IDLE_MS } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-idle-stopper.ts";
+import { DEFAULT_DOCKER_BUILDER_IDLE_MS } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.ts";
 import {
   dockerBuilderNameFor,
   type DockerBuilderName,
@@ -164,7 +164,7 @@ function stops(daemon: FakeDockerDaemon): number {
 
 test("a Docker builder that was prepared and never connected to stops after the idle time", async (t) => {
   const { daemon, builders } = await createFixture(t);
-  await builders.forAgent(AGENT_ID, emptyObjects()).ensureRunning();
+  await builders.forAgent(AGENT_ID, emptyObjects()).provision();
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
   await eventually(() => daemon.container(BUILDER_NAME)?.running === false, "the builder to stop");
 });
@@ -173,7 +173,7 @@ test("an exec connection into the Docker builder keeps it running until the conn
   const { daemon, builders } = await createFixture(t);
   const objects = emptyObjects();
   const builder = builders.forAgent(AGENT_ID, objects);
-  await builder.ensureRunning();
+  await builder.provision();
   const id = objects.dockerBuilder();
   assert.ok(id !== null);
   const release = builder.watchExecConnection(id);
@@ -192,7 +192,7 @@ test("an exec connection into any other container is not Docker builder activity
   assert.equal(builder.watchExecConnection(other), null);
 });
 
-test("at plugin start a running Docker builder gets an idle timer and a stopped one does not", async (t) => {
+test("at plugin start a running Docker builder is stopped once idle and a stopped one gets no stop request", async (t) => {
   const { daemon, builders } = await createFixture(t);
   const runningId = parseContainerId("a".repeat(64));
   const stoppedId = parseContainerId("b".repeat(64));
@@ -203,23 +203,23 @@ test("at plugin start a running Docker builder gets an idle timer and a stopped 
   const stopped = emptyObjects(agentIdFrom("agent-stopped"));
   await running.recordDockerBuilder(runningId);
   await stopped.recordDockerBuilder(stoppedId);
-  await builders.armWhenRunning(agentIdFrom("agent-running"), running);
-  await builders.armWhenRunning(agentIdFrom("agent-stopped"), stopped);
+  await builders.startIdleWatchdog(agentIdFrom("agent-running"), running);
+  await builders.startIdleWatchdog(agentIdFrom("agent-stopped"), stopped);
   await eventually(() => daemon.container("running-builder")?.running === false, "the stop");
   assert.equal(stops(daemon), 1);
 });
 
-test("an agent without a Docker builder gets no idle timer at plugin start", async (t) => {
+test("an agent without a Docker builder gets no stop request at plugin start", async (t) => {
   const { daemon, builders } = await createFixture(t);
-  await builders.armWhenRunning(AGENT_ID, emptyObjects());
+  await builders.startIdleWatchdog(AGENT_ID, emptyObjects());
   await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 2));
   assert.equal(stops(daemon), 0);
 });
 
-test("forgetting an agent keeps its running Docker builder from being stopped", async (t) => {
+test("an archived agent's running Docker builder is not stopped once its idle watchdog is stopped", async (t) => {
   const { daemon, builders } = await createFixture(t);
-  await builders.forAgent(AGENT_ID, emptyObjects()).ensureRunning();
-  builders.forget(AGENT_ID);
+  await builders.forAgent(AGENT_ID, emptyObjects()).provision();
+  builders.stopIdleWatchdog(AGENT_ID);
   await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
@@ -238,10 +238,10 @@ test("the background pull makes the pinned image available", async (t) => {
   await eventually(() => daemon.hasImage(DOCKER_BUILDER_IMAGE), "the pull");
 });
 
-test("ensuring fails with the reason when the Docker daemon is unavailable", async (t) => {
+test("provisioning the Docker builder fails with the reason when the Docker daemon is unavailable", async (t) => {
   const { builders } = await createFixture(t, false);
   await assert.rejects(
-    builders.forAgent(AGENT_ID, emptyObjects()).ensureRunning(),
+    builders.forAgent(AGENT_ID, emptyObjects()).provision(),
     /Docker daemon is unavailable/,
   );
 });
@@ -263,7 +263,7 @@ import {
   textUntil,
 } from "./proxy-test-support.ts";
 
-/** The Docker daemon proxy's handling of an agent's Docker builder: ensuring on inspect and exec activity. */
+/** The Docker daemon proxy's handling of an agent's Docker builder: provisioning on inspect and exec activity. */
 
 function creations(daemon: { readonly received: readonly { method: string; path: string }[] }) {
   return daemon.received.filter(
@@ -363,24 +363,24 @@ import {
   inspectDockerBuilderContainer,
   stopDockerBuilderContainer,
 } from "./docker-builder-container.ts";
-import { createDockerBuilderEnsurer } from "./docker-builder-ensurer.ts";
-import { createDockerBuilderIdleStopper } from "./docker-builder-idle-stopper.ts";
+import { createDockerBuilderIdleWatchdog } from "./docker-builder-idle-watchdog.ts";
+import { createDockerBuilderProvisioner } from "./docker-builder-provisioner.ts";
 import { createDockerBuilderImage } from "./docker-builder-image.ts";
 import { dockerBuilderNameFor, type DockerBuilderName } from "./docker-builder-name.ts";
 
 /**
- * The plugin-wide Docker builders: composes the pinned image, each agent's ensuring, and the idle
- * stopper, and gives each agent's Docker daemon proxy its view of its own Docker builder.
+ * The plugin-wide Docker builders: composes the pinned image, each agent's provisioning, and the
+ * idle watchdog, and gives each agent's Docker daemon proxy its view of its own Docker builder.
  */
 
 /** One agent's Docker builder as its Docker daemon proxy sees it. */
 export interface AgentDockerBuilder {
   readonly name: DockerBuilderName;
   /**
-   * Ensures the Docker builder exists, is current, and runs, then restarts its idle period unless
-   * an exec connection is open. Rejects with the reason when it cannot.
+   * Provisions the Docker builder (it exists, is current, and runs), then restarts its idle
+   * watchdog's countdown unless an exec connection is open. Rejects with the reason when it cannot.
    */
-  ensureRunning(): Promise<void>;
+  provision(): Promise<void>;
   /**
    * Counts an exec connection into `containerId` as Docker builder activity when it is the
    * agent's recorded Docker builder; returns the function to call when the connection closes, or
@@ -396,13 +396,13 @@ export interface DockerBuilders {
   /** Starts pulling the pinned image; a failed pull is reported and otherwise ignored. */
   pullImageInBackground(): void;
   /**
-   * Arms the idle timer when the agent's recorded Docker builder is running. Never rejects: a
+   * Starts the agent's idle watchdog when its recorded Docker builder is running. Never rejects: a
    * failed check is reported.
    */
-  armWhenRunning(agentId: AgentId, objects: AgentDockerObjects): Promise<void>;
-  /** Forgets the agent: cancels its idle timer. */
-  forget(agentId: AgentId): void;
-  /** Cancels every idle timer; running Docker builders are left running. */
+  startIdleWatchdog(agentId: AgentId, objects: AgentDockerObjects): Promise<void>;
+  /** Stops the agent's idle watchdog and forgets the agent; used when it is archived. */
+  stopIdleWatchdog(agentId: AgentId): void;
+  /** Cancels every idle countdown; running Docker builders are left running. */
   close(): void;
 }
 
@@ -431,24 +431,24 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
     if (id !== null) await stopDockerBuilderContainer(await daemon(), id);
   }
 
-  const idleStopper = createDockerBuilderIdleStopper({
+  const idleWatchdog = createDockerBuilderIdleWatchdog({
     idleMs: deps.idleMs,
-    stop: stopBuilder,
+    stopDockerBuilder: stopBuilder,
     logger: deps.logger,
   });
 
   return {
     forAgent(agentId, objects) {
       objectsByAgent.set(agentId, objects);
-      const ensurer = createDockerBuilderEnsurer({ agentId, objects, daemon, image });
+      const provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
       return {
         name: dockerBuilderNameFor(agentId),
-        async ensureRunning() {
-          await ensurer.ensureRunning();
-          idleStopper.armWhenIdle(agentId);
+        async provision() {
+          await provisioner.provision();
+          idleWatchdog.start(agentId);
         },
         watchExecConnection: (containerId) =>
-          objects.dockerBuilder() === containerId ? idleStopper.connectionOpened(agentId) : null,
+          objects.dockerBuilder() === containerId ? idleWatchdog.connectionOpened(agentId) : null,
       };
     },
     pullImageInBackground() {
@@ -460,25 +460,25 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
           );
         });
     },
-    async armWhenRunning(agentId, objects) {
+    async startIdleWatchdog(agentId, objects) {
       objectsByAgent.set(agentId, objects);
       const id = objects.dockerBuilder();
       if (id === null) return;
       try {
         const state = await inspectDockerBuilderContainer(await daemon(), id);
-        if (state?.running === true) idleStopper.armWhenIdle(agentId);
+        if (state?.running === true) idleWatchdog.start(agentId);
       } catch (error) {
         deps.logger.warn(
           `nono-paseo: could not check the Docker builder of agent "${agentId}" at plugin start (${describeError(error)}); it is checked again when the agent builds`,
         );
       }
     },
-    forget(agentId) {
-      idleStopper.forget(agentId);
+    stopIdleWatchdog(agentId) {
+      idleWatchdog.stop(agentId);
       objectsByAgent.delete(agentId);
     },
     close() {
-      idleStopper.close();
+      idleWatchdog.close();
     },
   };
 }
@@ -488,7 +488,7 @@ The failed-pull test expects `pulling the Docker builder image.*status 500`; `ma
 
 - [ ] **Step 5: Wire the proxy**
 
-Create `src/runtime-security/docker-access/docker-daemon-proxy/ensure-docker-builder-on-inspect.ts`:
+Create `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-inspect.ts`:
 
 ```ts
 import { describeError } from "../../error-description.ts";
@@ -498,17 +498,18 @@ import type { DockerProxyContext } from "./docker-request-decision.ts";
 import type { ProxyErrorReply } from "./proxy-error-reply.ts";
 
 /**
- * Ensures the agent's Docker builder runs when buildx inspects it by name.
+ * Provisions the agent's Docker builder when buildx inspects it by name.
  */
 
 /**
  * buildx always inspects the Docker builder's container before connecting and retries while it
  * is missing or stopped, so the inspect is the moment to create or start it. Only a container
- * inspect naming the agent's Docker builder triggers ensuring; every other request is untouched.
+ * inspect naming the agent's Docker builder triggers provisioning; every other request is
+ * untouched.
  *
- * Returns the 500 reply when ensuring fails (also logged), otherwise `null`.
+ * Returns the 500 reply when provisioning fails (also logged), otherwise `null`.
  */
-export async function ensureDockerBuilderOnInspect(
+export async function provisionDockerBuilderOnInspect(
   matched: DockerRouteMatch,
   context: DockerProxyContext,
 ): Promise<ProxyErrorReply | null> {
@@ -516,7 +517,7 @@ export async function ensureDockerBuilderOnInspect(
   const reference: string = targetContainerReference(matched);
   if (reference !== context.dockerBuilder.name) return null;
   try {
-    await context.dockerBuilder.ensureRunning();
+    await context.dockerBuilder.provision();
     return null;
   } catch (error) {
     const message = `nono-paseo: could not prepare the agent's Docker builder: ${describeError(error)}`;
@@ -529,7 +530,7 @@ export async function ensureDockerBuilderOnInspect(
 `docker-request-decision.ts`: add `import type { AgentDockerBuilder } from "../docker-builder/docker-builders.ts";` and to `DockerProxyContext`:
 
 ```ts
-  /** The agent's Docker builder: ensured on its inspect, and busy while an exec stream into it is open. */
+  /** The agent's Docker builder: provisioned on its inspect, and busy while an exec stream into it is open. */
   readonly dockerBuilder: AgentDockerBuilder;
 ```
 
@@ -542,15 +543,17 @@ export async function ensureDockerBuilderOnInspect(
 
 and to `proxyContext`: `dockerBuilder: options.dockerBuilder,`.
 
-`http-request-relay.ts`: import `ensureDockerBuilderOnInspect` from `./ensure-docker-builder-on-inspect.ts` and, in `relayHttpRequest`, directly after the `if (isDeny(matched)) { … }` block:
+`http-request-relay.ts`: import `provisionDockerBuilderOnInspect` from `./provision-docker-builder-on-inspect.ts` and, in `relayHttpRequest`, directly after the `if (isDeny(matched)) { … }` block and before `readRequestBody` and `decideRequest`:
 
 ```ts
-  const builderFailure = await ensureDockerBuilderOnInspect(matched, context);
+  const builderFailure = await provisionDockerBuilderOnInspect(matched, context);
   if (builderFailure !== null) {
     req.resume();
     return sendErrorReply(res, builderFailure);
   }
 ```
+
+Keep this step before `decideRequest`. `decideRequest` resolves the container reference against the daemon and denies a name the daemon does not know with 404 `no such container`, so on the first build the inspect of a not yet created Docker builder would be refused before provisioning ran. Provisioning first creates and records the Docker builder, so the same request's resolution then finds a container the agent owns and forwards the inspect.
 
 `upgrade-request-relay.ts`: import `targetExecId` from `../request-policy/docker-route-path.ts`; in `joinUpgradedStreams`, after `const body = forwardedBodyText(forwarded.allowed.request);` add `watchDockerBuilderConnection(forwarded, socket, context);` and add after `joinUpgradedStreams`:
 
