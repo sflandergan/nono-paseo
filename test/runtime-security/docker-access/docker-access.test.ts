@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -366,4 +366,94 @@ test("opening an agent whose DOCKER_HOST is not a unix socket gives no Docker ac
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
   assert.equal(await openOpening(access), null);
+});
+
+const SHORT_IDLE_ENV = { NONO_PASEO_DOCKER_BUILDER_IDLE_MS: "60" };
+
+async function seedRunningDockerBuilder(
+  fixture: Fixture,
+  agentId: string,
+  character: string,
+): Promise<ContainerId> {
+  const id = parseContainerId(character.repeat(64));
+  assert.ok(id !== null);
+  fixture.daemon.addContainer(`builder-of-${agentId}`, id, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: true,
+  });
+  const objects = await loadObjects(fixture, agentId);
+  await objects.recordDockerBuilder(id);
+  return id;
+}
+
+function stopRequests(fixture: Fixture): string[] {
+  return fixture.daemon.received
+    .filter((entry) => entry.method === "POST" && entry.path.endsWith("/stop"))
+    .map((entry) => entry.path);
+}
+
+test("archiving an agent removes its Docker builder with its other containers and deletes its buildx directory", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  const builderId = await seedRunningDockerBuilder(fixture, "agent-1", "a");
+  const opening = await openOpening(access);
+  const directory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
+  assert.ok(opening?.buildx);
+  await stat(directory);
+  await archiveAgent(access, "agent-1");
+  assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
+  await assert.rejects(stat(directory), { code: "ENOENT" });
+});
+
+test("archiving an agent that never created a Docker object still deletes its buildx directory", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  await openOpening(access);
+  await archiveAgent(access, "agent-1");
+  await assert.rejects(stat(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))), {
+    code: "ENOENT",
+  });
+});
+
+test("archiving an agent keeps its buildx directory while the daemon refuses to remove one of its volumes", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  await seedDockerObjects(fixture, "agent-1");
+  await openOpening(access);
+  fixture.daemon.volumeRemoveStatus = 409;
+  await archiveAgent(access, "agent-1");
+  await stat(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1")));
+});
+
+test("the plugin-start clean-up starts the idle watchdog of a live agent's running Docker builder", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture, {
+    DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+    PATH: fixture.binDirectory,
+    ...SHORT_IDLE_ENV,
+  });
+  const builderId = await seedRunningDockerBuilder(fixture, "agent-live", "a");
+  await openAgent(access, "agent-other", hookContext({ "agent-live": "live" }));
+  await eventually(
+    () => stopRequests(fixture).includes(`/containers/${builderId}/stop`),
+    "the idle stop of the live agent's Docker builder",
+  );
+  assert.equal(fixture.daemon.container(builderId)?.running, false);
+});
+
+test("the plugin-start clean-up removes the Docker builder and buildx directory of an archived agent and does not stop it", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture, {
+    DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+    PATH: fixture.binDirectory,
+    ...SHORT_IDLE_ENV,
+  });
+  const builderId = await seedRunningDockerBuilder(fixture, "agent-archived", "b");
+  const directory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-archived"));
+  await mkdir(directory, { recursive: true });
+  await openAgent(access, "agent-other", hookContext({ "agent-archived": "archived" }));
+  await access.shutdown();
+  assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
+  await assert.rejects(stat(directory), { code: "ENOENT" });
+  assert.deepEqual(stopRequests(fixture), []);
 });

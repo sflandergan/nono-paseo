@@ -52,8 +52,9 @@ export interface DockerAccess {
    */
   openAgent(agentId: AgentId, context: PluginHookContext): Promise<DockerAccessOpening | null>;
   /**
-   * Stops the agent's proxy, then removes its Docker objects from the daemon, containers first,
-   * then networks, then volumes; the agent's file is deleted once nothing is left.
+   * Stops the agent's proxy and Docker builder idle watchdog, then removes its Docker objects from
+   * the daemon, containers first, then networks, then volumes; once nothing is left its buildx
+   * directory is deleted before its file.
    */
   archiveAgent(agentId: AgentId, context: PluginHookContext): Promise<void>;
   /**
@@ -66,10 +67,10 @@ export interface DockerAccess {
 /**
  * Creates Docker access for one plugin process.
  *
- * The first hook starts the clean-up of archived and missing agents in the background. Each
- * opening writes the agent's buildx builder definition and starts pulling the Docker builder
- * image. Shutdown stops every proxy without deleting any agent's Docker objects; only archiving
- * removes them.
+ * The first hook starts the clean-up of archived and missing agents' Docker objects and the idle
+ * watchdogs of live agents' running Docker builders in the background. Each opening writes the
+ * agent's buildx builder definition and starts pulling the Docker builder image. Shutdown stops
+ * every proxy without deleting any agent's Docker objects; only archiving removes them.
  */
 export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess {
   const env = deps.env ?? process.env;
@@ -92,11 +93,14 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     logger: deps.logger,
     daemonSocket,
     loadAgentDockerObjectsFiles,
+    resolvePaseoHome,
+    dockerBuilders,
   });
   const cleanUp = createArchivedAgentCleanUp({
     logger: deps.logger,
     loadAgentDockerObjectsFiles,
     removal,
+    dockerBuilders,
   });
   return {
     async openAgent(agentId, context) {
