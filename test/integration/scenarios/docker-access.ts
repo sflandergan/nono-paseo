@@ -62,7 +62,7 @@ async function assertDockerRunSucceeds(
   const token = uniqueName("dockerok");
   const calls = await runScriptedTurn(environment, agent, token, {
     runContainer: `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
-    printDockerEnvironment: `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s BUILDER=%s CONFIG=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT" "$BUILDX_BUILDER" "$BUILDX_CONFIG"`,
+    printDockerEnvironment: `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s BUILDER=%s CONFIG=%s DOCKER_CONFIG=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT" "$BUILDX_BUILDER" "$BUILDX_CONFIG" "$DOCKER_CONFIG"`,
   });
   assertSuccess(calls.runContainer);
   assert.ok(
@@ -76,10 +76,15 @@ async function assertDockerRunSucceeds(
     /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/,
     environmentOutput,
   );
-  assert.match(
-    environmentOutput,
-    /RYUK=true BUILDKIT= BUILDER=nono-paseo CONFIG=\/\S*nono-paseo\/docker\/agents\/[0-9a-f]{16}\/buildx/,
-    environmentOutput,
+  const buildxEnvironment =
+    /RYUK=true BUILDKIT= BUILDER=nono-paseo CONFIG=(\/\S*nono-paseo\/docker\/agents\/[0-9a-f]{16}\/buildx) DOCKER_CONFIG=(\S+)(?:\s|$)/.exec(
+      environmentOutput,
+    );
+  assert.ok(buildxEnvironment, environmentOutput);
+  assert.equal(
+    buildxEnvironment[2],
+    buildxEnvironment[1],
+    `DOCKER_CONFIG must equal the buildx directory when BUILDX_BUILDER=nono-paseo: ${environmentOutput}`,
   );
 }
 

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { isAbsolute, relative, sep } from "node:path";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
-import { asRecord, execInContainer } from "./commands.ts";
+import { asRecord, escapeRegExp, execInContainer } from "./commands.ts";
 import { GIT_COMMON_DIRECTORY, WORKTREE } from "./fixture-worktree.ts";
 import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
 import { OPENCODE_RUNTIME_DIRECTORY, type PaseoPluginAssetProbe } from "./paseo-opencode-plugin.ts";
@@ -96,8 +96,9 @@ function expandHome(path: string): string {
 /**
  * Asserts that the captured launch grants bound the linked worktree's git access: a read-only
  * grant for exactly the OpenCode runtime directory; write grants for exactly the workspace,
- * `/tmp`, and the git common directory's single read-write grant, which contains the git directory
- * under `worktrees/`; and no write grant that contains a read-only directory.
+ * `/tmp`, the git common directory's single read-write grant (which contains the git directory
+ * under `worktrees/`), and the agent's buildx directory beneath the Paseo home, in launch order;
+ * and no write grant that contains a read-only directory.
  */
 export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAssetProbe): void {
   const readOnlyDirectories = [probe.runtimeDirectory];
@@ -106,10 +107,22 @@ export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAsset
     readOnlyDirectories,
     `the launch must add a read-only grant for the OpenCode runtime directory: ${grants.command}`,
   );
+  assert.equal(
+    grants.writeGrants.length,
+    4,
+    `expected write grants for the worktree, /tmp, the git common directory, and the agent's ` +
+      `buildx directory: ${grants.command}`,
+  );
+  const [worktreeGrant, tmpGrant, gitCommonGrant, buildxGrant] = grants.writeGrants;
   assert.deepEqual(
-    grants.writeGrants,
+    [worktreeGrant, tmpGrant, gitCommonGrant],
     [WORKTREE, "/tmp", GIT_COMMON_DIRECTORY],
     `unexpected write grants: ${grants.command}`,
+  );
+  assert.match(
+    buildxGrant ?? "",
+    new RegExp(`^${escapeRegExp(PASEO_HOME)}/nono-paseo/docker/agents/[0-9a-f]{16}/buildx$`),
+    `expected the agent's buildx directory as the fourth write grant: ${grants.command}`,
   );
   for (const writeGrant of grants.writeGrants) {
     for (const readOnlyDirectory of readOnlyDirectories) {

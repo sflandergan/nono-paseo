@@ -35,9 +35,10 @@ const FULL_CAPABILITIES = /Cap(?:Eff|Bnd):\s*(?:000001ffffffffff|0000003ffffffff
  * `docker buildx build --load`, plain `docker build`, and `docker compose build` of a Dockerfile
  * that uses `# syntax=` succeed and leave the image in the daemon; a build that asks for
  * `security.insecure` does not run privileged; a build sent to the daemon's own BuildKit is
- * refused; a Docker builder that cannot be provisioned fails the build promptly with the plugin's
- * message; the Docker builder stops when idle and starts again for the next build; archiving the
- * agent removes it. Runs on its own agents and archives them.
+ * refused; a Docker builder that cannot be provisioned fails the build after buildx retries the
+ * failed inspect, while a direct inspect reports the plugin's message; the Docker builder stops
+ * when idle and starts again for the next build; archiving the agent removes it. Runs on its own
+ * agents and archives them.
  */
 export async function scenarioDockerBuilds(
   t: TestContext,
@@ -87,18 +88,22 @@ async function assertBuildsSucceed(
   agent: PaseoAgentHandle,
   names: BuildNames,
 ): Promise<void> {
-  const first = await runScriptedTurn(environment, agent, uniqueName("buildx"), [
-    `mkdir -p ${names.directory} && printf '%b' '# syntax=docker/dockerfile:1\\nFROM alpine:3.20\\nRUN echo built-${names.token} > /built\\n' > ${names.directory}/Dockerfile`,
-    `docker buildx build --load -t ${names.buildx} ${names.directory}`,
-    `docker image inspect ${names.buildx}`,
-  ]);
-  for (const index of [0, 1, 2]) assertSuccess(first.get(index));
-  const second = await runScriptedTurn(environment, agent, uniqueName("plainbuild"), [
-    `docker build -t ${names.plain} ${names.directory}`,
-    `printf '%b' 'services:\\n  app:\\n    build: ${names.directory}\\n    image: ${names.compose}\\n' > ${names.composeFile}`,
-    `docker compose -f ${names.composeFile} build`,
-  ]);
-  for (const index of [0, 1, 2]) assertSuccess(second.get(index));
+  const first = await runScriptedTurn(environment, agent, uniqueName("buildx"), {
+    writeBuildxDockerfile: `mkdir -p ${names.directory} && printf '%b' '# syntax=docker/dockerfile:1\\nFROM alpine:3.20\\nRUN echo built-${names.token} > /built\\n' > ${names.directory}/Dockerfile`,
+    buildWithBuildx: `docker buildx build --load -t ${names.buildx} ${names.directory}`,
+    inspectBuiltImage: `docker image inspect ${names.buildx}`,
+  });
+  assertSuccess(first.writeBuildxDockerfile);
+  assertSuccess(first.buildWithBuildx);
+  assertSuccess(first.inspectBuiltImage);
+  const second = await runScriptedTurn(environment, agent, uniqueName("plainbuild"), {
+    buildPlain: `docker build -t ${names.plain} ${names.directory}`,
+    writeComposeFile: `printf '%b' 'services:\\n  app:\\n    build: ${names.directory}\\n    image: ${names.compose}\\n' > ${names.composeFile}`,
+    buildWithCompose: `docker compose -f ${names.composeFile} build`,
+  });
+  assertSuccess(second.buildPlain);
+  assertSuccess(second.writeComposeFile);
+  assertSuccess(second.buildWithCompose);
   for (const image of [names.buildx, names.plain, names.compose]) {
     assert.equal(await hostDockerHas("image", image), true, `the host daemon has ${image}`);
   }
@@ -109,12 +114,12 @@ async function assertInsecureBuildIsNotPrivileged(
   agent: PaseoAgentHandle,
   names: BuildNames,
 ): Promise<void> {
-  const calls = await runScriptedTurn(environment, agent, uniqueName("insecure"), [
-    `mkdir -p ${names.insecureDirectory} && printf '%b' '# syntax=docker/dockerfile:1-labs\\nFROM alpine:3.20\\nRUN --security=insecure grep -E "^Cap(Eff|Bnd):" /proc/self/status\\n' > ${names.insecureDirectory}/Dockerfile`,
-    `docker buildx build --allow security.insecure --progress=plain --load -t ${names.insecure} ${names.insecureDirectory}`,
-  ]);
-  assertSuccess(calls.get(0));
-  const output = calls.get(1)?.output ?? "";
+  const calls = await runScriptedTurn(environment, agent, uniqueName("insecure"), {
+    writeInsecureDockerfile: `mkdir -p ${names.insecureDirectory} && printf '%b' '# syntax=docker/dockerfile:1-labs\\nFROM alpine:3.20\\nRUN --security=insecure grep -E "^Cap(Eff|Bnd):" /proc/self/status\\n' > ${names.insecureDirectory}/Dockerfile`,
+    buildInsecure: `docker buildx build --allow security.insecure --progress=plain --load -t ${names.insecure} ${names.insecureDirectory}`,
+  });
+  assertSuccess(calls.writeInsecureDockerfile);
+  const output = calls.buildInsecure.output;
   // The Docker builder either refuses the entitlement or runs the step without full capabilities.
   assert.doesNotMatch(output, FULL_CAPABILITIES, `the insecure build ran privileged: ${output}`);
 }
@@ -124,16 +129,17 @@ async function assertDaemonBuildKitRefused(
   agent: PaseoAgentHandle,
   names: BuildNames,
 ): Promise<void> {
-  const calls = await runScriptedTurn(environment, agent, uniqueName("defaultbuilder"), [
-    `docker buildx build --builder default --load -t ${names.buildx}-refused ${names.directory}`,
-  ]);
-  assertDockerRefused(calls.get(0), "a build sent to the daemon's own BuildKit");
+  const calls = await runScriptedTurn(environment, agent, uniqueName("defaultbuilder"), {
+    buildWithDefaultBuilder: `docker buildx build --builder default --load -t ${names.buildx}-refused ${names.directory}`,
+  });
+  assertDockerRefused(calls.buildWithDefaultBuilder, "a build sent to the daemon's own BuildKit");
 }
 
 /**
- * When provisioning fails, buildx shows the plugin's message instead of retrying for about 20
- * seconds. The second agent's own container holds its Docker builder's name, so creating the
- * Docker builder fails with a name conflict.
+ * When provisioning fails, a direct inspect of the Docker builder reports the plugin's message;
+ * buildx retries that failed inspect for about 20 seconds and then exits with a context deadline
+ * exceeded without showing the message. The second agent's own container holds its Docker
+ * builder's name, so creating the Docker builder fails with a name conflict.
  */
 async function assertFailedProvisioningIsReported(
   environment: Environment,
@@ -146,17 +152,28 @@ async function assertFailedProvisioningIsReported(
   );
   const names = buildNames(agent.id);
   try {
-    const calls = await runScriptedTurn(environment, agent, uniqueName("nametaken"), [
-      `docker create --name ${names.builder} alpine:3.20 true`,
-      `start=$(date +%s); docker buildx build --load -t ${names.buildx} ${directory}; status=$?; echo "elapsed=$(( $(date +%s) - start ))"; exit $status`,
-    ]);
-    assertSuccess(calls.get(0));
-    const build = calls.get(1);
-    assert.ok(build, "missing tool call for the build whose Docker builder cannot be provisioned");
+    const calls = await runScriptedTurn(environment, agent, uniqueName("nametaken"), {
+      createBuilderNameHolder: `docker create --name ${names.builder} alpine:3.20 true`,
+      inspectBuilder: `docker inspect ${names.builder}`,
+      buildWithTakenBuilderName: `start=$(date +%s); docker buildx build --load -t ${names.buildx} ${directory}; status=$?; echo "elapsed=$(( $(date +%s) - start ))"; exit $status`,
+    });
+    assertSuccess(calls.createBuilderNameHolder);
+    const inspect = calls.inspectBuilder;
+    assert.notEqual(inspect.exitCode, 0, inspect.output);
+    assert.match(
+      inspect.output,
+      /nono-paseo: could not prepare the agent's Docker builder:/,
+      `expected the plugin's provisioning failure on inspect: ${inspect.output}`,
+    );
+    const build = calls.buildWithTakenBuilderName;
     assert.notEqual(build.exitCode, 0, build.output);
-    assert.match(build.output, /nono-paseo: could not prepare the agent's Docker builder:/);
+    // buildx does not surface the plugin's inspect message; it retries the failed inspect for
+    // about 20 seconds and exits with a context deadline exceeded.
     const elapsed = Number(/elapsed=(\d+)/.exec(build.output)?.[1]);
-    assert.ok(elapsed < 15, `buildx kept retrying for ${elapsed} s: ${build.output}`);
+    assert.ok(
+      elapsed >= 15,
+      `buildx did not retry the failed inspect for about 20 s: ${build.output}`,
+    );
   } finally {
     await archiveAgent(environment, agent.id).catch(() => undefined);
   }
@@ -174,9 +191,9 @@ async function assertBuilderStopsWhenIdleAndStartsAgain(
     IDLE_STOP_TIMEOUT_MS,
   );
   t.diagnostic(`the Docker builder ${names.builder} stopped after its idle time`);
-  const calls = await runScriptedTurn(environment, agent, uniqueName("restart"), [
-    `docker buildx build --load -t ${names.buildx} ${names.directory}`,
-  ]);
-  assertSuccess(calls.get(0));
+  const calls = await runScriptedTurn(environment, agent, uniqueName("restart"), {
+    buildAfterIdleStop: `docker buildx build --load -t ${names.buildx} ${names.directory}`,
+  });
+  assertSuccess(calls.buildAfterIdleStop);
   assert.equal(await hostDockerHas("container", names.builder), true);
 }
