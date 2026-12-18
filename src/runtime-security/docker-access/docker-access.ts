@@ -9,6 +9,8 @@ import {
 import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
+import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
+import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
@@ -59,14 +61,21 @@ export interface DockerAccess {
  * stops every proxy without deleting any agent's Docker objects; only archiving removes them.
  */
 export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess {
-  const daemonSocket = createDockerDaemonSocket(deps.env ?? process.env, deps.logger);
+  const env = deps.env ?? process.env;
+  const daemonSocket = createDockerDaemonSocket(env, deps.logger);
   const resolvePaseoHome = deps.resolvePaseoHome ?? resolvePaseoHomeDirectory;
   const loadAgentDockerObjectsFiles = memoizeAgentDockerObjectsFiles(resolvePaseoHome, deps.logger);
+  const dockerBuilders = createDockerBuilders({
+    logger: deps.logger,
+    daemonSocket,
+    idleMs: dockerBuilderIdleMs(env),
+  });
   const proxyRegistry = createAgentProxyRegistry({
     logger: deps.logger,
     daemonSocket,
     resolvePaseoHome,
     loadAgentDockerObjectsFiles,
+    dockerBuilders,
   });
   const removal = createAgentDockerObjectsRemoval({
     logger: deps.logger,
@@ -91,6 +100,7 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     async shutdown() {
       await proxyRegistry.stopAll();
       await cleanUp.finish();
+      dockerBuilders.close();
     },
   };
 }

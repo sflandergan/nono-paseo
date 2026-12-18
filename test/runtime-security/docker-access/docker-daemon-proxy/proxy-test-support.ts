@@ -6,7 +6,7 @@ import { connect, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
-import { agentIdFrom } from "../../../../src/runtime-security/agent-id.ts";
+import { agentIdFrom, type AgentId } from "../../../../src/runtime-security/agent-id.ts";
 import { agentDockerObjectsFiles } from "../../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
 import { agentPathKeyFor } from "../../../../src/runtime-security/docker-access/agent-path-key.ts";
@@ -14,6 +14,15 @@ import {
   createDockerDaemonClient,
   type DockerDaemonClient,
 } from "../../../../src/runtime-security/docker-access/docker-daemon-client.ts";
+import {
+  createDockerBuilders,
+  type AgentDockerBuilder,
+} from "../../../../src/runtime-security/docker-access/docker-builder/docker-builders.ts";
+import { DEFAULT_DOCKER_BUILDER_IDLE_MS } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.ts";
+import {
+  dockerBuilderNameFor,
+  type DockerBuilderName,
+} from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-name.ts";
 import {
   startDockerDaemonProxy,
   type DockerDaemonProxy,
@@ -46,6 +55,7 @@ export interface ProxyFixture {
   readonly proxy: DockerDaemonProxy;
   readonly resources: AgentDockerObjects;
   readonly warnings: string[];
+  readonly builderName: DockerBuilderName;
 }
 
 export interface ProxyReply {
@@ -71,7 +81,10 @@ export function proxySocketPathIn(directory: string): UnixSocketPath {
   return unixSocketPath(join(directory, "proxy", "agent.sock"), "Docker daemon proxy socket");
 }
 
-export async function startFixture(t: TestContext): Promise<ProxyFixture> {
+export async function startFixture(
+  t: TestContext,
+  options: { readonly idleMs?: number } = {},
+): Promise<ProxyFixture> {
   const directory = await temporaryDirectory(t, "docker-proxy-");
   const daemon = await startFakeDockerDaemon(directory);
   daemon.addContainer("other-db", OTHER_CONTAINER_ID);
@@ -80,17 +93,51 @@ export async function startFixture(t: TestContext): Promise<ProxyFixture> {
     agentIdFrom("agent-1"),
   );
   const warnings: string[] = [];
+  const logger = { warn: (message: string) => warnings.push(message) };
+  const dockerBuilders = createDockerBuilders({
+    logger,
+    daemonSocket: {
+      available: async () => unixSocketPath(daemon.socketPath, "Docker daemon socket"),
+    },
+    idleMs: options.idleMs ?? DEFAULT_DOCKER_BUILDER_IDLE_MS,
+  });
   const proxy = await startDockerDaemonProxy({
     socketPath: proxySocketPathIn(directory),
     daemon: daemonClientFor(daemon),
     objects: resources,
-    logger: { warn: (message) => warnings.push(message) },
+    dockerBuilder: dockerBuilders.forAgent(agentIdFrom("agent-1"), resources),
+    logger,
   });
   t.after(async () => {
+    dockerBuilders.close();
     await proxy.close();
     await daemon.close();
   });
-  return { daemon, proxy, resources, warnings };
+  return {
+    daemon,
+    proxy,
+    resources,
+    warnings,
+    builderName: dockerBuilderNameFor(agentIdFrom("agent-1")),
+  };
+}
+
+/** A Docker builder that provisions nothing and watches no connections, for proxy tests of other behavior. */
+export function inertDockerBuilderFor(agentId: AgentId): AgentDockerBuilder {
+  return {
+    name: dockerBuilderNameFor(agentId),
+    provision: async () => {},
+    watchExecConnection: () => null,
+  };
+}
+
+/** Polls `check` every 10 ms until it returns true; rejects with `label` after `ms`. */
+export async function eventually(check: () => boolean, label: string, ms = 3_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  }
 }
 
 export function send(

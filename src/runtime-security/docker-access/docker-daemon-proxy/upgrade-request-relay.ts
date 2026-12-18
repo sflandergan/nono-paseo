@@ -3,6 +3,7 @@ import type { Duplex } from "node:stream";
 import { describeError } from "../../error-description.ts";
 import { readBody } from "../docker-daemon-client.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
+import { targetExecId } from "../request-policy/docker-route-path.ts";
 import {
   matchDockerRoute,
   MAX_STRICT_JSON_BODY_BYTES,
@@ -161,6 +162,7 @@ function joinUpgradedStreams(
   context: DockerProxyContext,
 ): void {
   const body = forwardedBodyText(forwarded.allowed.request);
+  watchDockerBuilderConnection(forwarded, socket, context);
   let daemonRequest: ClientRequest | null = null;
   let daemonSocket: Duplex | null = null;
   socket.on("close", () => {
@@ -184,6 +186,23 @@ function joinUpgradedStreams(
   });
   daemonRequest.on("error", (error) => failUpgrade(socket, context, error));
   daemonRequest.end(body ?? undefined);
+}
+
+/**
+ * An exec stream into the agent's Docker builder is build activity: the Docker builder counts as
+ * busy until the client's connection closes.
+ */
+function watchDockerBuilderConnection(
+  forwarded: ForwardedDockerRequest,
+  socket: Duplex,
+  context: DockerProxyContext,
+): void {
+  const routeMatch = forwarded.request.routeMatch;
+  if (routeMatch.policy.route.name !== "exec-start") return;
+  const exec = forwarded.resolved.execInstance(targetExecId(routeMatch));
+  const release =
+    exec === null ? null : context.dockerBuilder.watchExecConnection(exec.containerId);
+  if (release !== null) socket.once("close", release);
 }
 
 function acceptUpgradedStream(

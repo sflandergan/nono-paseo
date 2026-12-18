@@ -1,0 +1,130 @@
+import type { AgentId } from "../../agent-id.ts";
+import { describeError } from "../../error-description.ts";
+import type { AgentDockerObjects } from "../agent-docker-objects.ts";
+import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import { createDockerDaemonClient, type DockerDaemonClient } from "../docker-daemon-client.ts";
+import type { DockerDaemonSocket } from "../docker-daemon-socket.ts";
+import type { ContainerId } from "../docker-object-id.ts";
+import {
+  inspectDockerBuilderContainer,
+  stopDockerBuilderContainer,
+} from "./docker-builder-container.ts";
+import { createDockerBuilderIdleWatchdog } from "./docker-builder-idle-watchdog.ts";
+import { createDockerBuilderProvisioner } from "./docker-builder-provisioner.ts";
+import { createDockerBuilderImage } from "./docker-builder-image.ts";
+import { dockerBuilderNameFor, type DockerBuilderName } from "./docker-builder-name.ts";
+
+/**
+ * The plugin-wide Docker builders: composes the pinned image, each agent's provisioning, and the
+ * idle watchdog, and gives each agent's Docker daemon proxy its view of its own Docker builder.
+ */
+
+/** One agent's Docker builder as its Docker daemon proxy sees it. */
+export interface AgentDockerBuilder {
+  readonly name: DockerBuilderName;
+  /**
+   * Provisions the Docker builder (it exists, is current, and runs), then restarts its idle
+   * watchdog's countdown unless an exec connection is open. Rejects with the reason when it cannot.
+   */
+  provision(): Promise<void>;
+  /**
+   * Counts an exec connection into `containerId` as Docker builder activity when it is the
+   * agent's recorded Docker builder; returns the function to call when the connection closes, or
+   * `null` for any other container.
+   */
+  watchExecConnection(containerId: ContainerId): (() => void) | null;
+}
+
+/** The Docker builders of every agent in one plugin process. */
+export interface DockerBuilders {
+  /** Returns the agent's Docker builder, bound to the agent's Docker objects. */
+  forAgent(agentId: AgentId, objects: AgentDockerObjects): AgentDockerBuilder;
+  /** Starts pulling the pinned image; a failed pull is reported and otherwise ignored. */
+  pullImageInBackground(): void;
+  /**
+   * Starts the agent's idle watchdog when its recorded Docker builder is running. Never rejects: a
+   * failed check is reported.
+   */
+  startIdleWatchdog(agentId: AgentId, objects: AgentDockerObjects): Promise<void>;
+  /** Stops the agent's idle watchdog and forgets the agent; used when it is archived. */
+  stopIdleWatchdog(agentId: AgentId): void;
+  /** Cancels every idle countdown; running Docker builders are left running. */
+  close(): void;
+}
+
+/** What the Docker builders need from the plugin process. */
+export interface DockerBuildersDependencies {
+  readonly logger: DockerAccessLogger;
+  /** The host's Docker daemon socket check. */
+  readonly daemonSocket: DockerDaemonSocket;
+  /** How long a Docker builder may have no exec connection before it is stopped. */
+  readonly idleMs: number;
+}
+
+/** Creates the Docker builders of one plugin process. */
+export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBuilders {
+  const image = createDockerBuilderImage();
+  const objectsByAgent = new Map<AgentId, AgentDockerObjects>();
+
+  async function daemon(): Promise<DockerDaemonClient> {
+    const socket = await deps.daemonSocket.available();
+    if (socket === null) throw new Error("the Docker daemon is unavailable");
+    return createDockerDaemonClient(socket);
+  }
+
+  async function stopBuilder(agentId: AgentId): Promise<void> {
+    const id = objectsByAgent.get(agentId)?.dockerBuilder() ?? null;
+    if (id !== null) await stopDockerBuilderContainer(await daemon(), id);
+  }
+
+  const idleWatchdog = createDockerBuilderIdleWatchdog({
+    idleMs: deps.idleMs,
+    stopDockerBuilder: stopBuilder,
+    logger: deps.logger,
+  });
+
+  return {
+    forAgent(agentId, objects) {
+      objectsByAgent.set(agentId, objects);
+      const provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
+      return {
+        name: dockerBuilderNameFor(agentId),
+        async provision() {
+          await provisioner.provision();
+          idleWatchdog.start(agentId);
+        },
+        watchExecConnection: (containerId) =>
+          objects.dockerBuilder() === containerId ? idleWatchdog.connectionOpened(agentId) : null,
+      };
+    },
+    pullImageInBackground() {
+      void daemon()
+        .then((client) => image.ensurePresent(client))
+        .catch((error: unknown) => {
+          deps.logger.warn(
+            `nono-paseo: pulling the Docker builder image failed (${describeError(error)}); it is pulled again when a build needs it`,
+          );
+        });
+    },
+    async startIdleWatchdog(agentId, objects) {
+      objectsByAgent.set(agentId, objects);
+      const id = objects.dockerBuilder();
+      if (id === null) return;
+      try {
+        const state = await inspectDockerBuilderContainer(await daemon(), id);
+        if (state?.running === true) idleWatchdog.start(agentId);
+      } catch (error) {
+        deps.logger.warn(
+          `nono-paseo: could not check the Docker builder of agent "${agentId}" at plugin start (${describeError(error)}); it is checked again when the agent builds`,
+        );
+      }
+    },
+    stopIdleWatchdog(agentId) {
+      idleWatchdog.stop(agentId);
+      objectsByAgent.delete(agentId);
+    },
+    close() {
+      idleWatchdog.close();
+    },
+  };
+}
