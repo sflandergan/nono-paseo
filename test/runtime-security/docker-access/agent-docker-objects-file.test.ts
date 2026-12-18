@@ -283,3 +283,41 @@ test("the listing skips an unreadable file and reports it", async () => {
     await fixture.cleanup();
   }
 });
+
+test("an agent's Docker builder is remembered after a restart", async () => {
+  const fixture = await createFileFixture();
+  try {
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
+    await objects.recordDockerBuilder(CONTAINER_ID);
+    const reloaded = await filesOf(fixture).getOrCreate(AGENT_ID);
+    assert.equal(reloaded.dockerBuilder(), CONTAINER_ID);
+    assert.deepEqual(reloaded.containers(), [CONTAINER_ID]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a file saved before Docker builders existed loads with no Docker builder", async () => {
+  const fixture = await createFileFixture();
+  try {
+    await mkdir(fixture.directory, { recursive: true });
+    const stored = {
+      agentId: "agent-1",
+      containers: [CONTAINER_ID],
+      networks: [],
+      volumes: [],
+      anonymousVolumeCount: 0,
+    };
+    await writeFile(
+      join(fixture.directory, `${AGENT_PATH_KEY}.json`),
+      JSON.stringify(stored),
+      "utf8",
+    );
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
+    assert.equal(objects.dockerBuilder(), null);
+    assert.deepEqual(objects.containers(), [CONTAINER_ID]);
+    assert.deepEqual(fixture.warnings, []);
+  } finally {
+    await fixture.cleanup();
+  }
+});

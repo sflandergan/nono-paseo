@@ -57,6 +57,7 @@ function createAggregate(overrides: Partial<AgentDockerObjectsState> = {}): Aggr
       networks: [],
       volumes: [],
       anonymousVolumeCount: 0,
+      dockerBuilder: null,
       ...overrides,
     },
     async (state) => {
@@ -146,4 +147,33 @@ test("a snapshot does not change when the agent's objects change afterwards", as
   assert.deepEqual([...snapshot.volumes], [VOLUME_NAME]);
   assert.deepEqual(objects.containers(), [CONTAINER_ID, OTHER_CONTAINER_ID]);
   assert.deepEqual(objects.networks(), []);
+});
+
+test("a recorded Docker builder is one of the agent's containers and is saved with its state", async () => {
+  const { objects, saves } = createAggregate();
+  await objects.recordDockerBuilder(CONTAINER_ID);
+  assert.equal(objects.dockerBuilder(), CONTAINER_ID);
+  assert.equal(objects.hasContainer(CONTAINER_ID), true);
+  assert.equal(saves.at(-1)?.dockerBuilder, CONTAINER_ID);
+  assert.deepEqual(saves.at(-1)?.containers, [CONTAINER_ID]);
+});
+
+test("removing the Docker builder's container forgets it as the Docker builder", async () => {
+  const { objects, saves } = createAggregate();
+  await objects.recordDockerBuilder(CONTAINER_ID);
+  await objects.remove({ kind: "container", id: CONTAINER_ID });
+  assert.equal(objects.dockerBuilder(), null);
+  assert.equal(saves.at(-1)?.dockerBuilder, null);
+});
+
+test("removing another container keeps the Docker builder", async () => {
+  const { objects } = createAggregate({ containers: [OTHER_CONTAINER_ID] });
+  await objects.recordDockerBuilder(CONTAINER_ID);
+  await objects.remove({ kind: "container", id: OTHER_CONTAINER_ID });
+  assert.equal(objects.dockerBuilder(), CONTAINER_ID);
+});
+
+test("a saved Docker builder that is not among the saved containers is ignored", () => {
+  const { objects } = createAggregate({ dockerBuilder: CONTAINER_ID, containers: [] });
+  assert.equal(objects.dockerBuilder(), null);
 });
