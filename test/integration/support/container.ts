@@ -99,6 +99,8 @@ function configureContainer(
       PASEO_LISTEN: `0.0.0.0:${DAEMON_PORT}`,
       PASEO_RELAY_ENABLED: "false",
       PASEO_WEB_UI_ENABLED: "false",
+      // A short idle time lets the suite observe the Docker builder stopping and starting again.
+      NONO_PASEO_DOCKER_BUILDER_IDLE_MS: "20000",
     })
     .withCommand([
       "bash",

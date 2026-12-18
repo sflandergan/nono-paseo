@@ -18,6 +18,13 @@ the artifact into a disposable daemon, requires the exact plugin to reach `runni
 in the listing, and drives a real sandboxed OpenCode turn against that daemon. Keep plugin
 reload/status, real turns, and daemon cleanup on that disposable daemon.
 
+The integration image carries the Docker CLI with its buildx and compose plugins, and the daemon
+runs with `NONO_PASEO_DOCKER_BUILDER_IDLE_MS=20000` (a test-only override of the Docker builder's
+15-minute idle time) so the suite can watch an idle Docker builder stop and start again. The
+BuildKit scenario pulls `moby/buildkit` and the `docker/dockerfile` frontend, so it also needs
+outbound network, and the Docker builder (rootless, `seccomp=unconfined`) must be able to start on
+the host daemon.
+
 A gate passes only when its commands run and pass. An unavailable command, install, Docker, kernel
 enforcement, or artifact is reported as unavailable or failed with the exact command and exit code;
 it is never a skip or a substitute run.
