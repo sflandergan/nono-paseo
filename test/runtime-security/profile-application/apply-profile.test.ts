@@ -627,6 +627,7 @@ test("a supplied buildx builder definition adds its read-write grant and variabl
     assert.deepEqual(result.env, {
       DOCKER_HOST: `unix://${socketPath}`,
       TESTCONTAINERS_RYUK_DISABLED: "true",
+      DOCKER_CONFIG: buildxDirectory,
       BUILDX_CONFIG: buildxDirectory,
       BUILDX_BUILDER: "nono-paseo",
     });

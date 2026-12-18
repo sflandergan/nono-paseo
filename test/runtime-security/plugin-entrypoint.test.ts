@@ -224,6 +224,7 @@ test("a launch of a supported provider gains the Docker socket grant, the buildx
   assert.deepEqual(result.env, {
     DOCKER_HOST: `unix://${socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
+    DOCKER_CONFIG: buildxDirectory,
     BUILDX_CONFIG: buildxDirectory,
     BUILDX_BUILDER: "nono-paseo",
   });

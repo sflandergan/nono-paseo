@@ -17,8 +17,8 @@ export interface ApplyProfileOptions {
   /**
    * The agent's Docker access for this launch; omitted or `null` without it. Its socket adds a
    * connect-only grant and `DOCKER_HOST`. Its buildx builder definition adds a read-write grant for
-   * its directory plus `BUILDX_CONFIG` and `BUILDX_BUILDER`; without one the launch keeps
-   * `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
+   * its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`; without one the
+   * launch keeps `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
    */
   readonly docker?: DockerAccessOpening | null;
 }
@@ -36,10 +36,10 @@ export interface ApplyProfileOptions {
  * directory, or an unavailable nono prerequisite rejects the opening. When Docker access is
  * supplied for this agent, the launch also gains a connect-only grant for its daemon proxy socket
  * and the matching `DOCKER_HOST` environment; its buildx builder definition adds a read-write
- * grant for its directory plus `BUILDX_CONFIG` and `BUILDX_BUILDER`, while without one the launch
- * keeps `DOCKER_BUILDKIT=0` so builds use the legacy builder. Without Docker access, the launch is
- * the same as a profile-only opening. Other providers, and every unrelated request field, pass
- * through unchanged.
+ * grant for its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`, while
+ * without one the launch keeps `DOCKER_BUILDKIT=0` so builds use the legacy builder. Without
+ * Docker access, the launch is the same as a profile-only opening. Other providers, and every
+ * unrelated request field, pass through unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
@@ -132,9 +132,15 @@ function dockerEnvironmentFor(
     DOCKER_HOST: `unix://${docker.socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
     // Without a buildx builder definition BuildKit has nowhere to run, so builds stay on the
-    // legacy builder the Docker daemon proxy still supports.
+    // legacy builder the Docker daemon proxy still supports. The sandbox has no writable
+    // `$HOME/.docker`, so Docker's client configuration lives in the per-agent buildx directory
+    // the launch already grants read-write.
     ...(docker.buildx === null
       ? { DOCKER_BUILDKIT: "0" }
-      : { BUILDX_CONFIG: docker.buildx.directory, BUILDX_BUILDER: docker.buildx.builderName }),
+      : {
+          DOCKER_CONFIG: docker.buildx.directory,
+          BUILDX_CONFIG: docker.buildx.directory,
+          BUILDX_BUILDER: docker.buildx.builderName,
+        }),
   };
 }
