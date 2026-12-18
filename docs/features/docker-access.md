@@ -16,6 +16,12 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
 - Operations are restricted to the agent's Docker objects (containers, networks, and volumes
   created through its proxy; an exec instance belongs to whoever owns its container), which persist
   across openings and are removed on archive.
+- Image builds use BuildKit through the agent's own Docker builder: a rootless `moby/buildkit`
+  container the plugin creates on the agent's behalf, which is one of the agent's Docker objects.
+  buildx reaches it with a per-agent buildx configuration (`DOCKER_CONFIG`, `BUILDX_CONFIG`,
+  `BUILDX_BUILDER=nono-paseo`) and an exec into that container; the daemon's own BuildKit
+  (`/grpc`, `/session`) stays refused. The Docker builder is created and started when buildx
+  inspects it, stopped after 15 minutes without an exec connection, and removed on archive.
 - When no usable daemon socket exists the launch proceeds without Docker access.
 
 Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
@@ -38,6 +44,11 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 - `src/runtime-security/docker-access/agent-docker-objects-file.ts` — saves each agent's Docker
   objects under `<PASEO_HOME>/nono-paseo/docker/agents/` so they survive openings and plugin
   restarts.
+- `src/runtime-security/docker-access/docker-builder/` — the Docker builder: its name and pinned
+  image, container configuration and daemon calls, provisioning it, the idle watchdog, the
+  plugin-wide `DockerBuilders`, and the per-agent buildx builder definition written at launch.
+- `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-inspect.ts` —
+  the proxy step that provisions the Docker builder when buildx inspects it.
 
 ## Non-obvious Decisions
 
@@ -45,8 +56,22 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   a per-agent Docker daemon proxy instead of granting the raw socket: on macOS the sandbox already
   cannot reach the daemon socket, and on Linux the remaining raw-socket gap predates the feature
   and is out of scope.
-- Only the legacy builder is supported; BuildKit (`/session`, `/grpc`) is refused (#20), and there
-  is no per-project enablement switch (#19).
+- [ADR 0004](../adr/0004-buildkit-through-per-agent-docker-builders.md) — BuildKit runs in a
+  per-agent rootless Docker builder instead of through the daemon's `/grpc` and `/session`, which
+  stay refused. The Docker builder runs with `seccomp=unconfined` (rootless BuildKit needs a user
+  namespace) and nothing else widened; only the plugin sets that option, and agents still cannot
+  request it. The legacy `POST /build` route is unchanged. There is no per-project enablement
+  switch (#19).
+- A failed `docker buildx create` at launch is logged and the launch keeps `DOCKER_BUILDKIT=0`
+  without the buildx grant, so builds fall back to the legacy builder.
+- Provisioning happens on the container inspect that buildx always makes before it connects; a
+  failure answers that inspect with a 500 starting
+  `nono-paseo: could not prepare the agent's Docker builder:` (visible on a direct inspect and in
+  the plugin log), while buildx itself retries the failed inspect and then fails with a deadline
+  error.
+- The Docker builder's idle time is 15 minutes; `NONO_PASEO_DOCKER_BUILDER_IDLE_MS` overrides it for
+  the integration suite only. Clean Paseo shutdown does not stop Docker builders; at the next
+  plugin start the idle watchdog of each running one of a live agent is started.
 - Anonymous volumes become generated agent volumes (`nono-paseo-<hash>-anon-<n>`) instead of being
   refused or left untracked, so archive cleanup finds them.
 - The proxy advertises at most the reviewed Docker API version (1.56) and only the legacy builder;
