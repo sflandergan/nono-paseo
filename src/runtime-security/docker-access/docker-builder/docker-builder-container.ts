@@ -1,0 +1,114 @@
+import type { AgentId } from "../../agent-id.ts";
+import type { DockerDaemonAnswer, DockerDaemonClient } from "../docker-daemon-client.ts";
+import { daemonFailure } from "../docker-daemon-failure.ts";
+import { parseContainerId, type ContainerId } from "../docker-object-id.ts";
+import { OWNER_LABEL } from "../request-policy/owner-label.ts";
+import { isJsonObject } from "../strict-json.ts";
+import { DOCKER_BUILDER_IMAGE } from "./docker-builder-image.ts";
+import { dockerBuilderNameFor } from "./docker-builder-name.ts";
+
+/**
+ * The Docker builder's container: its reviewed configuration and the daemon calls that create,
+ * inspect, start, stop, and remove it on the agent's behalf.
+ */
+
+/** What provisioning needs to know about a Docker builder container. */
+export interface DockerBuilderContainerState {
+  /** The image reference the container was created from. */
+  readonly image: string;
+  readonly running: boolean;
+}
+
+/**
+ * The container create body of an agent's Docker builder: rootless BuildKit without its process
+ * sandbox, `seccomp=unconfined` as the only widened option (rootless BuildKit needs a user
+ * namespace, which Docker's default seccomp profile blocks), and nothing else added — no
+ * capabilities, host mounts, devices, restart policy, or non-default network. Only the plugin
+ * sends this; the Docker request policy still refuses `seccomp=unconfined` from agents.
+ */
+export function dockerBuilderContainerBody(agentId: AgentId): Readonly<Record<string, unknown>> {
+  return {
+    Image: DOCKER_BUILDER_IMAGE,
+    Cmd: ["--oci-worker-no-process-sandbox"],
+    Labels: { [OWNER_LABEL]: agentId },
+    HostConfig: { SecurityOpt: ["seccomp=unconfined"] },
+  };
+}
+
+/** Creates the agent's Docker builder container, stopped, and returns its ID. */
+export async function createDockerBuilderContainer(
+  daemon: DockerDaemonClient,
+  agentId: AgentId,
+): Promise<ContainerId> {
+  const name = encodeURIComponent(dockerBuilderNameFor(agentId));
+  const answer = await daemon.requestJson(
+    "POST",
+    `/containers/create?name=${name}`,
+    JSON.stringify(dockerBuilderContainerBody(agentId)),
+  );
+  const id =
+    answer.reachable && answer.status === 201 && isJsonObject(answer.json)
+      ? parseContainerId(answer.json["Id"])
+      : null;
+  if (id === null) throw daemonFailure("creating the Docker builder container", answer);
+  return id;
+}
+
+/** Reads the container's image and running state; `null` when the daemon has no such container. */
+export async function inspectDockerBuilderContainer(
+  daemon: DockerDaemonClient,
+  id: ContainerId,
+): Promise<DockerBuilderContainerState | null> {
+  const answer = await daemon.requestJson("GET", `/containers/${id}/json`);
+  if (answer.reachable && answer.status === 404) return null;
+  const state = answer.reachable && answer.status === 200 ? readState(answer.json) : null;
+  if (state === null) throw daemonFailure("inspecting the Docker builder container", answer);
+  return state;
+}
+
+/** Starts the container; one that already runs is not an error. */
+export async function startDockerBuilderContainer(
+  daemon: DockerDaemonClient,
+  id: ContainerId,
+): Promise<void> {
+  const answer = await daemon.requestJson("POST", `/containers/${id}/start`);
+  if (!isOneOf(answer, [204, 304])) {
+    throw daemonFailure("starting the Docker builder container", answer);
+  }
+}
+
+/** Stops the container; one that is stopped or gone is not an error. */
+export async function stopDockerBuilderContainer(
+  daemon: DockerDaemonClient,
+  id: ContainerId,
+): Promise<void> {
+  const answer = await daemon.requestJson("POST", `/containers/${id}/stop`);
+  if (!isOneOf(answer, [204, 304, 404])) {
+    throw daemonFailure("stopping the Docker builder container", answer);
+  }
+}
+
+/** Force-removes the container and its anonymous volumes; one that is already gone is not an error. */
+export async function removeDockerBuilderContainer(
+  daemon: DockerDaemonClient,
+  id: ContainerId,
+): Promise<void> {
+  const answer = await daemon.requestJson("DELETE", `/containers/${id}?force=1&v=1`);
+  if (!isOneOf(answer, [204, 404])) {
+    throw daemonFailure("removing the Docker builder container", answer);
+  }
+}
+
+function readState(json: unknown): DockerBuilderContainerState | null {
+  if (!isJsonObject(json)) return null;
+  const config = json["Config"];
+  const state = json["State"];
+  if (!isJsonObject(config) || !isJsonObject(state)) return null;
+  const image = config["Image"];
+  const running = state["Running"];
+  return typeof image === "string" && typeof running === "boolean" ? { image, running } : null;
+}
+
+function isOneOf(answer: DockerDaemonAnswer, statuses: readonly number[]): boolean {
+  return answer.reachable && statuses.includes(answer.status);
+}

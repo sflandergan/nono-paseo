@@ -23,6 +23,14 @@ export interface ForwardedRequest {
   readonly body: string;
 }
 
+/** A fake container as tests observe it. */
+export interface FakeContainerView {
+  readonly id: string;
+  readonly name: string;
+  readonly image: string;
+  readonly running: boolean;
+}
+
 /**
  * An in-process stand-in for the Docker daemon on a unix socket. Name lookups and pings arrive on
  * unversioned paths and are not listed in `forwarded`; requests the proxy forwards carry `/vX.Y`.
@@ -66,7 +74,23 @@ export interface FakeDockerDaemon {
   volumeListPaddingBytes: number;
   /** Makes an unversioned lookup at `path` answer `status` with `body` instead of its usual reply. */
   failLookup(path: string, status: number, body: unknown): void;
-  addContainer(name: string, id: string): void;
+  /** Adds a container; it runs unless `running` is false, and its image defaults to `alpine`. */
+  addContainer(
+    name: string,
+    id: string,
+    options?: { readonly image?: string; readonly running?: boolean },
+  ): void;
+  /** The container with this name or ID, or `undefined`. */
+  container(reference: string): FakeContainerView | undefined;
+  /** Makes the daemon answer image lookups for `reference` with 200. */
+  addImage(reference: string): void;
+  hasImage(reference: string): boolean;
+  /** References pulled through `POST /images/create`, as `repository@digest` or `repository:tag`. */
+  readonly pulls: string[];
+  /** The status a pull answers with; anything but 200 pulls nothing. */
+  pullStatus: number;
+  /** The status a container start answers with. */
+  startStatus: number;
   hasContainer(id: string): boolean;
   /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
   addVolume(name: string): void;
@@ -76,6 +100,8 @@ export interface FakeDockerDaemon {
 interface FakeContainer {
   readonly id: string;
   readonly name: string;
+  image: string;
+  running: boolean;
 }
 
 interface FakeExec {
@@ -89,6 +115,8 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const containers = new Map<string, FakeContainer>();
   const execs = new Map<string, FakeExec>();
   const volumes = new Set<string>();
+  const images = new Set<string>();
+  const pulls: string[] = [];
   const failedLookups = new Map<string, { readonly status: number; readonly body: unknown }>();
   const upgraded = new Set<Duplex>();
   let closedUpgrades = 0;
@@ -97,7 +125,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const heldExecLookups: Array<() => void> = [];
   const server = createServer((req, res) => {
     void readText(req).then((body) =>
-      answer(daemon, containers, execs, volumes, failedLookups, req, res, body, () => {
+      answer(daemon, containers, execs, volumes, images, failedLookups, req, res, body, () => {
         closedHeldWaits += 1;
       }),
     );
@@ -131,10 +159,24 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     failLookup: (path, status, body) => {
       failedLookups.set(path, { status, body });
     },
-    addContainer: (name, id) => {
-      containers.set(name, { id, name });
-      containers.set(id, { id, name });
+    pulls,
+    pullStatus: 200,
+    startStatus: 204,
+    addContainer: (name, id, options = {}) => {
+      const container: FakeContainer = {
+        id,
+        name,
+        image: options.image ?? "alpine",
+        running: options.running ?? true,
+      };
+      containers.set(name, container);
+      containers.set(id, container);
     },
+    container: (reference) => containers.get(reference),
+    addImage: (reference) => {
+      images.add(reference);
+    },
+    hasImage: (reference) => images.has(reference),
     hasContainer: (id) => containers.has(id),
     addVolume: (name) => {
       volumes.add(name);
@@ -184,6 +226,7 @@ function answer(
   containers: Map<string, FakeContainer>,
   execs: Map<string, FakeExec>,
   volumes: Set<string>,
+  images: Set<string>,
   failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
   res: ServerResponse,
@@ -210,6 +253,15 @@ function answer(
   if (failedLookup !== undefined) return reply(res, failedLookup.status, failedLookup.body);
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));
+  const imageInspect = req.method === "GET" ? /^\/images\/(.+)\/json$/.exec(path) : null;
+  if (imageInspect !== null) {
+    return images.has(decodeURIComponent(imageInspect[1]))
+      ? reply(res, 200, { Id: `sha256:${"a".repeat(64)}` })
+      : reply(res, 404, { message: "No such image" });
+  }
+  if (req.method === "POST" && path === "/images/create") {
+    return pullImage(daemon, images, url, res);
+  }
   switch (
     `${req.method} ${first}${reference === "" ? "" : "/:ref"}${action === "" ? "" : `/${action}`}`
   ) {
@@ -225,13 +277,22 @@ function answer(
     case "GET containers/:ref": // GET /containers/json lists all containers
       return reply(res, 200, [...new Set(containers.values())].map(listRow));
     case "POST containers/:ref": // POST /containers/create
-      return createContainer(daemon, url, res);
+      return createContainer(daemon, containers, url, res, body);
     case "GET containers/:ref/json":
       return container === undefined
         ? reply(res, 404, { message: "No such container" })
-        : reply(res, 200, { Id: container.id, Name: `/${container.name}` });
+        : reply(res, 200, {
+            Id: container.id,
+            Name: `/${container.name}`,
+            Config: { Image: container.image },
+            State: { Running: container.running },
+          });
     case "DELETE containers/:ref":
       return removeContainer(containers, container, res);
+    case "POST containers/:ref/start":
+      return startContainer(daemon, container, res);
+    case "POST containers/:ref/stop":
+      return stopContainer(container, res);
     case "POST containers/:ref/exec":
       return createExec(execs, container, res);
     case "GET exec/:ref/json": {
@@ -293,13 +354,62 @@ function holdContainerWait(
   daemon.heldWaits.push(() => res.end(JSON.stringify({ StatusCode: 0 })));
 }
 
-function createContainer(daemon: FakeDockerDaemon, url: URL, res: ServerResponse): void {
+function createContainer(
+  daemon: FakeDockerDaemon,
+  containers: Map<string, FakeContainer>,
+  url: URL,
+  res: ServerResponse,
+  body: string,
+): void {
   if (daemon.createStatus !== 201)
     return reply(res, daemon.createStatus, { message: "create failed" });
+  const name = url.searchParams.get("name");
+  if (name !== null && containers.has(name)) {
+    return reply(res, 409, {
+      message: `Conflict. The container name "/${name}" is already in use`,
+    });
+  }
   const id = randomBytes(32).toString("hex");
-  daemon.addContainer(url.searchParams.get("name") ?? id.slice(0, 12), id);
+  const image = requestBody(body)["Image"];
+  daemon.addContainer(name ?? id.slice(0, 12), id, {
+    image: typeof image === "string" ? image : "alpine",
+    running: false,
+  });
   if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
   reply(res, 201, { Id: id, Warnings: [] });
+}
+
+function pullImage(
+  daemon: FakeDockerDaemon,
+  images: Set<string>,
+  url: URL,
+  res: ServerResponse,
+): void {
+  if (daemon.pullStatus !== 200) return reply(res, daemon.pullStatus, { message: "pull failed" });
+  const fromImage = url.searchParams.get("fromImage") ?? "";
+  const tag = url.searchParams.get("tag") ?? "latest";
+  const reference = tag.startsWith("sha256:") ? `${fromImage}@${tag}` : `${fromImage}:${tag}`;
+  daemon.pulls.push(reference);
+  images.add(reference);
+  reply(res, 200, '{"status":"Pull complete"}');
+}
+
+function startContainer(
+  daemon: FakeDockerDaemon,
+  container: FakeContainer | undefined,
+  res: ServerResponse,
+): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  if (daemon.startStatus !== 204)
+    return reply(res, daemon.startStatus, { message: "start failed" });
+  container.running = true;
+  reply(res, 204, "");
+}
+
+function stopContainer(container: FakeContainer | undefined, res: ServerResponse): void {
+  if (container === undefined) return reply(res, 404, { message: "No such container" });
+  container.running = false;
+  reply(res, 204, "");
 }
 
 function replyCreateOverride(
