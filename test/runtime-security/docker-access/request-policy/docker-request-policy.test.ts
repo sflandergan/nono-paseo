@@ -93,6 +93,22 @@ test("[pipeline] a path matched at another method is denied for sandboxed agents
   });
 });
 
+test("a buildx request for a session with the daemon's own BuildKit is refused with a message that names the nono-paseo builder", () => {
+  assertDenies(decide({ method: "POST", path: "/v1.56/session" }, [fakePolicy()]), {
+    status: "forbidden",
+    reason:
+      'POST /session is not allowed for sandboxed agents; BuildKit builds run in the agent\'s own Docker builder, so build with the "nono-paseo" builder (docker buildx build --builder nono-paseo)',
+  });
+});
+
+test("a buildx gRPC request to the daemon's own BuildKit is refused with a message that names the nono-paseo builder", () => {
+  assertDenies(decide({ method: "POST", path: "/grpc" }, [fakePolicy()]), {
+    status: "forbidden",
+    reason:
+      'POST /grpc is not allowed for sandboxed agents; BuildKit builds run in the agent\'s own Docker builder, so build with the "nono-paseo" builder (docker buildx build --builder nono-paseo)',
+  });
+});
+
 test("[pipeline] a request at a newer API version than the Reviewed Docker API version is denied", () => {
   assertDenies(decide({ path: "/v1.57/_ping" }, [fakePolicy()]), {
     status: "forbidden",
