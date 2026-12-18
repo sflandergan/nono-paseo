@@ -6,6 +6,7 @@ import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
+import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
@@ -210,7 +211,7 @@ function assertUnrelatedFieldsPreserved(
 test("an agent whose provider is not OpenCode opens unmodified", async () => {
   const request = createRequest({ provider: "claude-code" });
   const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
-    dockerDaemonProxySocket: null,
+    docker: null,
   });
 
   assert.deepEqual(result, request);
@@ -219,7 +220,7 @@ test("an agent whose provider is not OpenCode opens unmodified", async () => {
 test("a provider id that only resembles opencode opens unmodified", async () => {
   const request = createRequest({ provider: "opencode-custom" });
   const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
-    dockerDaemonProxySocket: null,
+    docker: null,
   });
 
   assert.deepEqual(result, request);
@@ -231,7 +232,7 @@ test("a missing Paseo home prevents an OpenCode launch", async () => {
     await withPluginEnvironment({ PATH: fixture.binDirectory, PASEO_HOME: undefined }, async () => {
       await assert.rejects(
         applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
-          dockerDaemonProxySocket: null,
+          docker: null,
         }),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -256,7 +257,7 @@ test("an invalid Paseo home prevents an OpenCode launch", async () => {
       async () => {
         await assert.rejects(
           applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
-            dockerDaemonProxySocket: null,
+            docker: null,
           }),
           (error: unknown) => {
             assert.ok(error instanceof Error);
@@ -289,7 +290,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
           metadata: { PASEO_HOME: agentPaseoHome },
         }),
         createContext({ failOnWorkspaceAccess: true }),
-        { dockerDaemonProxySocket: null },
+        { docker: null },
       ),
     );
 
@@ -320,7 +321,7 @@ test("an OpenCode launch gets the profile for every opening reason and purpose",
           });
 
           const result = await applyProfile(request, createContext({ directory: workspace }), {
-            dockerDaemonProxySocket: null,
+            docker: null,
           });
 
           assert.ok(result.wrap, `${reason}/${purpose} should receive a launch wrap`);
@@ -347,7 +348,7 @@ test("an agent attached to a local workspace scopes the profile to the workspace
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: requested }),
         createContext({ directory: workspace }),
-        { dockerDaemonProxySocket: null },
+        { docker: null },
       ),
     );
 
@@ -374,7 +375,7 @@ test("an agent attached to a worktree workspace uses the worktree rather than th
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: worktree }),
         createContext({ directory: worktree }),
-        { dockerDaemonProxySocket: null },
+        { docker: null },
       ),
     );
 
@@ -398,7 +399,7 @@ test("an OpenCode agent without a workspace scopes the profile to its requested 
       applyProfile(
         createRequest({ workspaceId: null, cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { dockerDaemonProxySocket: null },
+        { docker: null },
       ),
     );
 
@@ -418,7 +419,7 @@ test("a missing requested directory prevents an OpenCode launch", async () => {
         applyProfile(
           createRequest({ workspaceId: null, cwd: join(fixture.root, "missing") }),
           createContext(),
-          { dockerDaemonProxySocket: null },
+          { docker: null },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -441,7 +442,7 @@ test("unavailable workspace data prevents an OpenCode launch", async () => {
         applyProfile(
           createRequest({ workspaceId: "workspace-1", cwd: fixture.root }),
           createContext({ directory: null }),
-          { dockerDaemonProxySocket: null },
+          { docker: null },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -469,7 +470,7 @@ test("an agent directory outside its workspace prevents launch", async () => {
         applyProfile(
           createRequest({ workspaceId: "workspace-1", cwd: outside }),
           createContext({ directory: workspace }),
-          { dockerDaemonProxySocket: null },
+          { docker: null },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -496,7 +497,7 @@ test("a different wrap set by an earlier hook prevents an OpenCode launch", asyn
 
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(request, createContext(), { dockerDaemonProxySocket: null }),
+        applyProfile(request, createContext(), { docker: null }),
         (error: unknown) => {
           assert.ok(error instanceof Error);
           assert.match(error.message, /different launch arguments/i);
@@ -519,11 +520,11 @@ test("re-applying the profile to an already-wrapped OpenCode request keeps the s
 
     await withFixtureEnvironment(fixture, async () => {
       const first = await applyProfile(createRequest({ cwd: requested }), createContext(), {
-        dockerDaemonProxySocket: null,
+        docker: null,
       });
       assert.ok(first.wrap);
 
-      const second = await applyProfile(first, createContext(), { dockerDaemonProxySocket: null });
+      const second = await applyProfile(first, createContext(), { docker: null });
 
       assert.deepEqual(second.wrap, first.wrap);
     });
@@ -553,7 +554,7 @@ test("applying the profile preserves unrelated launch settings", async () => {
 
     const result = await withFixtureEnvironment(fixture, () =>
       applyProfile(request, createContext({ directory: workspace }), {
-        dockerDaemonProxySocket: null,
+        docker: null,
       }),
     );
 
@@ -579,7 +580,7 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
       applyProfile(
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { dockerDaemonProxySocket: socketPath },
+        { docker: { socketPath, buildx: null } },
       ),
     );
 
@@ -595,6 +596,45 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
   }
 });
 
+test("a supplied buildx builder definition adds its read-write grant and variables and no legacy-builder switch", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    await mkdir(requested, { recursive: true });
+    const buildxPath = join(fixture.root, "buildx");
+    await mkdir(buildxPath);
+    const buildxDirectory = await resolveDirectoryPath(buildxPath, "buildx directory");
+    const socketPath = unixSocketPath(
+      join("/tmp", "nono-paseo", "agent.sock"),
+      "Docker daemon proxy socket",
+    );
+
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(
+        createRequest({ cwd: requested }),
+        createContext({ failOnWorkspaceAccess: true }),
+        {
+          docker: {
+            socketPath,
+            buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
+          },
+        },
+      ),
+    );
+
+    assert.ok(result.wrap);
+    assert.ok(allowedDirectories(result.wrap).includes(buildxDirectory));
+    assert.deepEqual(result.env, {
+      DOCKER_HOST: `unix://${socketPath}`,
+      TESTCONTAINERS_RYUK_DISABLED: "true",
+      BUILDX_CONFIG: buildxDirectory,
+      BUILDX_BUILDER: "nono-paseo",
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("a linked worktree workspace launches with write access to its git common directory", async () => {
   const fixture = await createLaunchFixture();
   try {
@@ -604,7 +644,7 @@ test("a linked worktree workspace launches with write access to its git common d
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: worktree.scopePath }),
         createContext({ directory: worktree.scopePath }),
-        { dockerDaemonProxySocket: null },
+        { docker: null },
       ),
     );
 
@@ -630,7 +670,7 @@ test("a malformed git file launches without git grants", async () => {
       applyProfile(
         createRequest({ workspaceId: null, cwd: worktree.scopePath }),
         createContext({ failOnWorkspaceAccess: true }),
-        { dockerDaemonProxySocket: null },
+        { docker: null },
       ),
     );
 

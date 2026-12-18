@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -12,10 +12,14 @@ import {
 } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
 import { dockerDaemonProxySocketPath } from "../../../src/runtime-security/docker-access/agent-proxy-registry.ts";
+import type { DockerAccessOpening } from "../../../src/runtime-security/docker-access/docker-access-opening.ts";
 import {
   createDockerAccess,
   type DockerAccess,
 } from "../../../src/runtime-security/docker-access/docker-access.ts";
+import { buildxDirectoryFor } from "../../../src/runtime-security/docker-access/docker-builder/buildx-builder-definition.ts";
+import { DOCKER_BUILDER_IMAGE } from "../../../src/runtime-security/docker-access/docker-builder/docker-builder-image.ts";
+import { dockerBuilderNameFor } from "../../../src/runtime-security/docker-access/docker-builder/docker-builder-name.ts";
 import {
   parseContainerId,
   parseNetworkId,
@@ -31,13 +35,24 @@ import {
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
+import { eventually } from "./docker-daemon-proxy/proxy-test-support.ts";
 
 type AgentState = "live" | "archived" | "missing" | "unreachable";
+
+const RECORDING_DOCKER = `#!/bin/sh
+printf '%s\\n' "$@" > "$BUILDX_CONFIG/arguments"
+printf '%s' "$DOCKER_HOST" > "$BUILDX_CONFIG/docker-host"
+`;
+
+async function installDocker(binDirectory: string, script: string): Promise<void> {
+  await writeFile(join(binDirectory, "docker"), script, { mode: 0o755 });
+}
 
 interface Fixture {
   readonly paseoHome: string;
   readonly canonicalHome: DirectoryPath;
   readonly workspace: string;
+  readonly binDirectory: string;
   readonly daemon: FakeDockerDaemon;
   readonly warnings: string[];
 }
@@ -56,12 +71,16 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   await mkdir(paseoHome);
   const workspace = join(root, "workspace");
   await mkdir(workspace);
+  const binDirectory = join(root, "bin");
+  await mkdir(binDirectory);
+  await installDocker(binDirectory, RECORDING_DOCKER);
   const daemon = await startFakeDockerDaemon(root);
   t.after(() => daemon.close());
   return {
     paseoHome,
     canonicalHome: await resolveDirectoryPath(paseoHome, "Paseo home directory"),
     workspace,
+    binDirectory,
     daemon,
     warnings: [],
   };
@@ -71,7 +90,7 @@ function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv)
   const access = createDockerAccess({
     logger: { warn: (message) => fixture.warnings.push(message) },
     resolvePaseoHome: async () => fixture.canonicalHome,
-    env: env ?? { DOCKER_HOST: `unix://${fixture.daemon.socketPath}` },
+    env: env ?? { DOCKER_HOST: `unix://${fixture.daemon.socketPath}`, PATH: fixture.binDirectory },
   });
   t.after(() => access.shutdown());
   return access;
@@ -95,11 +114,19 @@ function hookContext(agents: Readonly<Record<string, AgentState>> = {}): PluginH
   };
 }
 
-function openAgent(
+async function openAgent(
   access: DockerAccess,
   agentId = "agent-1",
   context = hookContext(),
 ): Promise<string | null> {
+  return (await openOpening(access, agentId, context))?.socketPath ?? null;
+}
+
+function openOpening(
+  access: DockerAccess,
+  agentId = "agent-1",
+  context = hookContext(),
+): Promise<DockerAccessOpening | null> {
   return access.openAgent(agentIdFrom(agentId), context);
 }
 
@@ -292,4 +319,51 @@ test("an agent Paseo cannot report on keeps its Docker objects during the clean-
   await access.shutdown();
   assert.deepEqual(removals(fixture), []);
   assert.ok(fixture.warnings.some((message) => message.includes('"agent-1"')));
+});
+
+test("opening an agent writes its buildx builder definition against the real daemon socket", async (t) => {
+  const fixture = await createFixture(t);
+  const opening = await openOpening(createAccess(t, fixture));
+  const directory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
+  assert.deepEqual(opening?.buildx, { directory, builderName: "nono-paseo" });
+  assert.match(
+    await readFile(join(directory, "arguments"), "utf8"),
+    new RegExp(`docker-container://${dockerBuilderNameFor(agentIdFrom("agent-1"))}\\n$`),
+  );
+  assert.equal(
+    await readFile(join(directory, "docker-host"), "utf8"),
+    `unix://${await realpath(fixture.daemon.socketPath)}`,
+  );
+});
+
+test("opening an agent starts pulling the Docker builder image in the background", async (t) => {
+  const fixture = await createFixture(t);
+  await openOpening(createAccess(t, fixture));
+  await eventually(() => fixture.daemon.hasImage(DOCKER_BUILDER_IMAGE), "the image pull");
+});
+
+test("a failing docker buildx create opens the agent without a buildx definition and reports why", async (t) => {
+  const fixture = await createFixture(t);
+  await installDocker(
+    fixture.binDirectory,
+    "#!/bin/sh\necho 'buildx is not installed' >&2\nexit 1\n",
+  );
+  const opening = await openOpening(createAccess(t, fixture));
+  assert.equal(opening?.buildx, null);
+  assert.ok(opening?.socketPath);
+  assert.equal(await pingStatus(opening.socketPath), 200);
+  assert.ok(
+    fixture.warnings.some(
+      (message) =>
+        message.includes('buildx builder definition for agent "agent-1"') &&
+        message.includes("buildx is not installed"),
+    ),
+  );
+  assert.equal(fixture.daemon.pulls.length, 0);
+});
+
+test("opening an agent whose DOCKER_HOST is not a unix socket gives no Docker access", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
+  assert.equal(await openOpening(access), null);
 });

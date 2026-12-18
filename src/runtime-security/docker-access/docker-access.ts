@@ -1,5 +1,7 @@
 import type { PluginHookContext } from "@getpaseo/plugin/server";
+import { realpath } from "node:fs/promises";
 import type { AgentId } from "../agent-id.ts";
+import { describeError } from "../error-description.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import {
@@ -10,14 +12,19 @@ import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
 import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
-import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
+import {
+  writeBuildxBuilderDefinition,
+  type BuildxBuilderDefinition,
+} from "./docker-builder/buildx-builder-definition.ts";
+import { createDockerBuilders, type DockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
-import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
-import type { UnixSocketPath } from "./unix-socket-path.ts";
+import type { DockerAccessOpening } from "./docker-access-opening.ts";
+import { createDockerDaemonSocket, type DockerDaemonSocket } from "./docker-daemon-socket.ts";
+import { unixSocketPath } from "./unix-socket-path.ts";
 
 /**
- * The Docker access lifecycle for one plugin process: composes the daemon socket, proxy registry,
- * archived-object removal, and plugin-start clean-up.
+ * The Docker access lifecycle for one plugin process: composes the daemon socket, buildx builder
+ * definitions, Docker builders, proxy registry, archived-object removal, and plugin-start clean-up.
  */
 
 /** What Docker access needs from the plugin process. */
@@ -38,10 +45,12 @@ export interface DockerAccessDependencies {
  */
 export interface DockerAccess {
   /**
-   * Starts or reuses the agent's Docker daemon proxy and returns its socket path; `null` when
-   * Docker access is unavailable, with the reason reported once per process. Never throws.
+   * Starts or reuses the agent's Docker daemon proxy, writes its buildx builder definition, and
+   * starts pulling the Docker builder image; `null` when Docker access is unavailable, with the
+   * reason reported once per process. A failed buildx builder definition is reported and leaves
+   * `buildx` null. Never throws.
    */
-  openAgent(agentId: AgentId, context: PluginHookContext): Promise<UnixSocketPath | null>;
+  openAgent(agentId: AgentId, context: PluginHookContext): Promise<DockerAccessOpening | null>;
   /**
    * Stops the agent's proxy, then removes its Docker objects from the daemon, containers first,
    * then networks, then volumes; the agent's file is deleted once nothing is left.
@@ -57,8 +66,10 @@ export interface DockerAccess {
 /**
  * Creates Docker access for one plugin process.
  *
- * The first hook starts the clean-up of archived and missing agents in the background. Shutdown
- * stops every proxy without deleting any agent's Docker objects; only archiving removes them.
+ * The first hook starts the clean-up of archived and missing agents in the background. Each
+ * opening writes the agent's buildx builder definition and starts pulling the Docker builder
+ * image. Shutdown stops every proxy without deleting any agent's Docker objects; only archiving
+ * removes them.
  */
 export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess {
   const env = deps.env ?? process.env;
@@ -90,7 +101,16 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
   return {
     async openAgent(agentId, context) {
       cleanUp.start(context);
-      return (await proxyRegistry.open(agentId))?.socketPath ?? null;
+      const proxy = await proxyRegistry.open(agentId);
+      if (proxy === null) return null;
+      const buildx = await writeBuildxDefinition(agentId, {
+        logger: deps.logger,
+        env,
+        daemonSocket,
+        resolvePaseoHome,
+        dockerBuilders,
+      });
+      return { socketPath: proxy.socketPath, buildx };
     },
     async archiveAgent(agentId, context) {
       cleanUp.start(context);
@@ -103,6 +123,43 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       dockerBuilders.close();
     },
   };
+}
+
+interface BuildxDefinitionDependencies {
+  readonly logger: DockerAccessLogger;
+  readonly env: NodeJS.ProcessEnv;
+  readonly daemonSocket: DockerDaemonSocket;
+  readonly resolvePaseoHome: () => Promise<DirectoryPath>;
+  readonly dockerBuilders: DockerBuilders;
+}
+
+/**
+ * Writes the agent's buildx builder definition and, when that works, starts pulling the Docker
+ * builder image. A failure is reported and returns `null`: a failed Docker access setup never
+ * refuses a launch.
+ */
+async function writeBuildxDefinition(
+  agentId: AgentId,
+  deps: BuildxDefinitionDependencies,
+): Promise<BuildxBuilderDefinition | null> {
+  try {
+    const availableSocket = await deps.daemonSocket.available();
+    if (availableSocket === null) return null;
+    const daemonSocket = unixSocketPath(await realpath(availableSocket), "Docker daemon socket");
+    const definition = await writeBuildxBuilderDefinition({
+      paseoHome: await deps.resolvePaseoHome(),
+      agentId,
+      daemonSocket,
+      env: deps.env,
+    });
+    deps.dockerBuilders.pullImageInBackground();
+    return definition;
+  } catch (error) {
+    deps.logger.warn(
+      `nono-paseo: the buildx builder definition for agent "${agentId}" could not be written (${describeError(error)}); opening with the legacy builder only`,
+    );
+    return null;
+  }
 }
 
 /**

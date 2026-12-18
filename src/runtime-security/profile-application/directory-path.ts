@@ -24,6 +24,7 @@ export type DirectoryRole =
   | "workspace directory"
   | "Paseo home directory"
   | "OpenCode runtime directory"
+  | "buildx directory"
   | "git directory"
   | "git common directory";
 
