@@ -81,7 +81,11 @@ test("at plugin start a running Docker builder is stopped once idle", async (t) 
   const { daemon, builders } = await createFixture(t);
   const runningId = parseContainerId("a".repeat(64));
   assert.ok(runningId !== null);
-  daemon.addContainer("running-builder", runningId, { image: DOCKER_BUILDER_IMAGE, running: true });
+  daemon.addContainer("running-builder", runningId, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: true,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+  });
   const running = emptyObjects(agentIdFrom("agent-running"));
   await running.recordDockerBuilder(runningId);
   await builders.startIdleWatchdog(agentIdFrom("agent-running"), running);
@@ -96,6 +100,7 @@ test("at plugin start a stopped Docker builder gets no stop request", async (t) 
   daemon.addContainer("stopped-builder", stoppedId, {
     image: DOCKER_BUILDER_IMAGE,
     running: false,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
   });
   const stopped = emptyObjects(agentIdFrom("agent-stopped"));
   await stopped.recordDockerBuilder(stoppedId);

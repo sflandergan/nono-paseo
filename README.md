@@ -170,7 +170,8 @@ Streaming and held responses (`docker logs`, `docker events`, `docker wait`, and
 are relayed as they arrive rather than buffered.
 
 Each agent's Docker builder is a rootless `moby/buildkit` container (pinned by digest, started with
-`seccomp=unconfined` and nothing else widened) that the plugin creates on the agent's first build,
+`seccomp=unconfined` and `apparmor=unconfined` and nothing else widened) that the plugin creates on
+the agent's first build,
 stops after 15 minutes without a build, and removes when the agent is archived. It is one of the
 agent's Docker objects, so builds cannot reach another agent's builds or the daemon's own BuildKit.
 

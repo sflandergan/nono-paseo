@@ -6,6 +6,7 @@ import {
   createDockerBuilderContainer,
   findDockerBuilderContainerByName,
   inspectDockerBuilderContainer,
+  isDockerBuilderSecurityOpt,
   removeDockerBuilderContainer,
   startDockerBuilderContainer,
 } from "./docker-builder-container.ts";
@@ -79,8 +80,9 @@ async function provisionDockerBuilder(deps: DockerBuilderProvisionerDependencies
 }
 
 /**
- * Starts the recorded Docker builder when it is current and stopped. Returns false after it
- * forgets a builder that is missing or created from another image, removing the latter.
+ * Starts the recorded Docker builder when it is current (pinned image and widened security
+ * options) and stopped. Returns false after it forgets a builder that is missing or stale,
+ * removing the latter.
  */
 async function runRecordedBuilder(
   daemon: DockerDaemonClient,
@@ -88,7 +90,7 @@ async function runRecordedBuilder(
   objects: AgentDockerObjects,
 ): Promise<boolean> {
   const state = await inspectDockerBuilderContainer(daemon, id);
-  if (state?.image === DOCKER_BUILDER_IMAGE) {
+  if (state?.image === DOCKER_BUILDER_IMAGE && isDockerBuilderSecurityOpt(state.securityOpt)) {
     if (!state.running) await startDockerBuilderContainer(daemon, id);
     return true;
   }

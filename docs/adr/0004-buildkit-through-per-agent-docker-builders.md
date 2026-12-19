@@ -20,19 +20,21 @@ Docker objects, and buildx reaches it with the `remote` driver over `docker-cont
 is, through an exec into a container the agent owns. A build step that escapes BuildKit lands in an
 unprivileged container, not in the daemon.
 
-Rootless BuildKit needs a user namespace, which Docker's default seccomp profile blocks, so the
-builder runs with `seccomp=unconfined` and nothing else widened: non-root, no added capabilities,
-no host mounts, its own network namespace. Only the plugin sets that option; agents still cannot
-request it for their own containers. Builders are per agent rather than shared, because
+Rootless BuildKit needs a user namespace, which Docker's default seccomp profile blocks and which
+Ubuntu's AppArmor user-namespace restriction (`kernel.apparmor_restrict_unprivileged_userns`, on by
+default since 24.04) also denies under Docker's default AppArmor profile, so the builder runs with
+`seccomp=unconfined` and `apparmor=unconfined` and nothing else widened: non-root, no added
+capabilities, no host mounts, its own network namespace. Only the plugin sets those options;
+agents still cannot request them for their own containers. Builders are per agent rather than shared, because
 `--oci-worker-no-process-sandbox` lets a build step interfere with others in the same builder and
 a shared builder would need an exec exception for a container the agent does not own.
 
 ## Consequences
 
-- A malicious build step can reach kernel interfaces that the default seccomp profile hides, such
-  as user namespaces, mounts, and nf_tables. Escaping the builder then requires a kernel exploit
-  against the Docker host or VM kernel. A custom seccomp profile could narrow this later but must
-  allow user namespaces anyway.
+- A malicious build step can reach kernel interfaces that the default seccomp and AppArmor
+  profiles hide, such as user namespaces, mounts, and nf_tables. Escaping the builder then requires
+  a kernel exploit against the Docker host or VM kernel. A custom seccomp profile could narrow
+  this later but must allow user namespaces anyway.
 - Each agent's build cache is separate and starts cold; built images are copied into the daemon
   through `POST /images/load`.
 - A launch with a buildx builder definition points `DOCKER_CONFIG` at the per-agent buildx

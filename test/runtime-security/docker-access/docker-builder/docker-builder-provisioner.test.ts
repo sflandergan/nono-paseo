@@ -84,7 +84,11 @@ test("the first build of an agent pulls the pinned image, then creates, records,
 test("a stopped recorded Docker builder is started again and no second one is created", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
-  daemon.addContainer(BUILDER_NAME, id, { image: DOCKER_BUILDER_IMAGE, running: false });
+  daemon.addContainer(BUILDER_NAME, id, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: false,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+  });
   await objects.recordDockerBuilder(id);
   await provision();
   assert.equal(creations(daemon), 0);
@@ -94,7 +98,11 @@ test("a stopped recorded Docker builder is started again and no second one is cr
 test("a recorded Docker builder that is running is left alone", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
-  daemon.addContainer(BUILDER_NAME, id, { image: DOCKER_BUILDER_IMAGE, running: true });
+  daemon.addContainer(BUILDER_NAME, id, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: true,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+  });
   await objects.recordDockerBuilder(id);
   await provision();
   assert.equal(creations(daemon), 0);
@@ -111,6 +119,24 @@ test("a recorded Docker builder created from an older image is replaced by one f
   assert.equal(objects.hasContainer(old), false);
   assert.equal(daemon.container(BUILDER_NAME)?.image, DOCKER_BUILDER_IMAGE);
   assert.equal(objects.dockerBuilder(), daemon.container(BUILDER_NAME)?.id);
+});
+
+test("a recorded Docker builder created without apparmor unconfined is replaced by one with both unconfined options", async (t) => {
+  const { daemon, objects, provision } = await createFixture(t);
+  const old = containerIdOf("b");
+  daemon.addContainer(BUILDER_NAME, old, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: true,
+    securityOpt: ["seccomp=unconfined"],
+  });
+  await objects.recordDockerBuilder(old);
+  await provision();
+  assert.equal(daemon.container(old), undefined);
+  assert.equal(objects.hasContainer(old), false);
+  const builder = daemon.container(BUILDER_NAME);
+  assert.deepEqual(builder?.securityOpt, ["seccomp=unconfined", "apparmor=unconfined"]);
+  assert.equal(builder?.running, true);
+  assert.equal(objects.dockerBuilder(), builder?.id);
 });
 
 test("a recorded Docker builder the daemon no longer has is created again", async (t) => {
@@ -145,7 +171,7 @@ test("an unrecorded Docker builder holding its name is adopted, recorded, and st
     image: DOCKER_BUILDER_IMAGE,
     running: false,
     labels: { [OWNER_LABEL]: AGENT_ID },
-    securityOpt: ["seccomp=unconfined"],
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
   });
   await provision();
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
@@ -159,9 +185,10 @@ test("an unrecorded Docker builder holding its name is adopted, recorded, and st
  * and force-removes it on archive. The Docker request policy leaves the create `name` parameter
  * unrestricted, so an agent can create its own container under its Docker builder's name first.
  * The agent's container carries its owner label (the proxy adds it) and can use the pinned image,
- * but it cannot carry `seccomp=unconfined` because the policy refuses that option from agents. So
- * `findDockerBuilderContainerByName` accepts only a container with the agent's owner label, the
- * pinned image, and exactly `seccomp=unconfined`. Provisioning then fails with `the Docker builder
+ * but it cannot carry `seccomp=unconfined` or `apparmor=unconfined` because the policy refuses those
+ * options from agents. So `findDockerBuilderContainerByName` accepts only a container with the
+ * agent's owner label, the pinned image, and exactly `seccomp=unconfined` and `apparmor=unconfined`.
+ * Provisioning then fails with `the Docker builder
  * name … is held by a container that is not the agent's Docker builder`, leaves the container as
  * it was (not started, not removed), and records nothing.
  */
@@ -172,7 +199,7 @@ test("a container that holds the Docker builder name without being the plugin's 
       options: {
         image: "alpine",
         labels: { [OWNER_LABEL]: AGENT_ID },
-        securityOpt: ["seccomp=unconfined"],
+        securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
       },
     },
     {
@@ -180,11 +207,11 @@ test("a container that holds the Docker builder name without being the plugin's 
       options: {
         image: DOCKER_BUILDER_IMAGE,
         labels: { [OWNER_LABEL]: "agent-2" },
-        securityOpt: ["seccomp=unconfined"],
+        securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
       },
     },
     {
-      name: "an agent's container from the pinned image without seccomp unconfined",
+      name: "an agent's container from the pinned image without seccomp or apparmor unconfined",
       options: {
         image: DOCKER_BUILDER_IMAGE,
         labels: { [OWNER_LABEL]: AGENT_ID },

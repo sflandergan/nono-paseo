@@ -416,6 +416,7 @@ async function seedRunningDockerBuilder(
   fixture.daemon.addContainer(`builder-of-${agentId}`, id, {
     image: DOCKER_BUILDER_IMAGE,
     running: true,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
   });
   const objects = await loadObjects(fixture, agentId);
   await objects.recordDockerBuilder(id);

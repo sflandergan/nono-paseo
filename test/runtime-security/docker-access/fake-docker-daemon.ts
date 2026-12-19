@@ -29,6 +29,7 @@ export interface FakeContainerView {
   readonly name: string;
   readonly image: string;
   readonly running: boolean;
+  readonly securityOpt: readonly string[];
 }
 
 /**

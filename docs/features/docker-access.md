@@ -60,9 +60,10 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   and is out of scope.
 - [ADR 0004](../adr/0004-buildkit-through-per-agent-docker-builders.md) — BuildKit runs in a
   per-agent rootless Docker builder instead of through the daemon's `/grpc` and `/session`, which
-  stay refused. The Docker builder runs with `seccomp=unconfined` (rootless BuildKit needs a user
-  namespace) and nothing else widened; only the plugin sets that option, and agents still cannot
-  request it. The legacy `POST /build` route is unchanged. There is no per-project enablement
+  stay refused. The Docker builder runs with `seccomp=unconfined` and `apparmor=unconfined`
+  (rootless BuildKit needs a user namespace) and nothing else widened; only the plugin sets those
+  options, and agents still cannot request them. The legacy `POST /build` route is unchanged.
+  There is no per-project enablement
   switch (#19).
 - A failed `docker buildx create` at launch is logged and the launch keeps `DOCKER_BUILDKIT=0`
   without the buildx grant, so builds fall back to the legacy builder.

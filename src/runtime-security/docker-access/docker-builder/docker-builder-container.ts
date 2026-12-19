@@ -18,6 +18,8 @@ export interface DockerBuilderContainerState {
   /** The image reference the container was created from. */
   readonly image: DockerImageReference;
   readonly running: boolean;
+  /** The container's `HostConfig.SecurityOpt` entries; empty when the daemon reports none. */
+  readonly securityOpt: readonly string[];
 }
 
 /**
@@ -27,8 +29,23 @@ export interface DockerBuilderContainerState {
 export type DockerBuilderCreation =
   { readonly kind: "created"; readonly id: ContainerId } | { readonly kind: "name-conflict" };
 
-/** The only security option the Docker builder widens; agents cannot request it. */
-const DOCKER_BUILDER_SECURITY_OPT = "seccomp=unconfined";
+/**
+ * The only security options the Docker builder widens; agents cannot request them. Rootless
+ * BuildKit's user namespace is blocked by Docker's default seccomp profile and by AppArmor's
+ * user-namespace restriction on Ubuntu hosts, so both profiles must be unconfined.
+ */
+export const DOCKER_BUILDER_SECURITY_OPTS: readonly string[] = [
+  "seccomp=unconfined",
+  "apparmor=unconfined",
+];
+
+/** Whether the options are exactly the Docker builder's widened security options. */
+export function isDockerBuilderSecurityOpt(options: readonly string[]): boolean {
+  return (
+    options.length === DOCKER_BUILDER_SECURITY_OPTS.length &&
+    options.every((option, index) => option === DOCKER_BUILDER_SECURITY_OPTS[index])
+  );
+}
 
 /**
  * Creates the agent's Docker builder container, stopped, and returns `created` with its ID.
@@ -54,7 +71,7 @@ export async function createDockerBuilderContainer(
   return { kind: "created", id };
 }
 
-/** Reads the container's image and running state; `null` when the daemon has no such container. */
+/** Reads the container's image, security options, and running state; `null` when it is missing. */
 export async function inspectDockerBuilderContainer(
   daemon: DockerDaemonClient,
   id: ContainerId,
@@ -73,8 +90,9 @@ export async function inspectDockerBuilderContainer(
  *
  * Ownership is decided by the plugin-only configuration, not by the name: the owner label must be
  * the agent's ID, the image the pinned Docker builder image, and `HostConfig.SecurityOpt` exactly
- * `["seccomp=unconfined"]`. The Docker request policy fixes the owner label to the agent and
- * refuses that security option, so only the plugin can create a container that matches.
+ * `["seccomp=unconfined", "apparmor=unconfined"]`. The Docker request policy fixes the owner label
+ * to the agent and refuses those security options, so only the plugin can create a container that
+ * matches.
  */
 export async function findDockerBuilderContainerByName(
   daemon: DockerDaemonClient,
@@ -122,17 +140,18 @@ export async function removeDockerBuilderContainer(
 
 /**
  * The container create body of an agent's Docker builder: rootless BuildKit without its process
- * sandbox, `seccomp=unconfined` as the only widened option (rootless BuildKit needs a user
- * namespace, which Docker's default seccomp profile blocks), and nothing else added — no
- * capabilities, host mounts, devices, restart policy, or non-default network. Only the plugin
- * sends this; the Docker request policy still refuses `seccomp=unconfined` from agents.
+ * sandbox, `seccomp=unconfined` and `apparmor=unconfined` as the only widened options (rootless
+ * BuildKit needs a user namespace, which Docker's default seccomp profile and Ubuntu's AppArmor
+ * user-namespace restriction block), and nothing else added — no capabilities, host mounts,
+ * devices, restart policy, or non-default network. Only the plugin sends this; the Docker request
+ * policy still refuses both options from agents.
  */
 function dockerBuilderContainerBody(agentId: AgentId): Readonly<Record<string, unknown>> {
   return {
     Image: DOCKER_BUILDER_IMAGE,
     Cmd: ["--oci-worker-no-process-sandbox"],
     Labels: { [OWNER_LABEL]: agentId },
-    HostConfig: { SecurityOpt: [DOCKER_BUILDER_SECURITY_OPT] },
+    HostConfig: { SecurityOpt: [...DOCKER_BUILDER_SECURITY_OPTS] },
   };
 }
 
@@ -143,7 +162,9 @@ function readState(json: unknown): DockerBuilderContainerState | null {
   if (!isJsonObject(config) || !isJsonObject(state)) return null;
   const image = parseDockerImageReference(config["Image"]);
   const running = state["Running"];
-  return image !== null && typeof running === "boolean" ? { image, running } : null;
+  return image !== null && typeof running === "boolean"
+    ? { image, running, securityOpt: securityOptOf(json) }
+    : null;
 }
 
 function readBuilderId(json: unknown, agentId: AgentId): ContainerId | null {
@@ -154,16 +175,18 @@ function readBuilderId(json: unknown, agentId: AgentId): ContainerId | null {
   const labels = config["Labels"];
   if (!isJsonObject(labels) || labels[OWNER_LABEL] !== agentId) return null;
   if (parseDockerImageReference(config["Image"]) !== DOCKER_BUILDER_IMAGE) return null;
-  if (!isOnlyBuilderSecurityOpt(hostConfig["SecurityOpt"])) return null;
+  if (!isDockerBuilderSecurityOpt(securityOptOf(json))) return null;
   return parseContainerId(json["Id"]);
 }
 
-function isOnlyBuilderSecurityOpt(securityOpt: unknown): boolean {
-  return (
-    Array.isArray(securityOpt) &&
-    securityOpt.length === 1 &&
-    securityOpt[0] === DOCKER_BUILDER_SECURITY_OPT
-  );
+/** The string entries of an inspect reply's `HostConfig.SecurityOpt`; empty when it has none. */
+function securityOptOf(json: Record<string, unknown>): string[] {
+  const hostConfig = json["HostConfig"];
+  if (!isJsonObject(hostConfig)) return [];
+  const securityOpt = hostConfig["SecurityOpt"];
+  return Array.isArray(securityOpt)
+    ? securityOpt.filter((entry): entry is string => typeof entry === "string")
+    : [];
 }
 
 function isOneOf(answer: DockerDaemonAnswer, statuses: readonly number[]): boolean {

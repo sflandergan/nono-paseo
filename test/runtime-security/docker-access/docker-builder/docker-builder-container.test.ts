@@ -36,7 +36,7 @@ async function createBuilder(client: DockerDaemonClient): Promise<ContainerId> {
   return creation.id;
 }
 
-test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit with only seccomp unconfined widened", async (t) => {
+test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit with only seccomp and apparmor unconfined widened", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = await createBuilder(client);
   const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
@@ -45,7 +45,7 @@ test("the Docker builder container is created under the agent's Docker builder n
     Image: DOCKER_BUILDER_IMAGE,
     Cmd: ["--oci-worker-no-process-sandbox"],
     Labels: { "nono-paseo.agent": "agent-1" },
-    HostConfig: { SecurityOpt: ["seccomp=unconfined"] },
+    HostConfig: { SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"] },
   });
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
 });
@@ -64,14 +64,19 @@ test("finding the agent's Docker builder by name returns the container the plugi
   assert.equal(await findDockerBuilderContainerByName(client, AGENT_ID), id);
 });
 
-test("inspecting a Docker builder container reports its image and whether it runs", async (t) => {
+test("inspecting a Docker builder container reports its image, security options, and whether it runs", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = parseContainerId("b".repeat(64));
   assert.ok(id !== null);
-  daemon.addContainer("builder", id, { image: DOCKER_BUILDER_IMAGE, running: false });
+  daemon.addContainer("builder", id, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: false,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+  });
   assert.deepEqual(await inspectDockerBuilderContainer(client, id), {
     image: DOCKER_BUILDER_IMAGE,
     running: false,
+    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
   });
 });
 

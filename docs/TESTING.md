@@ -24,7 +24,8 @@ runs with `NONO_PASEO_DOCKER_BUILDER_IDLE_MS=5000` (a test-only override of the 
 value is used on CI. The value exceeds the longest measured gap between builds in the Docker builds
 scenario (87 ms), keeping the builder running between builds. The BuildKit scenario pulls
 `moby/buildkit` and the `docker/dockerfile` frontend, so it also needs outbound network, and the
-Docker builder (rootless, `seccomp=unconfined`) must be able to start on the host daemon.
+Docker builder (rootless, `seccomp=unconfined` and `apparmor=unconfined`) must be able to start on
+the host daemon.
 
 A gate passes only when its commands run and pass. An unavailable command, install, Docker, kernel
 enforcement, or artifact is reported as unavailable or failed with the exact command and exit code;
