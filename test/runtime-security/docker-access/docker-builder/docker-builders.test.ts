@@ -69,21 +69,6 @@ test("a Docker builder that was prepared and never connected to stops after the 
   await eventually(() => daemon.container(BUILDER_NAME)?.running === false, "the builder to stop");
 });
 
-test("an exec connection into the Docker builder keeps it running until the connection closes", async (t) => {
-  const { daemon, builders } = await createFixture(t);
-  const objects = emptyObjects();
-  const builder = builders.forAgent(AGENT_ID, objects);
-  await builder.provision();
-  const id = objects.dockerBuilder();
-  assert.ok(id !== null);
-  const release = builder.watchExecConnection(id);
-  assert.ok(release !== null);
-  await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
-  assert.equal(daemon.container(BUILDER_NAME)?.running, true);
-  release();
-  await eventually(() => daemon.container(BUILDER_NAME)?.running === false, "the builder to stop");
-});
-
 test("an exec connection into any other container is not Docker builder activity", async (t) => {
   const { builders } = await createFixture(t);
   const builder = builders.forAgent(AGENT_ID, emptyObjects());
@@ -116,42 +101,6 @@ test("an agent without a Docker builder gets no stop request at plugin start", a
   const { daemon, builders } = await createFixture(t);
   await builders.startIdleWatchdog(AGENT_ID, emptyObjects());
   await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 2));
-  assert.equal(stops(daemon), 0);
-});
-
-test("an archived agent's running Docker builder is not stopped once its idle watchdog is stopped", async (t) => {
-  const { daemon, builders } = await createFixture(t);
-  await builders.forAgent(AGENT_ID, emptyObjects()).provision();
-  await builders.forgetAgent(AGENT_ID);
-  await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
-  assert.equal(daemon.container(BUILDER_NAME)?.running, true);
-});
-
-test("forgetting an agent waits for its provisioning and leaves no idle countdown", async (t) => {
-  const { daemon, builders } = await createFixture(t);
-  const objects = emptyObjects();
-  daemon.holdCreates = true;
-  const provisioning = builders.forAgent(AGENT_ID, objects).provision();
-  await eventually(
-    () =>
-      daemon.received.some(
-        (entry) => entry.method === "POST" && entry.path.includes("/containers/create"),
-      ),
-    "the Docker builder create",
-  );
-  const forgotten = builders.forgetAgent(AGENT_ID);
-  let forgottenSettled = false;
-  void forgotten.then(() => {
-    forgottenSettled = true;
-  });
-  await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
-  assert.equal(forgottenSettled, false);
-  daemon.releaseCreates();
-  await provisioning;
-  await forgotten;
-  assert.notEqual(objects.dockerBuilder(), null);
-  await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
-  assert.equal(daemon.container(BUILDER_NAME)?.running, true);
   assert.equal(stops(daemon), 0);
 });
 

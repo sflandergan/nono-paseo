@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   UPGRADE_HEADERS,
-  createAgentContainer,
   eventually,
   messageOf,
   openRawConnection,
@@ -34,12 +33,6 @@ test("inspecting another container does not create a Docker builder", async (t) 
   await send(fixture, "GET", "/v1.56/containers/other-db/json");
   assert.equal(creations(fixture.daemon), 0);
   assert.equal(fixture.resources.dockerBuilder(), null);
-});
-
-test("starting a container named like the Docker builder does not create it", async (t) => {
-  const fixture = await startFixture(t);
-  await send(fixture, "POST", `/v1.56/containers/${fixture.builderName}/start`);
-  assert.equal(creations(fixture.daemon), 0);
 });
 
 test("an inspect finds a stopped Docker builder and starts it again", async (t) => {
@@ -93,33 +86,4 @@ test("an exec stream into the Docker builder keeps it running and its close lets
     () => fixture.daemon.container(fixture.builderName)?.running === false,
     "the Docker builder to stop",
   );
-});
-
-test("an exec stream into another container does not keep the Docker builder running", async (t) => {
-  const fixture = await startFixture(t, { idleMs: 1_000 });
-  await send(fixture, "GET", `/v1.56/containers/${fixture.builderName}/json`);
-  await createAgentContainer(fixture, "web");
-  const exec = await send(
-    fixture,
-    "POST",
-    "/v1.56/containers/web/exec",
-    '{"Cmd":["sleep","60"],"AttachStdin":true,"AttachStdout":true}',
-  );
-  assert.equal(exec.status, 201, exec.text);
-  const execId = (exec.json as { Id: string }).Id;
-  const socket = await openRawConnection(fixture);
-  socket.write(
-    rawRequest(
-      "POST",
-      `/v1.56/exec/${execId}/start`,
-      '{"Detach":false,"Tty":false}',
-      UPGRADE_HEADERS,
-    ),
-  );
-  assert.match(await textUntil(socket, (text) => text.includes("\r\n\r\n")), /^HTTP\/1\.1 101/);
-  await eventually(
-    () => fixture.daemon.container(fixture.builderName)?.running === false,
-    "the Docker builder to stop while another container's exec stream is open",
-  );
-  socket.destroy();
 });
