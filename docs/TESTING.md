@@ -20,12 +20,11 @@ reload/status, real turns, and daemon cleanup on that disposable daemon.
 
 The integration image carries the Docker CLI with its buildx and compose plugins, and the daemon
 runs with `NONO_PASEO_DOCKER_BUILDER_IDLE_MS=5000` (a test-only override of the Docker builder's
-15-minute idle time), multiplied by 10 when `CI` is set, so the suite can watch an idle Docker
-builder stop and start again. The value exceeds the longest measured gap between builds in the
-Docker builds scenario (87 ms), keeping the builder running between builds, and the ×10 CI factor
-allows for slower runners. The BuildKit scenario pulls `moby/buildkit` and the `docker/dockerfile`
-frontend, so it also needs outbound network, and the Docker builder (rootless, `seccomp=unconfined`)
-must be able to start on the host daemon.
+15-minute idle time), so the suite can watch an idle Docker builder stop and start again. The same
+value is used on CI. The value exceeds the longest measured gap between builds in the Docker builds
+scenario (87 ms), keeping the builder running between builds. The BuildKit scenario pulls
+`moby/buildkit` and the `docker/dockerfile` frontend, so it also needs outbound network, and the
+Docker builder (rootless, `seccomp=unconfined`) must be able to start on the host daemon.
 
 A gate passes only when its commands run and pass. An unavailable command, install, Docker, kernel
 enforcement, or artifact is reported as unavailable or failed with the exact command and exit code;

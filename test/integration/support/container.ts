@@ -19,17 +19,12 @@ export const FIXTURES_DIR = join(INTEGRATION_DIR, "fixtures");
 export const DIST_DIR = join(REPOSITORY_ROOT, "dist");
 
 /**
- * The Docker builder's local idle time for the integration suite, derived from the longest
- * measured gap between builds in the Docker builds scenario (87 ms): twice that gap rounded up
- * to whole seconds is below the 5 s floor, which still exceeds the gap so the builder stays
- * running between builds; CI multiplies it by 10 for slower runners.
+ * The Docker builder's idle time for the integration suite, derived from the longest measured gap
+ * between builds in the Docker builds scenario (87 ms): twice that gap rounded up is 1 s, below the
+ * 5 s floor. The floor gives ~57x headroom so the builder stays running between builds; there is no
+ * CI multiplier because even a 10x slower runner gaps ~870 ms, well under 5 s.
  */
-const LOCAL_DOCKER_BUILDER_IDLE_MS = 5_000;
-
-/** The effective Docker builder idle time: 10x the local value on CI's slower runners. */
-export const DOCKER_BUILDER_IDLE_MS = process.env["CI"]
-  ? LOCAL_DOCKER_BUILDER_IDLE_MS * 10
-  : LOCAL_DOCKER_BUILDER_IDLE_MS;
+export const DOCKER_BUILDER_IDLE_MS = 5_000;
 
 export interface ContainerHandle {
   readonly container: StartedTestContainer;
@@ -113,7 +108,7 @@ function configureContainer(
       PASEO_RELAY_ENABLED: "false",
       PASEO_WEB_UI_ENABLED: "false",
       // The idle time must exceed the longest gap between builds in the Docker builds scenario so
-      // the Docker builder stays running between builds; CI multiplies it by 10 for slower runners.
+      // the Docker builder stays running between builds.
       NONO_PASEO_DOCKER_BUILDER_IDLE_MS: String(DOCKER_BUILDER_IDLE_MS),
     })
     .withCommand([
