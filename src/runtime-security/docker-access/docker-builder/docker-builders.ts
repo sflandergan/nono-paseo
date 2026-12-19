@@ -10,12 +10,12 @@ import {
   stopDockerBuilderContainer,
 } from "./docker-builder-container.ts";
 import { createDockerBuilderIdleWatchdog } from "./docker-builder-idle-watchdog.ts";
+import { createDockerBuilderImage } from "./docker-builder-image.ts";
+import { dockerBuilderNameFor, type DockerBuilderName } from "./docker-builder-name.ts";
 import {
   createDockerBuilderProvisioner,
   type DockerBuilderProvisioner,
 } from "./docker-builder-provisioner.ts";
-import { createDockerBuilderImage } from "./docker-builder-image.ts";
-import { dockerBuilderNameFor, type DockerBuilderName } from "./docker-builder-name.ts";
 
 /**
  * The plugin-wide Docker builders: composes the pinned image, each agent's provisioning, and the
@@ -84,13 +84,27 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
   const stopsInFlight = new Map<AgentId, Promise<void>>();
   let closed = false;
 
+  const idleWatchdog = createDockerBuilderIdleWatchdog({
+    idleMs: deps.idleMs,
+    stopDockerBuilder,
+    logger: deps.logger,
+  });
+
+  return {
+    forAgent,
+    pullImageInBackground,
+    startIdleWatchdog,
+    forgetAgent,
+    close,
+  };
+
   async function daemon(): Promise<DockerDaemonClient> {
     const socket = await deps.daemonSocket.available();
     if (socket === null) throw new Error("the Docker daemon is unavailable");
     return createDockerDaemonClient(socket);
   }
 
-  async function stopBuilder(agentId: AgentId): Promise<void> {
+  async function stopDockerBuilder(agentId: AgentId): Promise<void> {
     const id = objectsByAgent.get(agentId)?.dockerBuilder() ?? null;
     const stopping =
       id === null
@@ -104,64 +118,71 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
     }
   }
 
-  const idleWatchdog = createDockerBuilderIdleWatchdog({
-    idleMs: deps.idleMs,
-    stopDockerBuilder: stopBuilder,
-    logger: deps.logger,
-  });
+  function forAgent(agentId: AgentId, objects: AgentDockerObjects): AgentDockerBuilder {
+    const provisioner = provisionerFor(agentId, objects);
+    return {
+      name: dockerBuilderNameFor(agentId),
+      provision: () => provisionAgentDockerBuilder(agentId, objects, provisioner),
+      watchExecConnection: (containerId) =>
+        objects.dockerBuilder() === containerId ? idleWatchdog.connectionOpened(agentId) : null,
+    };
+  }
 
-  return {
-    forAgent(agentId, objects) {
-      let provisioner = provisioners.get(agentId);
-      if (provisioner === undefined || objectsByAgent.get(agentId) !== objects) {
-        objectsByAgent.set(agentId, objects);
-        provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
-        provisioners.set(agentId, provisioner);
-      }
-      return {
-        name: dockerBuilderNameFor(agentId),
-        async provision() {
-          await stopsInFlight.get(agentId)?.catch(() => {});
-          await provisioner.provision();
-          if (!closed && objectsByAgent.get(agentId) === objects) idleWatchdog.start(agentId);
-        },
-        watchExecConnection: (containerId) =>
-          objects.dockerBuilder() === containerId ? idleWatchdog.connectionOpened(agentId) : null,
-      };
-    },
-    pullImageInBackground() {
-      void daemon()
-        .then((client) => image.ensurePresent(client))
-        .catch((error: unknown) => {
-          deps.logger.warn(
-            `nono-paseo: pulling the Docker builder image failed (${describeError(error)}); it is pulled again when a build needs it`,
-          );
-        });
-    },
-    async startIdleWatchdog(agentId, objects) {
-      objectsByAgent.set(agentId, objects);
-      const id = objects.dockerBuilder();
-      if (id === null) return;
-      try {
-        const state = await inspectDockerBuilderContainer(await daemon(), id);
-        if (state?.running === true) idleWatchdog.start(agentId);
-      } catch (error) {
+  function provisionerFor(agentId: AgentId, objects: AgentDockerObjects): DockerBuilderProvisioner {
+    const existing = provisioners.get(agentId);
+    if (existing !== undefined && objectsByAgent.get(agentId) === objects) return existing;
+
+    objectsByAgent.set(agentId, objects);
+    const provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
+    provisioners.set(agentId, provisioner);
+    return provisioner;
+  }
+
+  async function provisionAgentDockerBuilder(
+    agentId: AgentId,
+    objects: AgentDockerObjects,
+    provisioner: DockerBuilderProvisioner,
+  ): Promise<void> {
+    await stopsInFlight.get(agentId)?.catch(() => {});
+    await provisioner.provision();
+    if (!closed && objectsByAgent.get(agentId) === objects) idleWatchdog.start(agentId);
+  }
+
+  function pullImageInBackground(): void {
+    void daemon()
+      .then((client) => image.ensurePresent(client))
+      .catch((error: unknown) => {
         deps.logger.warn(
-          `nono-paseo: could not check the Docker builder of agent "${agentId}" at plugin start (${describeError(error)}); it is checked again when the agent builds`,
+          `nono-paseo: pulling the Docker builder image failed (${describeError(error)}); it is pulled again when a build needs it`,
         );
-      }
-    },
-    async forgetAgent(agentId) {
-      const provisioner = provisioners.get(agentId);
-      objectsByAgent.delete(agentId);
-      provisioners.delete(agentId);
-      idleWatchdog.stop(agentId);
-      await provisioner?.settled();
-      idleWatchdog.stop(agentId);
-    },
-    close() {
-      closed = true;
-      idleWatchdog.close();
-    },
-  };
+      });
+  }
+
+  async function startIdleWatchdog(agentId: AgentId, objects: AgentDockerObjects): Promise<void> {
+    objectsByAgent.set(agentId, objects);
+    const id = objects.dockerBuilder();
+    if (id === null) return;
+    try {
+      const state = await inspectDockerBuilderContainer(await daemon(), id);
+      if (state?.running === true) idleWatchdog.start(agentId);
+    } catch (error) {
+      deps.logger.warn(
+        `nono-paseo: could not check the Docker builder of agent "${agentId}" at plugin start (${describeError(error)}); it is checked again when the agent builds`,
+      );
+    }
+  }
+
+  async function forgetAgent(agentId: AgentId): Promise<void> {
+    const provisioner = provisioners.get(agentId);
+    objectsByAgent.delete(agentId);
+    provisioners.delete(agentId);
+    idleWatchdog.stop(agentId);
+    await provisioner?.settled();
+    idleWatchdog.stop(agentId);
+  }
+
+  function close(): void {
+    closed = true;
+    idleWatchdog.close();
+  }
 }
