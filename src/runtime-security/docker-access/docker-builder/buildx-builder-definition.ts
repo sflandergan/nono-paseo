@@ -54,7 +54,7 @@ export interface BuildxBuilderDefinitionRequest {
   readonly deadline: number;
 }
 
-/** What opening an agent's buildx builder definition needs from the plugin process. */
+/** What setting up an agent's buildx builder definition needs from the plugin process. */
 export interface BuildxBuilderDefinitionDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
   readonly logger: DockerAccessLogger;
@@ -77,11 +77,11 @@ const BUILDX_CREATE_TIMEOUT_MS = 15_000;
 const OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /**
- * Writes the agent's buildx builder definition against the real Docker daemon socket and, when
+ * Sets up the agent's buildx builder definition against the real Docker daemon socket and, when
  * that works, starts pulling the Docker builder image. A failure is reported and returns `null`;
  * it never rejects, so a failed Docker access setup never refuses a launch.
  */
-export async function openBuildxBuilderDefinition(
+export async function setupBuildxBuilderDefinition(
   agentId: AgentId,
   deps: BuildxBuilderDefinitionDependencies,
 ): Promise<BuildxBuilderDefinition | null> {
@@ -89,7 +89,7 @@ export async function openBuildxBuilderDefinition(
     const availableSocket = await deps.daemonSocket.available();
     if (availableSocket === null) return null;
     const daemonSocket = unixSocketPath(await realpath(availableSocket), "Docker daemon socket");
-    const definition = await writeBuildxBuilderDefinition({
+    const definition = await createBuildxBuilderDefinition({
       paseoHome: await deps.resolvePaseoHome(),
       agentId,
       daemonSocket,
@@ -123,13 +123,13 @@ export function buildxDirectoryFor(
 }
 
 /**
- * Writes the agent's buildx builder definition on the host. The directory is deleted first, which
+ * Creates the agent's buildx builder definition on the host. The directory is deleted first, which
  * also discards anything the sandboxed agent wrote there, and `docker buildx create` then
  * registers the `remote` driver for the agent's Docker builder; it only needs the container's
  * name, so the container may not exist yet. Rejects with docker's own message when that fails,
  * when the opening is aborted, or when the deadline passes before it finishes.
  */
-export async function writeBuildxBuilderDefinition(
+export async function createBuildxBuilderDefinition(
   request: BuildxBuilderDefinitionRequest,
 ): Promise<BuildxBuilderDefinition> {
   const directory = buildxDirectoryFor(request.paseoHome, request.agentId);

@@ -8,7 +8,7 @@ import { agentPathKeyFor } from "../../../../src/runtime-security/docker-access/
 import {
   buildxDirectoryFor,
   removeBuildxDirectory,
-  writeBuildxBuilderDefinition,
+  createBuildxBuilderDefinition,
   type BuildxBuilderDefinitionRequest,
 } from "../../../../src/runtime-security/docker-access/docker-builder/buildx-builder-definition.ts";
 import { dockerBuilderNameFor } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-name.ts";
@@ -71,7 +71,7 @@ test("the buildx directory lies beside the agent's file of Docker objects under 
 
 test("writing the definition runs docker buildx create for the agent's Docker builder against the real daemon socket", async (t) => {
   const fixture = await createFixture(t, RECORDING_DOCKER);
-  const definition = await writeBuildxBuilderDefinition(request(fixture));
+  const definition = await createBuildxBuilderDefinition(request(fixture));
   const directory = buildxDirectoryFor(fixture.paseoHome, AGENT_ID);
   assert.deepEqual(definition, { directory, builderName: "nono-paseo" });
   assert.equal(
@@ -101,7 +101,7 @@ test("writing the definition again discards whatever the agent left in the build
   const directory = buildxDirectoryFor(fixture.paseoHome, AGENT_ID);
   await mkdir(join(directory, "instances"), { recursive: true });
   await writeFile(join(directory, "instances", "agent-added"), "{}");
-  await writeBuildxBuilderDefinition(request(fixture));
+  await createBuildxBuilderDefinition(request(fixture));
   await assert.rejects(stat(join(directory, "instances", "agent-added")), { code: "ENOENT" });
 });
 
@@ -111,23 +111,23 @@ test("a docker that fails reports its own message", async (t) => {
     "#!/bin/sh\necho \"docker: 'buildx' is not a docker command\" >&2\nexit 1\n",
   );
   await assert.rejects(
-    writeBuildxBuilderDefinition(request(fixture)),
+    createBuildxBuilderDefinition(request(fixture)),
     /'buildx' is not a docker command/,
   );
 });
 
 test("a missing docker executable fails the definition", async (t) => {
   const fixture = await createFixture(t);
-  await assert.rejects(writeBuildxBuilderDefinition(request(fixture)), /docker/);
+  await assert.rejects(createBuildxBuilderDefinition(request(fixture)), /docker/);
 });
 
 test("an aborted opening stops docker buildx create and rejects", async (t) => {
   const fixture = await createFixture(t, SLEEPING_DOCKER);
   const controller = new AbortController();
   const started = Date.now();
-  const writing = writeBuildxBuilderDefinition(request(fixture, { signal: controller.signal }));
+  const creating = createBuildxBuilderDefinition(request(fixture, { signal: controller.signal }));
   setTimeout(() => controller.abort(), 50);
-  await assert.rejects(writing);
+  await assert.rejects(creating);
   assert.ok(Date.now() - started < 2000, "the aborted create should stop within about 2 s");
 });
 
@@ -135,14 +135,14 @@ test("docker buildx create that outlasts the remaining launch budget is stopped"
   const fixture = await createFixture(t, SLEEPING_DOCKER);
   const started = Date.now();
   await assert.rejects(
-    writeBuildxBuilderDefinition(request(fixture, { deadline: Date.now() + 200 })),
+    createBuildxBuilderDefinition(request(fixture, { deadline: Date.now() + 200 })),
   );
   assert.ok(Date.now() - started < 2000, "the timed-out create should stop within about 2 s");
 });
 
 test("removing the buildx directory deletes it and tolerates one that is already gone", async (t) => {
   const fixture = await createFixture(t, RECORDING_DOCKER);
-  await writeBuildxBuilderDefinition(request(fixture));
+  await createBuildxBuilderDefinition(request(fixture));
   await removeBuildxDirectory(fixture.paseoHome, AGENT_ID);
   await assert.rejects(stat(buildxDirectoryFor(fixture.paseoHome, AGENT_ID)), { code: "ENOENT" });
   await removeBuildxDirectory(fixture.paseoHome, AGENT_ID);

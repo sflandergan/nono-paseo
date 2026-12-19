@@ -9,7 +9,7 @@ import {
 import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
-import { openBuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
+import { setupBuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
 import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
 import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
@@ -108,7 +108,7 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
-      const buildx = await openBuildxBuilderDefinition(agentId, {
+      const buildx = await setupBuildxBuilderDefinition(agentId, {
         logger: deps.logger,
         env,
         daemonSocket,
