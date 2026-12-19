@@ -9,13 +9,16 @@ import {
 import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
+import { setupBuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
+import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
+import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { AgentLaunchDockerAccess } from "./agent-launch-docker-access.ts";
 import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
-import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 /**
- * The Docker access lifecycle for one plugin process: composes the daemon socket, proxy registry,
- * archived-object removal, and plugin-start clean-up.
+ * The Docker access lifecycle for one plugin process: composes the daemon socket, buildx builder
+ * definitions, Docker builders, proxy registry, archived-object removal, and plugin-start clean-up.
  */
 
 /** What Docker access needs from the plugin process. */
@@ -36,13 +39,21 @@ export interface DockerAccessDependencies {
  */
 export interface DockerAccess {
   /**
-   * Starts or reuses the agent's Docker daemon proxy and returns its socket path; `null` when
-   * Docker access is unavailable, with the reason reported once per process. Never throws.
+   * Starts or reuses the agent's Docker daemon proxy, writes its buildx builder definition, and
+   * starts pulling the Docker builder image; `null` when Docker access is unavailable, with the
+   * reason reported once per process. Writing the definition is aborted by the opening's signal
+   * and stopped at `deadline`, the time by which the launch must be ready, in epoch milliseconds.
+   * A failed buildx builder definition is reported and leaves `buildx` null. Never throws.
    */
-  openAgent(agentId: AgentId, context: PluginHookContext): Promise<UnixSocketPath | null>;
+  openAgent(
+    agentId: AgentId,
+    context: PluginHookContext,
+    deadline: number,
+  ): Promise<AgentLaunchDockerAccess | null>;
   /**
-   * Stops the agent's proxy, then removes its Docker objects from the daemon, containers first,
-   * then networks, then volumes; the agent's file is deleted once nothing is left.
+   * Stops the agent's proxy and forgets its Docker builder, waiting for its provisioning, then
+   * removes its Docker objects from the daemon, containers first, then networks, then volumes;
+   * once nothing is left its buildx directory is deleted before its file.
    */
   archiveAgent(agentId: AgentId, context: PluginHookContext): Promise<void>;
   /**
@@ -55,33 +66,58 @@ export interface DockerAccess {
 /**
  * Creates Docker access for one plugin process.
  *
- * The first hook starts the clean-up of archived and missing agents in the background. Shutdown
- * stops every proxy without deleting any agent's Docker objects; only archiving removes them.
+ * The first hook starts the clean-up of archived and missing agents' Docker objects and the idle
+ * watchdogs of live agents' running Docker builders in the background. Each opening writes the
+ * agent's buildx builder definition and starts pulling the Docker builder image. Archiving stops
+ * an agent's proxy and forgets its Docker builder, waiting for its provisioning, before removing
+ * its Docker objects. Shutdown stops every proxy without deleting any agent's Docker objects; only
+ * archiving removes them.
  */
 export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess {
-  const daemonSocket = createDockerDaemonSocket(deps.env ?? process.env, deps.logger);
+  const env = deps.env ?? process.env;
+  const daemonSocket = createDockerDaemonSocket(env, deps.logger);
   const resolvePaseoHome = deps.resolvePaseoHome ?? resolvePaseoHomeDirectory;
   const loadAgentDockerObjectsFiles = memoizeAgentDockerObjectsFiles(resolvePaseoHome, deps.logger);
+  const dockerBuilders = createDockerBuilders({
+    logger: deps.logger,
+    daemonSocket,
+    idleMs: dockerBuilderIdleMs(env),
+  });
   const proxyRegistry = createAgentProxyRegistry({
     logger: deps.logger,
     daemonSocket,
     resolvePaseoHome,
     loadAgentDockerObjectsFiles,
+    dockerBuilders,
   });
   const removal = createAgentDockerObjectsRemoval({
     logger: deps.logger,
     daemonSocket,
     loadAgentDockerObjectsFiles,
+    resolvePaseoHome,
+    dockerBuilders,
   });
   const cleanUp = createArchivedAgentCleanUp({
     logger: deps.logger,
     loadAgentDockerObjectsFiles,
     removal,
+    dockerBuilders,
   });
   return {
-    async openAgent(agentId, context) {
+    async openAgent(agentId, context, deadline) {
       cleanUp.start(context);
-      return (await proxyRegistry.open(agentId))?.socketPath ?? null;
+      const proxy = await proxyRegistry.open(agentId);
+      if (proxy === null) return null;
+      const buildx = await setupBuildxBuilderDefinition(agentId, {
+        logger: deps.logger,
+        env,
+        daemonSocket,
+        resolvePaseoHome,
+        pullImageInBackground: () => dockerBuilders.pullImageInBackground(),
+        signal: context.signal,
+        deadline,
+      });
+      return { socketPath: proxy.socketPath, buildx };
     },
     async archiveAgent(agentId, context) {
       cleanUp.start(context);
@@ -91,6 +127,7 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     async shutdown() {
       await proxyRegistry.stopAll();
       await cleanUp.finish();
+      dockerBuilders.close();
     },
   };
 }

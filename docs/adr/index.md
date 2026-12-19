@@ -7,3 +7,4 @@ Architecture decisions are recorded as ADRs under `docs/adr/`.
 | 0001 | Automatically bootstrap the missing official OpenCode pack | Accepted | [0001-automatic-official-pack-bootstrap.md](0001-automatic-official-pack-bootstrap.md) |
 | 0002 | Grant git access for linked worktrees | Accepted | [0002-read-only-git-access-for-linked-worktrees.md](0002-read-only-git-access-for-linked-worktrees.md) |
 | 0003 | Mediate Docker access through a per-agent filtering proxy | Accepted | [0003-docker-access-through-filtering-proxy.md](0003-docker-access-through-filtering-proxy.md) |
+| 0004 | Support BuildKit through per-agent rootless Docker builders | Accepted | [0004-buildkit-through-per-agent-docker-builders.md](0004-buildkit-through-per-agent-docker-builders.md) |

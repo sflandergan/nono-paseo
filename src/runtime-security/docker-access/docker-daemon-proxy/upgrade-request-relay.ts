@@ -2,7 +2,9 @@ import type { ClientRequest, IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { describeError } from "../../error-description.ts";
 import { readBody } from "../docker-daemon-client.ts";
+import type { ContainerId } from "../docker-object-id.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
+import { targetExecId } from "../request-policy/docker-route-path.ts";
 import {
   matchDockerRoute,
   MAX_STRICT_JSON_BODY_BYTES,
@@ -161,6 +163,10 @@ function joinUpgradedStreams(
   context: DockerProxyContext,
 ): void {
   const body = forwardedBodyText(forwarded.allowed.request);
+  const dockerBuilderContainer = dockerBuilderContainerOfExecStart(forwarded, context);
+  if (dockerBuilderContainer !== null) {
+    watchDockerBuilderConnection(dockerBuilderContainer, socket, context);
+  }
   let daemonRequest: ClientRequest | null = null;
   let daemonSocket: Duplex | null = null;
   socket.on("close", () => {
@@ -184,6 +190,38 @@ function joinUpgradedStreams(
   });
   daemonRequest.on("error", (error) => failUpgrade(socket, context, error));
   daemonRequest.end(body ?? undefined);
+}
+
+/**
+ * An exec stream into the agent's Docker builder is build activity: the Docker builder counts as
+ * busy until the client's connection closes. `containerId` is the builder container identified by
+ * `dockerBuilderContainerOfExecStart`; `watchExecConnection` still returns `null`, and nothing is
+ * watched, when it is no longer the agent's recorded Docker builder.
+ */
+function watchDockerBuilderConnection(
+  containerId: ContainerId,
+  socket: Duplex,
+  context: DockerProxyContext,
+): void {
+  const release = context.dockerBuilder.watchExecConnection(containerId);
+  if (release !== null) socket.once("close", release);
+}
+
+/**
+ * The agent's Docker builder container when an `exec-start` upgrade connects into it, or `null`
+ * for any other upgrade route, an unresolved exec instance, or an exec into another container.
+ * Only an exec stream into the Docker builder counts as Docker builder activity, so the builder
+ * check is made here instead of assuming every exec-start target is the Docker builder.
+ */
+function dockerBuilderContainerOfExecStart(
+  forwarded: ForwardedDockerRequest,
+  context: DockerProxyContext,
+): ContainerId | null {
+  const routeMatch = forwarded.request.routeMatch;
+  if (routeMatch.policy.route.name !== "exec-start") return null;
+  const exec = forwarded.resolved.execInstance(targetExecId(routeMatch));
+  if (exec === null || exec.containerId !== context.objects.dockerBuilder()) return null;
+  return exec.containerId;
 }
 
 function acceptUpgradedStream(

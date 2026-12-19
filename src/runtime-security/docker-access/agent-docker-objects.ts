@@ -32,6 +32,8 @@ export interface AgentDockerObjectsState {
   readonly volumes: readonly VolumeName[];
   /** How many anonymous volume names have been reserved for the agent. */
   readonly anonymousVolumeCount: number;
+  /** The container that is the agent's Docker builder, or `null`; always one of `containers`. */
+  readonly dockerBuilder: ContainerId | null;
 }
 
 /**
@@ -54,6 +56,13 @@ export interface AgentDockerObjects {
   containers(): readonly ContainerId[];
   networks(): readonly NetworkId[];
   volumes(): readonly VolumeName[];
+  /** The container recorded as the agent's Docker builder, or `null`. */
+  dockerBuilder(): ContainerId | null;
+  /**
+   * Adds the container and records it as the agent's Docker builder, replacing any earlier record;
+   * resolves when the new state is saved. Removing that container clears the record.
+   */
+  recordDockerBuilder(id: ContainerId): Promise<void>;
   /** Returns a read-only copy of the objects at this moment for the request policy. */
   snapshot(): AgentDockerObjectsSnapshot;
   /** Reserves the next generated name for an anonymous volume and queues saving the full state. */
@@ -84,6 +93,12 @@ export function createAgentDockerObjects(
     containers: () => [...objects.containers],
     networks: () => [...objects.networks],
     volumes: () => [...objects.volumes],
+    dockerBuilder: () => objects.dockerBuilder,
+    recordDockerBuilder: (id) =>
+      change((current) => {
+        current.containers.add(id);
+        current.dockerBuilder = id;
+      }),
     snapshot: () => snapshotObjects(objects),
     reserveAnonymousVolumeName: () => {
       const name = reserveName(objects);
@@ -100,6 +115,7 @@ interface MutableObjects {
   readonly networks: Set<NetworkId>;
   readonly volumes: Set<VolumeName>;
   anonymousVolumeCount: number;
+  dockerBuilder: ContainerId | null;
 }
 
 function mutableObjects(state: AgentDockerObjectsState): MutableObjects {
@@ -110,6 +126,10 @@ function mutableObjects(state: AgentDockerObjectsState): MutableObjects {
     networks: new Set(state.networks),
     volumes: new Set(state.volumes),
     anonymousVolumeCount: state.anonymousVolumeCount,
+    dockerBuilder:
+      state.dockerBuilder !== null && state.containers.includes(state.dockerBuilder)
+        ? state.dockerBuilder
+        : null,
   };
 }
 
@@ -120,6 +140,7 @@ function snapshotOf(objects: MutableObjects): AgentDockerObjectsState {
     networks: [...objects.networks],
     volumes: [...objects.volumes],
     anonymousVolumeCount: objects.anonymousVolumeCount,
+    dockerBuilder: objects.dockerBuilder,
   };
 }
 
@@ -150,6 +171,7 @@ function removeObject(objects: MutableObjects, object: AgentDockerObject): void 
   switch (object.kind) {
     case "container":
       objects.containers.delete(object.id);
+      if (objects.dockerBuilder === object.id) objects.dockerBuilder = null;
       return;
     case "network":
       objects.networks.delete(object.id);

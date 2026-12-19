@@ -47,4 +47,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # Ubuntu 24.04 AppArmor mediation denies the user namespace rootless BuildKit needs, even
+      # with the builder's seccomp and AppArmor unconfined; the builder exits at start without this.
+      - name: Allow unprivileged user namespaces for rootless BuildKit
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm test:integration

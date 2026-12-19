@@ -184,7 +184,8 @@ function parseState(text: string): AgentDockerObjectsState | null {
   const count = candidate["anonymousVolumeCount"];
   const anonymousVolumeCount =
     typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : 0;
-  return { agentId, containers, networks, volumes, anonymousVolumeCount };
+  const dockerBuilder = parseContainerId(candidate["dockerBuilder"]);
+  return { agentId, containers, networks, volumes, anonymousVolumeCount, dockerBuilder };
 }
 
 function parseAgentId(value: unknown): AgentId | null {
@@ -203,7 +204,14 @@ function parseList<T>(value: unknown, parse: (entry: unknown) => T | null): T[] 
 }
 
 function emptyState(agentId: AgentId): AgentDockerObjectsState {
-  return { agentId, containers: [], networks: [], volumes: [], anonymousVolumeCount: 0 };
+  return {
+    agentId,
+    containers: [],
+    networks: [],
+    volumes: [],
+    anonymousVolumeCount: 0,
+    dockerBuilder: null,
+  };
 }
 
 function unreadableFileMessage(agentId: AgentId): string {

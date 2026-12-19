@@ -4,6 +4,7 @@ import { describeError } from "../error-description.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
+import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { createDockerDaemonClient } from "./docker-daemon-client.ts";
 import {
@@ -38,6 +39,8 @@ export interface AgentProxyRegistryDependencies {
   readonly resolvePaseoHome: () => Promise<DirectoryPath>;
   /** Returns the shared files that keep agents' Docker objects. */
   readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
+  /** The plugin-wide Docker builders. */
+  readonly dockerBuilders: DockerBuilders;
 }
 
 /**
@@ -102,6 +105,7 @@ async function startAgentProxy(
       socketPath,
       daemon: createDockerDaemonClient(daemonSocket),
       objects,
+      dockerBuilder: deps.dockerBuilders.forAgent(agentId, objects),
       logger: deps.logger,
     });
   } catch (error) {

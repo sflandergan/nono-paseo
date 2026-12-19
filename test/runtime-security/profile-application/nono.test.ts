@@ -131,6 +131,7 @@ function launchWithGitDirectories(
       openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       gitDirectories,
       dockerProxySocketPath: null,
+      buildxDirectory: null,
     }),
   );
 }
@@ -298,6 +299,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         dockerProxySocketPath: null,
+        buildxDirectory: null,
       }),
     );
 
@@ -319,6 +321,7 @@ test("checking the official OpenCode profile runs nono profile show", async () =
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         dockerProxySocketPath: null,
+        buildxDirectory: null,
       }),
     );
 
@@ -345,6 +348,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         dockerProxySocketPath: null,
+        buildxDirectory: null,
       }),
     );
     const executable = await realpath(fixture.executable);
@@ -467,6 +471,7 @@ test("a workspace without git directories keeps the launch vector unchanged", as
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         dockerProxySocketPath: null,
+        buildxDirectory: null,
       }),
     );
 
@@ -495,6 +500,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ),
       (error: unknown) => {
@@ -524,6 +530,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ),
       (error: unknown) => {
@@ -550,6 +557,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ),
       (error: unknown) => {
@@ -578,6 +586,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ),
       (error: unknown) => {
@@ -606,6 +615,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         },
         { signal: controller.signal },
       ),
@@ -633,6 +643,7 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         dockerProxySocketPath: null,
+        buildxDirectory: null,
       }),
     );
 
@@ -665,6 +676,7 @@ test("an installed official pack is not pulled", async () => {
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         dockerProxySocketPath: null,
+        buildxDirectory: null,
       }),
     );
 
@@ -688,6 +700,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ),
       (error: unknown) => {
@@ -719,12 +732,14 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ]),
     );
@@ -749,6 +764,7 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         },
         { signal: controller.signal },
       ),
@@ -780,6 +796,7 @@ test("an installed but unusable profile is not pulled", async () => {
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           dockerProxySocketPath: null,
+          buildxDirectory: null,
         }),
       ),
       /unusable description/i,
@@ -802,6 +819,7 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: null,
     dockerProxySocketPath: null,
+    buildxDirectory: null,
   });
 }
 
@@ -812,6 +830,7 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     openCodeRuntimeDirectory: directory,
     gitDirectories: null,
     dockerProxySocketPath: null,
+    buildxDirectory: null,
   });
 }
 
@@ -825,5 +844,6 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
       gitDirectory: directory,
     },
     dockerProxySocketPath: null,
+    buildxDirectory: null,
   });
 }

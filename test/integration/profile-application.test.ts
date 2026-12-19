@@ -8,6 +8,7 @@ import { scenarioLinkedWorktreeGit } from "./scenarios/linked-worktree-git.ts";
 import { scenarioLinkedWorktreeGitOperations } from "./scenarios/linked-worktree-git-operations.ts";
 import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
 import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
+import { scenarioDockerBuilds } from "./scenarios/docker-builds.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
@@ -60,6 +61,9 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   );
   await runStep(t, "a sandboxed agent uses Docker without host access", () =>
     scenarioDockerAccess(t, environment),
+  );
+  await runStep(t, "a sandboxed agent builds images with BuildKit through its Docker builder", () =>
+    scenarioDockerBuilds(t, environment),
   );
   await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
     scenarioMissingNonoPack(t, environment, agent),

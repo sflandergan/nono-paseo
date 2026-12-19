@@ -102,7 +102,7 @@ export const imageRoutePolicies: readonly DockerRoutePolicy[] = [
   },
   {
     route: { name: "image-inspect", methods: ["GET"], path: "/images/{image...}/json" },
-    queryParameters: {},
+    queryParameters: { manifests: unrestricted },
     requestBody: { kind: "none" },
   },
   {

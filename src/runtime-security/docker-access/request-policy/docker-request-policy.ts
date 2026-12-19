@@ -5,6 +5,7 @@ import {
   REVIEWED_DOCKER_API_VERSION,
   type DockerApiVersion,
 } from "../docker-api-version.ts";
+import { BUILDX_BUILDER_NAME } from "../docker-builder/buildx-builder-name.ts";
 import { isJsonObject, parseStrictJson } from "../strict-json.ts";
 import { parseDockerApiPath } from "./docker-api-path.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
@@ -42,6 +43,11 @@ import type { ResolvedDockerObjects } from "./resolved-docker-objects.ts";
 
 /** Maximum byte size of a strict-JSON request body. */
 export const MAX_STRICT_JSON_BODY_BYTES = 1_048_576;
+
+/** The daemon's own BuildKit is reached over these paths; they stay refused (ADR 0004). */
+const BUILDKIT_TUNNEL_SEGMENTS: readonly string[] = ["grpc", "session"];
+
+const BUILDKIT_HINT = `BuildKit builds run in the agent's own Docker builder, so build with the "${BUILDX_BUILDER_NAME}" builder (docker buildx build --builder ${BUILDX_BUILDER_NAME})`;
 
 /**
  * The default policy pipeline over the reviewed registry; the exported stages below project from it.
@@ -124,8 +130,9 @@ function matchRouteIn(
       target: match.target,
     };
   }
+  const description = `${method} /${path.segments.join("/")} is not allowed for sandboxed agents`;
   return deny(
-    `${method} /${path.segments.join("/")} is not allowed for sandboxed agents`,
+    isBuildKitTunnel(path.segments) ? `${description}; ${BUILDKIT_HINT}` : description,
     "forbidden",
   );
 }
@@ -234,4 +241,8 @@ function firstUnknownReference(
     (execId) => dockerObjects.execInstance(execId) === null,
   );
   return execInstance === undefined ? null : `no such exec instance: ${execInstance}`;
+}
+
+function isBuildKitTunnel(segments: readonly string[]): boolean {
+  return segments.length === 1 && BUILDKIT_TUNNEL_SEGMENTS.includes(segments[0]);
 }

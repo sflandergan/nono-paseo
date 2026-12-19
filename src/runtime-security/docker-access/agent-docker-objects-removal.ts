@@ -1,5 +1,9 @@
 import type { AgentId } from "../agent-id.ts";
+import { describeError } from "../error-description.ts";
+import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
+import { removeBuildxDirectory } from "./docker-builder/buildx-builder-definition.ts";
+import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { createDockerDaemonClient, type DockerDaemonClient } from "./docker-daemon-client.ts";
 import type { DockerDaemonSocket } from "./docker-daemon-socket.ts";
@@ -7,13 +11,18 @@ import type { ContainerId, NetworkId } from "./docker-object-id.ts";
 import type { VolumeName } from "./volume-name.ts";
 
 /**
- * Removes an archived agent's Docker objects from the daemon, containers first, then networks,
- * then volumes.
+ * Forgets an archived agent's Docker builder, waiting for any provisioning in progress, then
+ * removes its Docker objects from the daemon, containers first, then networks, then volumes, and
+ * deletes its buildx directory.
  */
 
 /** Removes an archived agent's Docker objects from the daemon. */
 export interface AgentDockerObjectsRemoval {
-  /** Removes the objects containers first, then networks, then volumes. */
+  /**
+   * Forgets the agent's Docker builder, waiting for its provisioning, then removes the objects
+   * containers first, then networks, then volumes, and once nothing is left deletes its buildx
+   * directory before its file.
+   */
   remove(agentId: AgentId): Promise<void>;
 }
 
@@ -25,17 +34,23 @@ export interface AgentDockerObjectsRemovalDependencies {
   readonly daemonSocket: DockerDaemonSocket;
   /** Returns the shared files that keep agents' Docker objects. */
   readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
+  /** Resolves the canonical Paseo home directory. */
+  readonly resolvePaseoHome: () => Promise<DirectoryPath>;
+  /** Forgets an archived agent's Docker builder, waiting for any provisioning in progress. */
+  readonly dockerBuilders: Pick<DockerBuilders, "forgetAgent">;
 }
 
 /**
  * Creates the removal of an archived agent's Docker objects for one plugin process.
  *
- * The agent's file is deleted once the daemon confirms or reports missing every object.
+ * The agent's buildx directory and file are deleted once the daemon confirms or reports missing
+ * every object; a buildx directory that cannot be removed is reported and left on disk.
  */
 export function createAgentDockerObjectsRemoval(
   deps: AgentDockerObjectsRemovalDependencies,
 ): AgentDockerObjectsRemoval {
   async function remove(agentId: AgentId): Promise<void> {
+    await deps.dockerBuilders.forgetAgent(agentId);
     const daemonSocket = await deps.daemonSocket.available();
     if (daemonSocket === null) return;
     const daemon = createDockerDaemonClient(daemonSocket);
@@ -51,7 +66,18 @@ export function createAgentDockerObjectsRemoval(
       objects.remove({ kind: "volume", name }),
     );
     if (objects.containers().length + objects.networks().length + objects.volumes().length === 0) {
+      await removeBuildxDirectoryOf(agentId);
       await files.delete(agentId);
+    }
+  }
+  /** The buildx directory goes before the file, so a failure leaves the file to retry from. */
+  async function removeBuildxDirectoryOf(agentId: AgentId): Promise<void> {
+    try {
+      await removeBuildxDirectory(await deps.resolvePaseoHome(), agentId);
+    } catch (error) {
+      deps.logger.warn(
+        `nono-paseo: removing the buildx directory of agent "${agentId}" failed (${describeError(error)}); it stays on disk`,
+      );
     }
   }
   return { remove };

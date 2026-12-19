@@ -15,7 +15,8 @@ context](contexts/runtime-security/CONTEXT.md).
 - **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
   OpenCode runtime directory, and git access for linked worktrees (git common directory
   read-write); checking prerequisites; pulling the missing official pack once; running the
-  per-agent Docker daemon proxy and its Docker request policy.
+  per-agent Docker daemon proxy and its Docker request policy; creating, starting, idling, and
+  removing each agent's Docker builder and writing its buildx builder definition.
 
 ## Hook boundary
 
@@ -40,6 +41,12 @@ the raw daemon socket, so the proxy is the only path to Docker. On Linux, nono d
 pathname unix-socket connects by default, so a sandbox whose user can reach the daemon socket can
 bypass the proxy; that gap predates Docker access and is out of scope (see
 [ADR 0003](adr/0003-docker-access-through-filtering-proxy.md)).
+
+The Docker builder is a plugin-created container with `seccomp=unconfined` and
+`apparmor=unconfined`; a build step that escapes BuildKit lands in that unprivileged container,
+and escaping it further needs a kernel
+exploit against the Docker host or VM kernel
+(see [ADR 0004](adr/0004-buildkit-through-per-agent-docker-builders.md)).
 
 ## Source and installable artifact
 
