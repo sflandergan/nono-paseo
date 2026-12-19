@@ -16,12 +16,15 @@ import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../src/runtime-security/profile-application/directory-path.ts";
+import { hookDeadlineFrom } from "../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
 import { withPluginEnvironment } from "./profile-application/plugin-environment.ts";
 import {
   startFakeDockerDaemon,
   type FakeDockerDaemon,
 } from "./docker-access/fake-docker-daemon.ts";
+
+/** The plugin server entrypoint's opening and archiving hooks compose nono and Docker access. */
 
 const PROFILE_DESCRIPTION = JSON.stringify({
   name: "opencode",
@@ -270,6 +273,7 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
         const request = openRequest(fixture);
         const withoutDocker = await applyProfile(request, hookContext(), {
           docker: null,
+          deadline: hookDeadlineFrom(),
         });
         const first = await installed.open({ request }, hookContext());
         const second = await installed.open(

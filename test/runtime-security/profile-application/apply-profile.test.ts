@@ -5,9 +5,12 @@ import { join } from "node:path";
 import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
+import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
+
+/** Applies the nono OpenCode profile to opening requests with scope, git, and Docker grants. */
 
 const fixtureParent = join(tmpdir(), "nono-paseo");
 const usableProfileDescription = JSON.stringify({
@@ -212,6 +215,7 @@ test("an agent whose provider is not OpenCode opens unmodified", async () => {
   const request = createRequest({ provider: "claude-code" });
   const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
     docker: null,
+    deadline: hookDeadlineFrom(),
   });
 
   assert.deepEqual(result, request);
@@ -221,6 +225,7 @@ test("a provider id that only resembles opencode opens unmodified", async () => 
   const request = createRequest({ provider: "opencode-custom" });
   const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
     docker: null,
+    deadline: hookDeadlineFrom(),
   });
 
   assert.deepEqual(result, request);
@@ -233,6 +238,7 @@ test("a missing Paseo home prevents an OpenCode launch", async () => {
       await assert.rejects(
         applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
           docker: null,
+          deadline: hookDeadlineFrom(),
         }),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -258,6 +264,7 @@ test("an invalid Paseo home prevents an OpenCode launch", async () => {
         await assert.rejects(
           applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
             docker: null,
+            deadline: hookDeadlineFrom(),
           }),
           (error: unknown) => {
             assert.ok(error instanceof Error);
@@ -290,7 +297,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
           metadata: { PASEO_HOME: agentPaseoHome },
         }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null },
+        { docker: null, deadline: hookDeadlineFrom() },
       ),
     );
 
@@ -322,6 +329,7 @@ test("an OpenCode launch gets the profile for every opening reason and purpose",
 
           const result = await applyProfile(request, createContext({ directory: workspace }), {
             docker: null,
+            deadline: hookDeadlineFrom(),
           });
 
           assert.ok(result.wrap, `${reason}/${purpose} should receive a launch wrap`);
@@ -348,7 +356,7 @@ test("an agent attached to a local workspace scopes the profile to the workspace
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: requested }),
         createContext({ directory: workspace }),
-        { docker: null },
+        { docker: null, deadline: hookDeadlineFrom() },
       ),
     );
 
@@ -375,7 +383,7 @@ test("an agent attached to a worktree workspace uses the worktree rather than th
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: worktree }),
         createContext({ directory: worktree }),
-        { docker: null },
+        { docker: null, deadline: hookDeadlineFrom() },
       ),
     );
 
@@ -399,7 +407,7 @@ test("an OpenCode agent without a workspace scopes the profile to its requested 
       applyProfile(
         createRequest({ workspaceId: null, cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null },
+        { docker: null, deadline: hookDeadlineFrom() },
       ),
     );
 
@@ -419,7 +427,7 @@ test("a missing requested directory prevents an OpenCode launch", async () => {
         applyProfile(
           createRequest({ workspaceId: null, cwd: join(fixture.root, "missing") }),
           createContext(),
-          { docker: null },
+          { docker: null, deadline: hookDeadlineFrom() },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -442,7 +450,7 @@ test("unavailable workspace data prevents an OpenCode launch", async () => {
         applyProfile(
           createRequest({ workspaceId: "workspace-1", cwd: fixture.root }),
           createContext({ directory: null }),
-          { docker: null },
+          { docker: null, deadline: hookDeadlineFrom() },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -470,7 +478,7 @@ test("an agent directory outside its workspace prevents launch", async () => {
         applyProfile(
           createRequest({ workspaceId: "workspace-1", cwd: outside }),
           createContext({ directory: workspace }),
-          { docker: null },
+          { docker: null, deadline: hookDeadlineFrom() },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -497,7 +505,7 @@ test("a different wrap set by an earlier hook prevents an OpenCode launch", asyn
 
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(request, createContext(), { docker: null }),
+        applyProfile(request, createContext(), { docker: null, deadline: hookDeadlineFrom() }),
         (error: unknown) => {
           assert.ok(error instanceof Error);
           assert.match(error.message, /different launch arguments/i);
@@ -521,10 +529,14 @@ test("re-applying the profile to an already-wrapped OpenCode request keeps the s
     await withFixtureEnvironment(fixture, async () => {
       const first = await applyProfile(createRequest({ cwd: requested }), createContext(), {
         docker: null,
+        deadline: hookDeadlineFrom(),
       });
       assert.ok(first.wrap);
 
-      const second = await applyProfile(first, createContext(), { docker: null });
+      const second = await applyProfile(first, createContext(), {
+        docker: null,
+        deadline: hookDeadlineFrom(),
+      });
 
       assert.deepEqual(second.wrap, first.wrap);
     });
@@ -555,6 +567,7 @@ test("applying the profile preserves unrelated launch settings", async () => {
     const result = await withFixtureEnvironment(fixture, () =>
       applyProfile(request, createContext({ directory: workspace }), {
         docker: null,
+        deadline: hookDeadlineFrom(),
       }),
     );
 
@@ -580,7 +593,7 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
       applyProfile(
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: { socketPath, buildx: null } },
+        { docker: { socketPath, buildx: null }, deadline: hookDeadlineFrom() },
       ),
     );
 
@@ -618,6 +631,7 @@ test("a supplied buildx builder definition adds its read-write grant and variabl
             socketPath,
             buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
           },
+          deadline: hookDeadlineFrom(),
         },
       ),
     );
@@ -645,7 +659,7 @@ test("a linked worktree workspace launches with write access to its git common d
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: worktree.scopePath }),
         createContext({ directory: worktree.scopePath }),
-        { docker: null },
+        { docker: null, deadline: hookDeadlineFrom() },
       ),
     );
 
@@ -671,7 +685,7 @@ test("a malformed git file launches without git grants", async () => {
       applyProfile(
         createRequest({ workspaceId: null, cwd: worktree.scopePath }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null },
+        { docker: null, deadline: hookDeadlineFrom() },
       ),
     );
 

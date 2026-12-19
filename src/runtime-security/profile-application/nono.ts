@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
+import { hookDeadlineFrom } from "../hook-budget.ts";
 import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
 import type { GitDirectories } from "./git-directory.ts";
 
@@ -41,11 +42,15 @@ export interface BuildNonoLaunchCommandInput {
 export interface BuildNonoLaunchCommandOptions {
   /** Aborts the prerequisite check when Paseo cancels the opening. */
   readonly signal?: AbortSignal;
+  /**
+   * The time by which the launch must be ready, in epoch milliseconds; defaults to a fresh Paseo
+   * hook budget.
+   */
+  readonly deadline?: number;
 }
 
 const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
-const HOOK_BUDGET_MS = 30_000;
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PACK_PULL_TIMEOUT_MS = 20_000;
 const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
@@ -68,7 +73,7 @@ export async function buildNonoLaunchCommand(
   options: BuildNonoLaunchCommandOptions = {},
 ): Promise<PluginLaunchWrap> {
   const executable = await findNonoExecutable();
-  const deadline = Date.now() + HOOK_BUDGET_MS;
+  const deadline = options.deadline ?? hookDeadlineFrom();
   await ensureOpenCodePack(executable, options.signal, deadline);
   return buildNonoArguments(executable, input);
 }

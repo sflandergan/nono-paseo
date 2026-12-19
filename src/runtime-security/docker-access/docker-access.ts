@@ -1,7 +1,5 @@
 import type { PluginHookContext } from "@getpaseo/plugin/server";
-import { realpath } from "node:fs/promises";
 import type { AgentId } from "../agent-id.ts";
-import { describeError } from "../error-description.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import {
@@ -11,16 +9,12 @@ import {
 import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
+import { openBuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
 import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
-import {
-  writeBuildxBuilderDefinition,
-  type BuildxBuilderDefinition,
-} from "./docker-builder/buildx-builder-definition.ts";
-import { createDockerBuilders, type DockerBuilders } from "./docker-builder/docker-builders.ts";
+import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import type { DockerAccessOpening } from "./docker-access-opening.ts";
-import { createDockerDaemonSocket, type DockerDaemonSocket } from "./docker-daemon-socket.ts";
-import { unixSocketPath } from "./unix-socket-path.ts";
+import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
 
 /**
  * The Docker access lifecycle for one plugin process: composes the daemon socket, buildx builder
@@ -47,10 +41,15 @@ export interface DockerAccess {
   /**
    * Starts or reuses the agent's Docker daemon proxy, writes its buildx builder definition, and
    * starts pulling the Docker builder image; `null` when Docker access is unavailable, with the
-   * reason reported once per process. A failed buildx builder definition is reported and leaves
-   * `buildx` null. Never throws.
+   * reason reported once per process. Writing the definition is aborted by the opening's signal
+   * and stopped at `deadline`, the time by which the launch must be ready, in epoch milliseconds.
+   * A failed buildx builder definition is reported and leaves `buildx` null. Never throws.
    */
-  openAgent(agentId: AgentId, context: PluginHookContext): Promise<DockerAccessOpening | null>;
+  openAgent(
+    agentId: AgentId,
+    context: PluginHookContext,
+    deadline: number,
+  ): Promise<DockerAccessOpening | null>;
   /**
    * Stops the agent's proxy and forgets its Docker builder, waiting for its provisioning, then
    * removes its Docker objects from the daemon, containers first, then networks, then volumes;
@@ -105,16 +104,18 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     dockerBuilders,
   });
   return {
-    async openAgent(agentId, context) {
+    async openAgent(agentId, context, deadline) {
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
-      const buildx = await writeBuildxDefinition(agentId, {
+      const buildx = await openBuildxBuilderDefinition(agentId, {
         logger: deps.logger,
         env,
         daemonSocket,
         resolvePaseoHome,
-        dockerBuilders,
+        pullImageInBackground: () => dockerBuilders.pullImageInBackground(),
+        signal: context.signal,
+        deadline,
       });
       return { socketPath: proxy.socketPath, buildx };
     },
@@ -129,43 +130,6 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       dockerBuilders.close();
     },
   };
-}
-
-interface BuildxDefinitionDependencies {
-  readonly logger: DockerAccessLogger;
-  readonly env: NodeJS.ProcessEnv;
-  readonly daemonSocket: DockerDaemonSocket;
-  readonly resolvePaseoHome: () => Promise<DirectoryPath>;
-  readonly dockerBuilders: DockerBuilders;
-}
-
-/**
- * Writes the agent's buildx builder definition and, when that works, starts pulling the Docker
- * builder image. A failure is reported and returns `null`: a failed Docker access setup never
- * refuses a launch.
- */
-async function writeBuildxDefinition(
-  agentId: AgentId,
-  deps: BuildxDefinitionDependencies,
-): Promise<BuildxBuilderDefinition | null> {
-  try {
-    const availableSocket = await deps.daemonSocket.available();
-    if (availableSocket === null) return null;
-    const daemonSocket = unixSocketPath(await realpath(availableSocket), "Docker daemon socket");
-    const definition = await writeBuildxBuilderDefinition({
-      paseoHome: await deps.resolvePaseoHome(),
-      agentId,
-      daemonSocket,
-      env: deps.env,
-    });
-    deps.dockerBuilders.pullImageInBackground();
-    return definition;
-  } catch (error) {
-    deps.logger.warn(
-      `nono-paseo: the buildx builder definition for agent "${agentId}" could not be written (${describeError(error)}); opening with the legacy builder only`,
-    );
-    return null;
-  }
 }
 
 /**

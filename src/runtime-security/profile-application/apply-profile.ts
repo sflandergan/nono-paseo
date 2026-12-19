@@ -21,6 +21,8 @@ export interface ApplyProfileOptions {
    * launch keeps `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
    */
   readonly docker?: DockerAccessOpening | null;
+  /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
+  readonly deadline: number;
 }
 
 /**
@@ -64,7 +66,7 @@ export async function applyProfile(
       dockerProxySocketPath: docker?.socketPath ?? null,
       buildxDirectory: docker?.buildx?.directory,
     },
-    { signal: context.signal },
+    { signal: context.signal, deadline: options.deadline },
   );
   const dockerEnvironment = dockerEnvironmentFor(docker);
 

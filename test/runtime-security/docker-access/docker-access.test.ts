@@ -31,12 +31,15 @@ import {
   parseVolumeName,
   type VolumeName,
 } from "../../../src/runtime-security/docker-access/volume-name.ts";
+import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
 import { eventually } from "./docker-daemon-proxy/proxy-test-support.ts";
+
+/** The Docker access lifecycle: proxy sockets, buildx definitions, Docker objects, and idle builders. */
 
 type AgentState = "live" | "archived" | "missing" | "unreachable";
 
@@ -127,8 +130,9 @@ function openOpening(
   access: DockerAccess,
   agentId = "agent-1",
   context = hookContext(),
+  deadline = hookDeadlineFrom(),
 ): Promise<DockerAccessOpening | null> {
-  return access.openAgent(agentIdFrom(agentId), context);
+  return access.openAgent(agentIdFrom(agentId), context, deadline);
 }
 
 function archiveAgent(
@@ -380,6 +384,18 @@ test("a failing docker buildx create opens the agent without a buildx definition
     ),
   );
   assert.equal(fixture.daemon.pulls.length, 0);
+});
+
+test("an aborted opening opens the agent without a buildx definition", async (t) => {
+  const fixture = await createFixture(t);
+  await installDocker(fixture.binDirectory, "#!/bin/sh\nPATH=/usr/bin:/bin\nsleep 10\n");
+  const controller = new AbortController();
+  controller.abort();
+  const context = { ...hookContext(), signal: controller.signal };
+  const opening = await openOpening(createAccess(t, fixture), "agent-1", context);
+  assert.equal(opening?.buildx, null);
+  assert.ok(opening?.socketPath);
+  assert.equal(await pingStatus(opening.socketPath), 200);
 });
 
 test("opening an agent whose DOCKER_HOST is not a unix socket gives no Docker access", async (t) => {
