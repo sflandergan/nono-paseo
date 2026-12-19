@@ -51,9 +51,9 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, plus bounded grants for the git directories outside the scope and,
- * when one is supplied, a connect-only grant for the agent's Docker daemon proxy socket, and
- * remains bounded by the Paseo hook budget.
+ * each as one literal argument, plus a launch grant for the git directories outside the scope (see
+ * `gitDirectoryArguments`) and, when one is supplied, a connect-only grant for the agent's Docker
+ * daemon proxy socket, and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
