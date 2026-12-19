@@ -4,7 +4,7 @@
 
 **Goal:** A sandboxed agent of a supported provider can build images with BuildKit (`docker buildx build --load`, `docker build`, `docker compose build`) through its own rootless Docker builder, without BuildKit becoming a way past nono's file and host boundary.
 
-**Architecture:** The daemon's `/grpc` and `/session` stay refused. For each agent the plugin lazily creates a rootless `moby/buildkit` container (the Docker builder, one of the agent's Agent Docker objects) and writes a per-agent buildx configuration whose `remote` driver reaches it by `docker-container://`, that is, through an ordinary exec into an Agent Docker object. The Docker daemon proxy creates and starts the Docker builder when buildx inspects it by name, and a plugin-wide idle watchdog stops it 15 minutes after its last exec connection closes. Launches gain a read-write grant for the buildx directory plus `BUILDX_CONFIG` and `BUILDX_BUILDER`.
+**Architecture:** The daemon's `/grpc` and `/session` stay refused. For each agent the plugin lazily creates a rootless `moby/buildkit` container (the Docker builder, one of the agent's Agent Docker objects) and writes a per-agent buildx configuration whose `remote` driver reaches it by `docker-container://`, that is, through an ordinary exec into an Agent Docker object. The Docker daemon proxy creates and starts the Docker builder when buildx inspects it by name, and a plugin-wide idle watchdog stops it 15 minutes after its last exec connection closes. Launches gain a read-write grant for the buildx directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`.
 
 **Tech Stack:** TypeScript on Node 26 (`node --test`, type stripping), pnpm, `@getpaseo/plugin`, the Docker Engine HTTP API over a unix socket, the Docker CLI with buildx on the host.
 
@@ -18,7 +18,7 @@ Copied from [spec.md](spec.md) and ADR 0004:
 - The Docker request policy is unchanged for agent-created containers: agents still cannot request `seccomp=unconfined`.
 - `/grpc` and `/session` stay refused; their refusal message names the `nono-paseo` builder.
 - buildx builder definition name: `nono-paseo`; created with `docker buildx create --name nono-paseo --driver remote --driver-opt default-load=true docker-container://<Docker builder name>`, run on the host with `BUILDX_CONFIG=<PASEO_HOME>/nono-paseo/docker/agents/<agent>/buildx` and `DOCKER_HOST` set to the real daemon socket.
-- Launch with Docker access gains a read-write grant for the buildx directory, `BUILDX_CONFIG=<buildx directory>`, and `BUILDX_BUILDER=nono-paseo`; `DOCKER_BUILDKIT=0` is no longer set (see Assumptions for the failure case).
+- Launch with Docker access gains a read-write grant for the buildx directory, `DOCKER_CONFIG=<buildx directory>`, `BUILDX_CONFIG=<buildx directory>`, and `BUILDX_BUILDER=nono-paseo`; `DOCKER_BUILDKIT=0` is no longer set (see Assumptions for the failure case).
 - Failed Docker access setup never refuses a launch: a failed `docker buildx create` is logged and the launch proceeds without the buildx grant and variables.
 - Idle time: 15 minutes, a constant with a test-only override.
 - Docker builder identified by its recorded ID, never by name; concurrent provisionings for one agent share one in-flight operation.
@@ -28,6 +28,7 @@ Copied from [spec.md](spec.md) and ADR 0004:
 
 ## Assumptions (resolved with the user or verified in the code)
 
+- **`DOCKER_CONFIG` (added during implementation in `9386fa3`, approved in review round 01):** the sandbox has no writable `$HOME/.docker`, so a launch with a buildx builder definition sets `DOCKER_CONFIG=<buildx directory>`, the per-agent buildx directory it already grants read-write. The sandboxed Docker client therefore does not read `~/.docker/config.json`: registry credentials (`auths`, `credsStore`, `credHelpers`) and plugin locations (`cliPluginsExtraDirs`) configured there are unavailable inside the sandbox, and pulls of private images and plugins found only through that configuration may fail. The directory is emptied on every launch and host credentials are never copied into it.
 - **`DOCKER_BUILDKIT=0` on failure (user decision):** it is dropped only when the buildx builder definition was written. When `docker buildx create` fails, the launch keeps `DOCKER_BUILDKIT=0` so plain `docker build` still uses the legacy builder.
 - **Idle watchdog after an inspect (user decision):** provisioning restarts the idle watchdog's full countdown unless an exec connection is open, so a prepared but never used Docker builder still stops. Opening an exec connection cancels the countdown; the last close starts it again.
 - **"An existing `nono-paseo` definition is removed and created again"** is implemented by deleting the agent's whole buildx directory and creating it fresh before `docker buildx create`, which also discards anything the sandboxed agent wrote there.

@@ -28,6 +28,12 @@ is not a goal; images are already shared.
 - A custom seccomp profile for the Docker builder (possible later hardening, see ADR 0004).
 - Stopping Docker builders on a clean Paseo shutdown; the start-up path covers it.
 - Detecting a missing buildx installation; the client's own error explains it.
+- Host Docker client configuration inside the sandbox: a launch with a buildx builder definition
+  sets `DOCKER_CONFIG` to the per-agent buildx directory, which is emptied on every launch and never
+  receives host credentials, so the sandboxed Docker client does not read `~/.docker/config.json`.
+  Registry credentials (`auths`, `credsStore`, `credHelpers`) and plugin locations
+  (`cliPluginsExtraDirs`) configured there are unavailable to it; pulls of private images and
+  plugins found only through that configuration may fail.
 
 ## Domain language
 
@@ -63,8 +69,10 @@ For each launch with Docker access, after the Docker daemon proxy is ready:
    exists.
 2. Start pulling the pinned Docker builder image in the background; a failed pull is logged and
    otherwise ignored.
-3. Add to the launch: a read-write grant for the buildx directory, `BUILDX_CONFIG=<buildx
-   directory>`, and `BUILDX_BUILDER=nono-paseo`.
+3. Add to the launch: a read-write grant for the buildx directory, `DOCKER_CONFIG=<buildx
+   directory>`, `BUILDX_CONFIG=<buildx directory>`, and `BUILDX_BUILDER=nono-paseo`. The sandbox
+   has no writable `$HOME/.docker`, so Docker's client configuration lives in that buildx
+   directory.
 4. Remove `DOCKER_BUILDKIT=0` from the launch environment.
 
 If step 1 fails for any reason, the launch proceeds without the buildx grant and variables and the

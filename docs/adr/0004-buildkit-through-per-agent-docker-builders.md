@@ -35,4 +35,8 @@ a shared builder would need an exec exception for a container the agent does not
   allow user namespaces anyway.
 - Each agent's build cache is separate and starts cold; built images are copied into the daemon
   through `POST /images/load`.
+- A launch with a buildx builder definition points `DOCKER_CONFIG` at the per-agent buildx
+  directory. The sandboxed client therefore does not see the host user's Docker client
+  configuration, so stored registry credentials and plugin directories configured there are
+  unavailable inside the sandbox.
 - The legacy `POST /build` route is unchanged for clients that call it directly.

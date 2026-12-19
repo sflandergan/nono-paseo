@@ -144,7 +144,9 @@ that runs inside the Paseo daemon process. The sandboxed agent never receives th
 socket: it gets a connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`,
 plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, a read-write grant
 for the agent's buildx directory, and `DOCKER_CONFIG` / `BUILDX_CONFIG` /
-`BUILDX_BUILDER=nono-paseo` (without the buildx pieces, `DOCKER_BUILDKIT=0` keeps builds on the
+`BUILDX_BUILDER=nono-paseo` (`DOCKER_CONFIG` is the buildx directory because the sandbox has no
+writable `~/.docker`, so host `~/.docker/config.json` registry credentials and plugin locations are
+unavailable inside the sandbox; without the buildx pieces, `DOCKER_BUILDKIT=0` keeps builds on the
 legacy builder).
 The Docker daemon proxy is default-deny and checks every request body, so Docker cannot widen the
 file access nono enforces:

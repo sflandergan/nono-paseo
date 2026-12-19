@@ -19,9 +19,11 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
 - Image builds use BuildKit through the agent's own Docker builder: a rootless `moby/buildkit`
   container the plugin creates on the agent's behalf, which is one of the agent's Docker objects.
   buildx reaches it with a per-agent buildx configuration (`DOCKER_CONFIG`, `BUILDX_CONFIG`,
-  `BUILDX_BUILDER=nono-paseo`) and an exec into that container; the daemon's own BuildKit
-  (`/grpc`, `/session`) stays refused. The Docker builder is created and started when buildx
-  inspects it, stopped after 15 minutes without an exec connection, and removed on archive.
+  `BUILDX_BUILDER=nono-paseo`) and an exec into that container; `DOCKER_CONFIG` is the buildx
+  directory because the sandbox has no writable `~/.docker`, so host `~/.docker/config.json`
+  registry credentials and plugin locations are unavailable inside the sandbox. The daemon's own
+  BuildKit (`/grpc`, `/session`) stays refused. The Docker builder is created and started when
+  buildx inspects it, stopped after 15 minutes without an exec connection, and removed on archive.
 - When no usable daemon socket exists the launch proceeds without Docker access.
 
 Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
