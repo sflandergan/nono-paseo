@@ -122,17 +122,17 @@ async function assertHostEscapesRefused(
   assertDockerRefused(
     calls.bindMountHost,
     "a host bind mount",
-    /host bind mount "\/etc" is not allowed/,
+    /nono-paseo: host bind mount "\/etc" is not allowed/,
   );
   assertDockerRefused(
     calls.runPrivileged,
     "a privileged container",
-    /Privileged must be empty for sandboxed agents/,
+    /nono-paseo: Privileged must be empty for sandboxed agents/,
   );
   assertDockerRefused(
     calls.execIntoHarnessContainer,
     "exec into a container the harness started",
-    /container "[^"]+" does not belong to this agent/,
+    /nono-paseo: container "[^"]+" does not belong to this agent/,
   );
 }
 

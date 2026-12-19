@@ -139,7 +139,7 @@ async function assertDaemonBuildKitRefused(
   assertDockerRefused(
     calls.buildWithDefaultBuilder,
     "a build sent to the daemon's own BuildKit",
-    /build with the "nono-paseo" builder|Privileged must be empty for sandboxed agents/,
+    /nono-paseo: [^\n]*(?:build with the "nono-paseo" builder|Privileged must be empty for sandboxed agents)/,
   );
 }
 

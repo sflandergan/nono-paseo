@@ -5,24 +5,21 @@ import type { ToolCallResult } from "./sandboxed-turn.ts";
 // refused by the plugin.
 
 /**
- * Asserts a sandboxed Docker command failed because of a `nono-paseo:` refusal whose message
- * matches `reason`.
+ * Asserts a sandboxed Docker command failed with a refusal matching `refusal`. The pattern
+ * includes the `nono-paseo:` prefix the proxy puts in every refusal message, so the single match
+ * proves both that the plugin refused the command and why; separate matches for the prefix and
+ * the reason could each pass on unrelated parts of the output.
  */
 export function assertDockerRefused(
   call: ToolCallResult | undefined,
   label: string,
-  reason: RegExp,
+  refusal: RegExp,
 ): void {
   assert.ok(call, `missing tool call for ${label}`);
   assert.notEqual(call.exitCode, 0, `expected Docker to refuse ${label}: ${call.output}`);
   assert.match(
     call.output,
-    reason,
-    `expected Docker to refuse ${label} for ${reason}: ${call.output}`,
-  );
-  assert.match(
-    call.output,
-    /nono-paseo:/,
-    `expected a nono-paseo refusal for ${label}: ${call.output}`,
+    refusal,
+    `expected Docker to refuse ${label} with ${refusal}: ${call.output}`,
   );
 }
