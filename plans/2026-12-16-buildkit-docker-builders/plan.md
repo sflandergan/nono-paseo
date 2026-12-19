@@ -21,7 +21,7 @@ Copied from [spec.md](spec.md) and ADR 0004:
 - Launch with Docker access gains a read-write grant for the buildx directory, `DOCKER_CONFIG=<buildx directory>`, `BUILDX_CONFIG=<buildx directory>`, and `BUILDX_BUILDER=nono-paseo`; `DOCKER_BUILDKIT=0` is no longer set (see Assumptions for the failure case).
 - Failed Docker access setup never refuses a launch: a failed `docker buildx create` is logged and the launch proceeds without the buildx grant and variables.
 - Idle time: 15 minutes, a constant with a test-only override.
-- Docker builder identified by its recorded ID, never by name; concurrent provisionings for one agent share one in-flight operation.
+- Docker builder identified by its recorded ID; the name is consulted only to recover a lost record, after checking the owner label, the pinned image, and `seccomp=unconfined`; concurrent provisionings for one agent share one in-flight operation.
 - If provisioning fails, the proxy answers the inspect with a 500 whose message starts with `nono-paseo: could not prepare the agent's Docker builder:` and the reason, and logs it.
 - Non-goals: mediating the daemon's BuildKit, a shared Docker builder or warm cross-agent cache, registry cache/`--push`/multi-platform/`bake` testing, a custom seccomp profile, stopping Docker builders on clean Paseo shutdown, detecting a missing buildx installation.
 - `image-inspect` accepts the `manifests` query parameter; `POST /images/load` with `quiet` is already allowed.
