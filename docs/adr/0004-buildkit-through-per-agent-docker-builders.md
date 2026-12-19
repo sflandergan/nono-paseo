@@ -35,6 +35,11 @@ a shared builder would need an exec exception for a container the agent does not
   profiles hide, such as user namespaces, mounts, and nf_tables. Escaping the builder then requires
   a kernel exploit against the Docker host or VM kernel. A custom seccomp profile could narrow
   this later but must allow user namespaces anyway.
+- On Ubuntu 24.04 hosts the builder also needs the host to allow unprivileged user namespaces (the
+  `kernel.apparmor_restrict_unprivileged_userns` sysctl set to 0, or an AppArmor profile granting
+  `userns` to rootlesskit); the container's seccomp and AppArmor options do not bypass the host
+  restriction. Without it the builder exits at start and builds fail. CI sets the sysctl on its
+  runner.
 - Each agent's build cache is separate and starts cold; built images are copied into the daemon
   through `POST /images/load`.
 - A launch with a buildx builder definition points `DOCKER_CONFIG` at the per-agent buildx

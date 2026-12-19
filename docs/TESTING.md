@@ -25,7 +25,9 @@ value is used on CI. The value exceeds the longest measured gap between builds i
 scenario (87 ms), keeping the builder running between builds. The BuildKit scenario pulls
 `moby/buildkit` and the `docker/dockerfile` frontend, so it also needs outbound network, and the
 Docker builder (rootless, `seccomp=unconfined` and `apparmor=unconfined`) must be able to start on
-the host daemon.
+the host daemon. On Ubuntu 24.04 hosts that requires allowing unprivileged user namespaces
+(`kernel.apparmor_restrict_unprivileged_userns=0`, as CI sets on its runner, or an AppArmor profile
+granting `userns` to rootlesskit); without it the builder exits at start and builds fail.
 
 A gate passes only when its commands run and pass. An unavailable command, install, Docker, kernel
 enforcement, or artifact is reported as unavailable or failed with the exact command and exit code;
