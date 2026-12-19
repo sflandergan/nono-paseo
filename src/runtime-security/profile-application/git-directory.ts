@@ -33,18 +33,13 @@ export type GitDirectories =
  * have the structure git creates: `HEAD` in the git directory; `objects/` and `refs/` in the git
  * common directory; the git directory directly under the common directory's `worktrees/` folder,
  * or the git directory itself holding `objects/` and `refs/` when there is no `commondir` file.
- * Any other malformed or missing input, failed check, or IO error yields `null` instead of an
- * error: doubt resolves to no git directories and never refuses the opening.
+ * Any other malformed or missing input, failed check, or IO error yields `null`: no usable git
+ * directories were found.
  */
 export async function resolveGitDirectories(
   worktreeDirectory: DirectoryPath,
 ): Promise<GitDirectories | null> {
-  try {
-    return await discoverGitDirectories(worktreeDirectory);
-  } catch {
-    // Discovery problems are never launch failures: doubt resolves to no git directories.
-    return null;
-  }
+  return discoverGitDirectories(worktreeDirectory);
 }
 
 /** Files that discovery reads or checks inside a worktree directory or a git directory. */

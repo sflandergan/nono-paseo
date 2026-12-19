@@ -2,7 +2,7 @@ import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plug
 import { isSupportedProvider } from "../supported-provider.ts";
 import type { UnixSocketPath } from "../docker-access/unix-socket-path.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
-import { resolveGitDirectories } from "./git-directory.ts";
+import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
@@ -33,10 +33,10 @@ export interface ApplyProfileOptions {
  * keeps a single read-only grant. Failed discovery adds nothing and never refuses the opening. A
  * missing workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
  * directory, or an unavailable nono prerequisite rejects the opening. When a Docker daemon proxy
- * socket is supplied
- * for this agent, the launch also gains a connect-only grant for that socket and the matching
- * `DOCKER_HOST` environment; without one, the launch is byte-identical to a profile-only opening.
- * Other providers, and every unrelated request field, pass through unchanged.
+ * socket is supplied for this agent, the launch also gains a connect-only grant for that socket
+ * and the matching `DOCKER_HOST` environment; without one, the launch is the same as a
+ * profile-only opening. Other providers, and every unrelated request field, pass through
+ * unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
@@ -51,7 +51,7 @@ export async function applyProfile(
   const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
-  const gitDirectories = (await resolveGitDirectories(scope)) ?? undefined;
+  const gitDirectories = await findGitDirectories(scope);
   const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
   const launch = await buildNonoLaunchCommand(
     {
@@ -77,6 +77,19 @@ export async function applyProfile(
   }
 
   return { ...request, wrap: launch, env: { ...request.env, ...dockerEnvironment } };
+}
+
+/**
+ * Finds the git directories to grant for the scope. Any failure while looking is treated as
+ * "none found": a doubtful git directory must never refuse the opening, and no grant follows
+ * from it.
+ */
+async function findGitDirectories(scope: DirectoryPath): Promise<GitDirectories | undefined> {
+  try {
+    return (await resolveGitDirectories(scope)) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 async function resolveWorkspaceDirectory(
