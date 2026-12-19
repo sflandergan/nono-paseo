@@ -47,10 +47,10 @@ Glossary: [Runtime Security](../../docs/contexts/runtime-security/CONTEXT.md). N
 | **Agent Docker object** | `agent-docker-objects.ts` (`recordDockerBuilder`, `dockerBuilder`, state field `dockerBuilder`), `agent-docker-objects-file.ts` |
 | **Docker daemon proxy** | `docker-daemon-proxy/provision-docker-builder-on-inspect.ts`, `http-request-relay.ts`, `upgrade-request-relay.ts`, `docker-request-decision.ts` (`DockerProxyContext.dockerBuilder`) |
 | **Docker request policy** / **Docker route policy** | `request-policy/route-policies/image-route-policies.ts` (`image-inspect` `manifests`), `request-policy/docker-request-policy.ts` (`/grpc`, `/session` refusal) |
-| **Docker access** | `docker-access.ts`, `docker-access-opening.ts` (`DockerAccessOpening`), `agent-proxy-registry.ts`, `agent-docker-objects-removal.ts`, `archived-agent-clean-up.ts` |
+| **Docker access** | `docker-access.ts`, `agent-launch-docker-access.ts` (`AgentLaunchDockerAccess`), `agent-proxy-registry.ts`, `agent-docker-objects-removal.ts`, `archived-agent-clean-up.ts` |
 | **Profile application** | `profile-application/apply-profile.ts` (`ApplyProfileOptions.docker`), `profile-application/nono.ts` (`buildxDirectory` grant) |
 
-Value objects introduced: `DockerBuilderName` (branded, derived only by `dockerBuilderNameFor`), `BuildxBuilderDefinition` (validated `DirectoryPath` plus the builder name), `DockerAccessOpening` (the Docker daemon proxy socket plus the buildx builder definition or `null`). Reused: `AgentId`, `AgentPathKey`, `ContainerId`, `DirectoryPath`, `UnixSocketPath`, `ContainerReference`.
+Value objects introduced: `DockerBuilderName` (branded, derived only by `dockerBuilderNameFor`), `BuildxBuilderDefinition` (validated `DirectoryPath` plus the builder name), `AgentLaunchDockerAccess` (the Docker daemon proxy socket plus the buildx builder definition or `null`). Reused: `AgentId`, `AgentPathKey`, `ContainerId`, `DirectoryPath`, `UnixSocketPath`, `ContainerReference`.
 
 ## Docs used
 

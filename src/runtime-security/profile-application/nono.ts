@@ -32,10 +32,10 @@ export interface BuildNonoLaunchCommandInput {
    */
   readonly dockerProxySocketPath: string | null;
   /**
-   * The agent's buildx directory, which receives read-write access so buildx can keep its state.
-   * Omitted means the vector is exactly as without it.
+   * The agent's buildx directory, which receives read-write access so buildx can keep its state;
+   * `null` means no buildx builder definition.
    */
-  readonly buildxDirectory?: DirectoryPath;
+  readonly buildxDirectory: DirectoryPath | null;
 }
 
 /** Inputs for building a nono launch command. */
@@ -64,8 +64,8 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
  * each as one literal argument, plus a launch grant for the git directories outside the scope (see
- * `gitDirectoryArguments`), a read-write grant for the agent's buildx directory when one is
- * supplied, and, when supplied, a connect-only grant for the agent's Docker daemon proxy socket,
+ * `gitDirectoryArguments`), a read-write grant for the agent's buildx directory when it is not
+ * `null`, and, when not `null`, a connect-only grant for the agent's Docker daemon proxy socket,
  * and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
@@ -116,7 +116,7 @@ function buildNonoArguments(
     "--read",
     openCodeRuntimeDirectory,
     ...gitDirectoryArguments(scope, gitDirectories),
-    ...(buildxDirectory ? ["--allow", buildxDirectory] : []),
+    ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
     ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
   ];

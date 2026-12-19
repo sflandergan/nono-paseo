@@ -2,11 +2,12 @@ import type { BuildxBuilderDefinition } from "./docker-builder/buildx-builder-de
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 /**
- * What an opening with Docker access hands to the agent's launch.
+ * What Docker access gives one launch of an agent: its Docker daemon proxy socket and, when
+ * written, its buildx builder definition.
  */
 
-/** What an opening with Docker access gives the launch. */
-export interface DockerAccessOpening {
+/** What Docker access gives one launch of an agent. */
+export interface AgentLaunchDockerAccess {
   /** The agent's Docker daemon proxy socket. */
   readonly socketPath: UnixSocketPath;
   /** The agent's buildx builder definition; `null` when `docker buildx create` failed. */

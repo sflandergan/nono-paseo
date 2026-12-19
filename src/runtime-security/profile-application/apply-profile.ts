@@ -1,6 +1,6 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { isSupportedProvider } from "../supported-provider.ts";
-import type { DockerAccessOpening } from "../docker-access/docker-access-opening.ts";
+import type { AgentLaunchDockerAccess } from "../docker-access/agent-launch-docker-access.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
@@ -15,12 +15,12 @@ import { resolveWorkspaceScope } from "./scope.ts";
 /** Additions an opening of a supported provider may carry. */
 export interface ApplyProfileOptions {
   /**
-   * The agent's Docker access for this launch; omitted or `null` without it. Its socket adds a
+   * The agent's Docker access for this launch; `null` means no Docker access. Its socket adds a
    * connect-only grant and `DOCKER_HOST`. Its buildx builder definition adds a read-write grant for
    * its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`; without one the
    * launch keeps `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
    */
-  readonly docker?: DockerAccessOpening | null;
+  readonly docker: AgentLaunchDockerAccess | null;
   /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
   readonly deadline: number;
 }
@@ -57,18 +57,17 @@ export async function applyProfile(
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
-  const docker = options.docker ?? null;
   const launch = await buildNonoLaunchCommand(
     {
       scope,
       openCodeRuntimeDirectory,
       gitDirectories,
-      dockerProxySocketPath: docker?.socketPath ?? null,
-      buildxDirectory: docker?.buildx?.directory,
+      dockerProxySocketPath: options.docker?.socketPath ?? null,
+      buildxDirectory: options.docker?.buildx?.directory ?? null,
     },
     { signal: context.signal, deadline: options.deadline },
   );
-  const dockerEnvironment = dockerEnvironmentFor(docker);
+  const dockerEnvironment = dockerEnvironmentFor(options.docker);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
   // to return the same wrap or fail the opening.
@@ -125,7 +124,7 @@ function launchWrapsMatch(existing: readonly string[], launch: readonly string[]
 }
 
 function dockerEnvironmentFor(
-  docker: DockerAccessOpening | null,
+  docker: AgentLaunchDockerAccess | null,
 ): Readonly<Record<string, string>> {
   if (docker === null) {
     return {};

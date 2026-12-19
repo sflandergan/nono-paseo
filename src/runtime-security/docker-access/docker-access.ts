@@ -13,7 +13,7 @@ import { openBuildxBuilderDefinition } from "./docker-builder/buildx-builder-def
 import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
 import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
-import type { DockerAccessOpening } from "./docker-access-opening.ts";
+import type { AgentLaunchDockerAccess } from "./agent-launch-docker-access.ts";
 import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
 
 /**
@@ -49,7 +49,7 @@ export interface DockerAccess {
     agentId: AgentId,
     context: PluginHookContext,
     deadline: number,
-  ): Promise<DockerAccessOpening | null>;
+  ): Promise<AgentLaunchDockerAccess | null>;
   /**
    * Stops the agent's proxy and forgets its Docker builder, waiting for its provisioning, then
    * removes its Docker objects from the daemon, containers first, then networks, then volumes;

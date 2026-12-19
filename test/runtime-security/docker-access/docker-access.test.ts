@@ -13,7 +13,7 @@ import {
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
 import { dockerDaemonProxySocketPath } from "../../../src/runtime-security/docker-access/agent-proxy-registry.ts";
 import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
-import type { DockerAccessOpening } from "../../../src/runtime-security/docker-access/docker-access-opening.ts";
+import type { AgentLaunchDockerAccess } from "../../../src/runtime-security/docker-access/agent-launch-docker-access.ts";
 import {
   createDockerAccess,
   type DockerAccess,
@@ -123,15 +123,15 @@ async function openAgent(
   agentId = "agent-1",
   context = hookContext(),
 ): Promise<string | null> {
-  return (await openOpening(access, agentId, context))?.socketPath ?? null;
+  return (await openLaunchAccess(access, agentId, context))?.socketPath ?? null;
 }
 
-function openOpening(
+function openLaunchAccess(
   access: DockerAccess,
   agentId = "agent-1",
   context = hookContext(),
   deadline = hookDeadlineFrom(),
-): Promise<DockerAccessOpening | null> {
+): Promise<AgentLaunchDockerAccess | null> {
   return access.openAgent(agentIdFrom(agentId), context, deadline);
 }
 
@@ -347,9 +347,9 @@ test("an agent Paseo cannot report on keeps its Docker objects during the clean-
 
 test("opening an agent writes its buildx builder definition against the real daemon socket", async (t) => {
   const fixture = await createFixture(t);
-  const opening = await openOpening(createAccess(t, fixture));
+  const launchAccess = await openLaunchAccess(createAccess(t, fixture));
   const directory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
-  assert.deepEqual(opening?.buildx, { directory, builderName: "nono-paseo" });
+  assert.deepEqual(launchAccess?.buildx, { directory, builderName: "nono-paseo" });
   assert.match(
     await readFile(join(directory, "arguments"), "utf8"),
     new RegExp(`docker-container://${dockerBuilderNameFor(agentIdFrom("agent-1"))}\\n$`),
@@ -362,7 +362,7 @@ test("opening an agent writes its buildx builder definition against the real dae
 
 test("opening an agent starts pulling the Docker builder image in the background", async (t) => {
   const fixture = await createFixture(t);
-  await openOpening(createAccess(t, fixture));
+  await openLaunchAccess(createAccess(t, fixture));
   await eventually(() => fixture.daemon.hasImage(DOCKER_BUILDER_IMAGE), "the image pull");
 });
 
@@ -372,10 +372,10 @@ test("a failing docker buildx create opens the agent without a buildx definition
     fixture.binDirectory,
     "#!/bin/sh\necho 'buildx is not installed' >&2\nexit 1\n",
   );
-  const opening = await openOpening(createAccess(t, fixture));
-  assert.equal(opening?.buildx, null);
-  assert.ok(opening?.socketPath);
-  assert.equal(await pingStatus(opening.socketPath), 200);
+  const launchAccess = await openLaunchAccess(createAccess(t, fixture));
+  assert.equal(launchAccess?.buildx, null);
+  assert.ok(launchAccess?.socketPath);
+  assert.equal(await pingStatus(launchAccess.socketPath), 200);
   assert.ok(
     fixture.warnings.some(
       (message) =>
@@ -392,16 +392,16 @@ test("an aborted opening opens the agent without a buildx definition", async (t)
   const controller = new AbortController();
   controller.abort();
   const context = { ...hookContext(), signal: controller.signal };
-  const opening = await openOpening(createAccess(t, fixture), "agent-1", context);
-  assert.equal(opening?.buildx, null);
-  assert.ok(opening?.socketPath);
-  assert.equal(await pingStatus(opening.socketPath), 200);
+  const launchAccess = await openLaunchAccess(createAccess(t, fixture), "agent-1", context);
+  assert.equal(launchAccess?.buildx, null);
+  assert.ok(launchAccess?.socketPath);
+  assert.equal(await pingStatus(launchAccess.socketPath), 200);
 });
 
 test("opening an agent whose DOCKER_HOST is not a unix socket gives no Docker access", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture, { DOCKER_HOST: "tcp://127.0.0.1:2375" });
-  assert.equal(await openOpening(access), null);
+  assert.equal(await openLaunchAccess(access), null);
 });
 
 const SHORT_IDLE_ENV = { NONO_PASEO_DOCKER_BUILDER_IDLE_MS: "60" };
@@ -432,9 +432,9 @@ test("archiving an agent removes its Docker builder with its other containers an
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   const builderId = await seedRunningDockerBuilder(fixture, "agent-1", "a");
-  const opening = await openOpening(access);
+  const launchAccess = await openLaunchAccess(access);
   const directory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
-  assert.ok(opening?.buildx);
+  assert.ok(launchAccess?.buildx);
   await stat(directory);
   await archiveAgent(access, "agent-1");
   assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
@@ -478,7 +478,7 @@ test("archiving an agent while its Docker builder is being provisioned removes t
 test("archiving an agent that never created a Docker object still deletes its buildx directory", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
-  await openOpening(access);
+  await openLaunchAccess(access);
   await archiveAgent(access, "agent-1");
   await assert.rejects(stat(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))), {
     code: "ENOENT",
@@ -489,7 +489,7 @@ test("archiving an agent keeps its buildx directory while the daemon refuses to 
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   await seedDockerObjects(fixture, "agent-1");
-  await openOpening(access);
+  await openLaunchAccess(access);
   fixture.daemon.volumeRemoveStatus = 409;
   await archiveAgent(access, "agent-1");
   await stat(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1")));
