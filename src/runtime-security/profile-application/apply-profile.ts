@@ -12,14 +12,13 @@ import { resolveWorkspaceScope } from "./scope.ts";
  * git grants, and the optional Docker daemon proxy socket grant.
  */
 
-/** Optional additions an opening of a supported provider may carry. */
+/** Additions an opening of a supported provider may carry. */
 export interface ApplyProfileOptions {
   /**
-   * The agent's Docker daemon proxy socket, when Docker access is listening for this agent.
-   * Supplied together with its environment or not at all; `null`/absent leaves the launch
-   * vector and environment exactly as without it.
+   * The agent's Docker daemon proxy socket, or `null` when Docker access is not listening
+   * for this agent. `null` leaves the launch vector and environment exactly as without it.
    */
-  readonly dockerDaemonProxySocket?: UnixSocketPath | null;
+  readonly dockerDaemonProxySocket: UnixSocketPath | null;
 }
 
 /**
@@ -41,7 +40,7 @@ export interface ApplyProfileOptions {
 export async function applyProfile(
   request: PluginSessionOpenRequest,
   context: PluginHookContext,
-  options: ApplyProfileOptions = {},
+  options: ApplyProfileOptions,
 ): Promise<PluginSessionOpenRequest> {
   if (!isSupportedProvider(request)) {
     return request;
@@ -52,17 +51,16 @@ export async function applyProfile(
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
-  const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
   const launch = await buildNonoLaunchCommand(
     {
       scope,
       openCodeRuntimeDirectory,
       gitDirectories,
-      dockerProxySocketPath: dockerDaemonProxySocket,
+      dockerProxySocketPath: options.dockerDaemonProxySocket,
     },
     { signal: context.signal },
   );
-  const dockerEnvironment = dockerEnvironmentForSocket(dockerDaemonProxySocket ?? null);
+  const dockerEnvironment = dockerEnvironmentForSocket(options.dockerDaemonProxySocket);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
   // to return the same wrap or fail the opening.

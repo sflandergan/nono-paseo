@@ -223,7 +223,9 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
       },
       async () => {
         const request = openRequest(fixture);
-        const withoutDocker = await applyProfile(request, hookContext());
+        const withoutDocker = await applyProfile(request, hookContext(), {
+          dockerDaemonProxySocket: null,
+        });
         const first = await installed.open({ request }, hookContext());
         const second = await installed.open(
           { request: openRequest(fixture, { agentId: "agent-2" }) },

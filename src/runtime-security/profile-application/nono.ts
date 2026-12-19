@@ -24,11 +24,12 @@ export interface BuildNonoLaunchCommandInput {
    */
   readonly gitDirectories: GitDirectories | null;
   /**
-   * The per-agent Docker daemon proxy socket path. When present, the launch gains a connect-only
-   * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
-   * exactly as without Docker access.
+   * The per-agent Docker daemon proxy socket path, or `null` when Docker access is not
+   * listening for this agent. When present, the launch gains a connect-only
+   * `--allow-unix-socket` grant for exactly this socket; `null` means the vector is exactly
+   * as without Docker access.
    */
-  readonly dockerProxySocketPath?: string;
+  readonly dockerProxySocketPath: string | null;
 }
 
 /** Inputs for building a nono launch command. */

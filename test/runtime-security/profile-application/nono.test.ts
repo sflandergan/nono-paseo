@@ -130,6 +130,7 @@ function launchWithGitDirectories(
       scope,
       openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       gitDirectories,
+      dockerProxySocketPath: null,
     }),
   );
 }
@@ -296,6 +297,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -316,6 +318,7 @@ test("checking the official OpenCode profile runs nono profile show", async () =
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -341,6 +344,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
     const executable = await realpath(fixture.executable);
@@ -462,6 +466,7 @@ test("a workspace without git directories keeps the launch vector unchanged", as
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -489,6 +494,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -517,6 +523,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -542,6 +549,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -569,6 +577,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -592,7 +601,12 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand(
-        { scope, openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory, gitDirectories: null },
+        {
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
+        },
         { signal: controller.signal },
       ),
     );
@@ -618,6 +632,7 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -649,6 +664,7 @@ test("an installed official pack is not pulled", async () => {
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -671,6 +687,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -701,11 +718,13 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ]),
     );
@@ -725,7 +744,12 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand(
-        { scope, openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory, gitDirectories: null },
+        {
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
+        },
         { signal: controller.signal },
       ),
     );
@@ -755,6 +779,7 @@ test("an installed but unusable profile is not pulled", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       /unusable description/i,
@@ -776,6 +801,7 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
     scope: directory,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: null,
+    dockerProxySocketPath: null,
   });
 }
 
@@ -785,6 +811,7 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     // @ts-expect-error Raw OpenCode runtime directory strings must be validated with resolveDirectoryPath.
     openCodeRuntimeDirectory: directory,
     gitDirectories: null,
+    dockerProxySocketPath: null,
   });
 }
 
@@ -797,5 +824,6 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
       // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
       gitDirectory: directory,
     },
+    dockerProxySocketPath: null,
   });
 }
