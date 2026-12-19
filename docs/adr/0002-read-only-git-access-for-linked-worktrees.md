@@ -78,6 +78,9 @@ Rejected alternatives:
 
 ## Consequences
 
+Some of the risks below can be mitigated through the harness's security model (its file-operation
+permissions), rather than by the sandbox grant.
+
 - Local git operations work for a sandboxed agent in a linked worktree whose git directory links
   back to the workspace, as proven by the integration suite: `add`, `commit` (with the new commit
   visible from the main checkout), branch create/switch, `stash`/`stash pop`, `tag`, `reset --hard`,
@@ -95,12 +98,12 @@ Rejected alternatives:
   file-operation permissions.
 - **Mitigation lives in the harness.** Denying agent writes to the shared git configuration
   (`config`, `hooks/`, `info/`) is a file-operation permission of the harness, for example OpenCode
-  `edit` rules, enforced at tool level rather than by the sandbox; the README shows an example.
+  `edit` rules, enforced at tool level rather than by the sandbox.
 - **Held:** sibling worktree content (their checkouts outside the git common directory) stays
   unreadable.
 - **Unchanged:** read access to the shared git configuration, including credential-bearing remote
   URLs.
-- Limitations (also in the README): a git directory without a `commondir` file — a main worktree's
+- Limitations: a git directory without a `commondir` file — a main worktree's
   git directory outside the workspace, such as a submodule or separate git directory — stays
   read-only (issue #31). Branch and tag deletion, `gc`, and `pack-refs` are no longer blocked by
   the grants but are not asserted by the integration suite.
