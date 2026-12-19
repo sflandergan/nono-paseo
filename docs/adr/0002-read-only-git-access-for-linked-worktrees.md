@@ -4,26 +4,33 @@ Status: Accepted 2026-12-16, revised 2026-12-17.
 
 ## Context
 
-Issue #15 reported that a sandboxed OpenCode agent in a linked git worktree could not access its
-git directories, and the plugin answered with read-only grants to the git directory and git common
-directory. Read-only git commands (`rev-parse`, `log`, `diff`) then worked, while local writes
-(`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`, `rebase`/merge) stayed denied —
-unlike a repo-root workspace, whose `.git` directory already sits inside the read-write scope
-grant (issue #3).
-
-The first revision for issue #3 tried to split the grant: read-write to the per-worktree git
-directory and to the git common directory's history subdirectories (`objects/`, `refs/`, `logs/`,
-`reftable/`), read-only to the common directory's root, so the shared `config` and `hooks/` would
-stay unwritable. That split breaks supported operations. Git's files ref backend takes
-`<common>/packed-refs.lock` before deleting *any* ref, including the per-worktree pseudorefs
-(`CHERRY_PICK_HEAD`, `AUTO_MERGE`, `REBASE_HEAD`) that `rebase`, `cherry-pick`, and `revert` remove
-when they finish. With the lock denied, git ignores the failed deletion and exits 0; the leftover
-state then makes the next `git switch` fail with "cannot switch branch while cherry-picking". No
-grant narrower than the whole root fixes this: Landlock cannot grant creation of one
-not-yet-existing file. The operator therefore chose to grant the git common directory read-write
-and explicitly accepted the security regression recorded below.
+- Issue #15: the sandbox blocked a linked worktree's git directories, so even reads failed; the
+  plugin first granted both read-only.
+- Issue #3: local git writes (`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`,
+  `rebase`/merge) stayed denied in a linked worktree, unlike a repo-root workspace whose `.git`
+  directory sits inside the read-write scope.
+- Git's ref updates lock `packed-refs` in the git common directory root, so no grant narrower than
+  the whole git common directory works (Landlock cannot grant creation of one not-yet-existing
+  file). The operator accepted the resulting wide permission.
 
 ## Decision
+
+Layout of a linked worktree and its git directories:
+
+```text
+<main-repository>/.git/                  git common directory (shared by every worktree)
+├── objects/  refs/  packed-refs         shared git history
+├── config  hooks/  info/                shared git configuration
+└── worktrees/<name>/                    git directory of one linked worktree
+    ├── HEAD  index                      state of that worktree only
+    ├── gitdir                           path back to the worktree's `.git` file
+    └── commondir                        path to the git common directory (`../..`)
+<worktree>/.git                          a file: `gitdir: <main-repository>/.git/worktrees/<name>`
+```
+
+A linked worktree's `.git` is a file pointing at its git directory; the `commondir` file marks a
+linked worktree. A git directory without a `commondir` file (a submodule or separate git
+directory) is its own git common directory.
 
 Before launching a supported provider, the plugin inspects only the worktree directory's own
 `.git` on the trusted host. It grants git access only when:
@@ -77,16 +84,18 @@ Rejected alternatives:
   `merge --no-ff`, and `rebase` (finishing on `profile-application` with no leftover sequencer
   state), plus reads (`rev-parse`, `log`, `diff`, `status`). Sibling worktree content is not
   readable.
-- **Accepted regression: shared git configuration is agent-writable.** A linked-worktree agent can
-  rewrite the shared `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases) and plant
-  files in `hooks/` and `info/`. Git run later on the host — in the main checkout or any sibling
-  worktree, by the user or by tools — executes that configuration and those hooks outside the
-  sandbox. For linked worktrees the sandbox therefore no longer contains the agent against a host
-  git invocation. This matches the exposure a repo-root workspace already has, whose `.git`
-  directory sits inside the scope grant.
+- **Accepted: shared git configuration is agent-writable.** A linked-worktree agent can rewrite
+  the shared `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases) and plant files in
+  `hooks/` and `info/`. Git run later on the host — in the main checkout or any sibling worktree,
+  by the user or by tools — executes that configuration and those hooks outside the sandbox. The
+  sandbox grant does not stop it; this is the same exposure a repo-root workspace already has.
 - **Accepted: shared-repository write access.** The agent can create, move, or delete refs, rewrite
   `packed-refs`, create or corrupt objects (including `objects/info/alternates`), and write other
-  worktrees' git directories under `worktrees/`.
+  worktrees' git directories under `worktrees/`. These too can be limited by the harness's
+  file-operation permissions.
+- **Mitigation lives in the harness.** Denying agent writes to the shared git configuration
+  (`config`, `hooks/`, `info/`) is a file-operation permission of the harness, for example OpenCode
+  `edit` rules, enforced at tool level rather than by the sandbox; the README shows an example.
 - **Held:** sibling worktree content (their checkouts outside the git common directory) stays
   unreadable.
 - **Unchanged:** read access to the shared git configuration, including credential-bearing remote
