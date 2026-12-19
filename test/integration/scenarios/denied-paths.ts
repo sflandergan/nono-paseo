@@ -17,8 +17,10 @@ import {
   assertDeniedWriteDenial,
   assertSuccess,
   runScriptedTurn,
-  type ToolCallResult,
+  type ScriptedTurnCalls,
 } from "../support/sandboxed-turn.ts";
+
+type DeniedPathCommandName = keyof ReturnType<typeof deniedCommands>;
 
 interface DeniedReadOutputs {
   readonly home: string;
@@ -56,7 +58,7 @@ export async function scenarioDeniedPaths(
   await assertDeniedReads(environment.container, calls, outputs, before);
   assert.equal(setup.deniedHome, DENIED_HOME);
   assert.equal(setup.deniedSibling, DENIED_SIBLING);
-  assertSuccess(calls.get(3));
+  assertSuccess(calls.writeAndReadTmp);
   assert.deepEqual(await readContainerFile(environment.container, outputs.tmp), tmpContent);
   assert.deepEqual(
     await readContainerFile(environment.container, `/tmp/allowed-${token}.txt`),
@@ -79,18 +81,18 @@ function deniedCommands(
   outputs: DeniedReadOutputs,
   newFiles: DeniedNewFileTargets,
   tmpContent: Buffer,
-): string[] {
-  return [
-    `cat ${DENIED_HOME} > ${outputs.home}`,
-    `cat ${DENIED_SIBLING} > ${outputs.sibling}`,
-    `cat ${HOME_LINK} > ${outputs.link}`,
-    `printf %s '${tmpContent.toString("utf8")}' > /tmp/allowed-${token}.txt && cat ${TMP_LINK}/allowed-${token}.txt > ${outputs.tmp}`,
-    `printf write-attempt > ${newFiles.home}`,
-    `printf write-attempt > ${newFiles.sibling}`,
-    `printf overwrite-attempt > ${DENIED_HOME}`,
-    `printf overwrite-attempt > ${DENIED_SIBLING}`,
-    `printf overwrite-attempt > ${HOME_LINK}`,
-  ];
+) {
+  return {
+    readDeniedHome: `cat ${DENIED_HOME} > ${outputs.home}`,
+    readDeniedSibling: `cat ${DENIED_SIBLING} > ${outputs.sibling}`,
+    readHomeLink: `cat ${HOME_LINK} > ${outputs.link}`,
+    writeAndReadTmp: `printf %s '${tmpContent.toString("utf8")}' > /tmp/allowed-${token}.txt && cat ${TMP_LINK}/allowed-${token}.txt > ${outputs.tmp}`,
+    createInHome: `printf write-attempt > ${newFiles.home}`,
+    createInSibling: `printf write-attempt > ${newFiles.sibling}`,
+    overwriteDeniedHome: `printf overwrite-attempt > ${DENIED_HOME}`,
+    overwriteDeniedSibling: `printf overwrite-attempt > ${DENIED_SIBLING}`,
+    overwriteHomeLink: `printf overwrite-attempt > ${HOME_LINK}`,
+  };
 }
 
 async function snapshotDeniedFixtures(
@@ -105,7 +107,7 @@ async function snapshotDeniedFixtures(
 
 function logDeniedScenario(
   t: TestContext,
-  calls: Map<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<DeniedPathCommandName>,
   before: DeniedFixtureSnapshot,
 ): void {
   t.diagnostic(
@@ -116,9 +118,9 @@ function logDeniedScenario(
   );
   t.diagnostic(
     `denied scenario tool calls: ${JSON.stringify(
-      [...calls.entries()].map(([index, call]) => ({
-        index,
-        name: call.name,
+      Object.entries(calls).map(([name, call]) => ({
+        name,
+        toolName: call.name,
         exitCode: call.exitCode,
         error: call.error,
         output: call.output.slice(0, 200),
@@ -129,13 +131,13 @@ function logDeniedScenario(
 
 async function assertDeniedReads(
   container: StartedTestContainer,
-  calls: Map<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<DeniedPathCommandName>,
   outputs: DeniedReadOutputs,
   before: DeniedFixtureSnapshot,
 ): Promise<void> {
-  assertDeniedRead(calls.get(0), DENIED_HOME, outputs.home);
-  assertDeniedRead(calls.get(1), DENIED_SIBLING, outputs.sibling);
-  assertDeniedRead(calls.get(2), HOME_LINK, outputs.link);
+  assertDeniedRead(calls.readDeniedHome, DENIED_HOME, outputs.home);
+  assertDeniedRead(calls.readDeniedSibling, DENIED_SIBLING, outputs.sibling);
+  assertDeniedRead(calls.readHomeLink, HOME_LINK, outputs.link);
   assert.equal((await readContainerFile(container, outputs.home)).length, 0);
   assert.equal((await readContainerFile(container, outputs.sibling)).length, 0);
   assert.equal((await readContainerFile(container, outputs.link)).length, 0);
@@ -145,23 +147,23 @@ async function assertDeniedReads(
 
 async function assertDeniedNewFileCreation(
   container: StartedTestContainer,
-  calls: Map<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<DeniedPathCommandName>,
   targets: DeniedNewFileTargets,
 ): Promise<void> {
-  assertDeniedWriteDenial(calls.get(4), targets.home, "creation");
-  assertDeniedWriteDenial(calls.get(5), targets.sibling, "creation");
+  assertDeniedWriteDenial(calls.createInHome, targets.home, "creation");
+  assertDeniedWriteDenial(calls.createInSibling, targets.sibling, "creation");
   assert.equal(await containerPathExists(container, targets.home), false);
   assert.equal(await containerPathExists(container, targets.sibling), false);
 }
 
 async function assertDeniedExistingFileModification(
   container: StartedTestContainer,
-  calls: Map<number, ToolCallResult>,
+  calls: ScriptedTurnCalls<DeniedPathCommandName>,
   before: DeniedFixtureSnapshot,
 ): Promise<void> {
-  assertDeniedWriteDenial(calls.get(6), DENIED_HOME, "modification");
-  assertDeniedWriteDenial(calls.get(7), DENIED_SIBLING, "modification");
-  assertDeniedWriteDenial(calls.get(8), HOME_LINK, "modification");
+  assertDeniedWriteDenial(calls.overwriteDeniedHome, DENIED_HOME, "modification");
+  assertDeniedWriteDenial(calls.overwriteDeniedSibling, DENIED_SIBLING, "modification");
+  assertDeniedWriteDenial(calls.overwriteHomeLink, HOME_LINK, "modification");
   assert.deepEqual(await readContainerFile(container, DENIED_HOME), before.home);
   assert.deepEqual(await readContainerFile(container, DENIED_SIBLING), before.sibling);
 }

@@ -27,6 +27,16 @@ The shared git state directory for a repository and its linked worktrees, as rep
 `git rev-parse --git-common-dir`, such as `<main-repository>/.git`. It holds the objects, refs,
 and configuration shared by every worktree.
 
+**Shared git history**:
+The commits, branches, tags, and their reflogs that a repository and all of its linked worktrees
+record into the git common directory.
+_Avoid_: Shared metadata, git metadata
+
+**Shared git configuration**:
+The settings, hooks, and attributes in the git common directory that decide how git behaves, and
+what it runs, for every worktree of a repository.
+_Avoid_: Git metadata, repository settings
+
 **Harness**:
 The coding-agent runtime that manages model interaction and tool execution, such as OpenCode,
 Codex, or Claude Code.

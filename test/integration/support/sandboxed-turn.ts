@@ -23,44 +23,55 @@ export interface TurnToolNames {
   readonly toolNames: readonly string[];
 }
 
+/** A scripted turn's commands, keyed by a name that says what each command proves. */
+export type ScriptedCommands<Name extends string> = Readonly<Record<Name, string>>;
+
+/** The shell tool call of each named command in one scripted turn. */
+export type ScriptedTurnCalls<Name extends string> = Readonly<Record<Name, ToolCallResult>>;
+
 type TimelineEntry = Awaited<
   ReturnType<PaseoAgentHandle["timeline"]["refetch"]>
 >["entries"][number];
 
 /**
- * Runs one scripted turn and returns the shell tool calls that belong to it.
+ * Runs one scripted turn and returns each named command's shell tool call.
  *
- * The plan travels only through the fixture model prompt; the model server replays each command
- * as a `shell` tool call and ends with `PROFILE_APPLICATION_DONE:<token>`.
+ * The plan travels only through the fixture model prompt; the model server replays each command,
+ * in the insertion order of `commands`, as a `shell` tool call and ends with
+ * `PROFILE_APPLICATION_DONE:<token>`. Names must not be integer-like, so insertion order holds.
  */
-export async function runScriptedTurn(
+export async function runScriptedTurn<const Name extends string>(
   environment: Environment,
   agent: PaseoAgentHandle,
   token: string,
-  commands: readonly string[],
-): Promise<Map<number, ToolCallResult>> {
-  const plan = JSON.stringify({ token, commands });
+  commands: ScriptedCommands<Name>,
+): Promise<ScriptedTurnCalls<Name>> {
+  const names = Object.keys(commands) as Name[];
+  const plan = JSON.stringify({ token, commands: names.map((name) => commands[name]) });
   const prompt = `PROFILE_APPLICATION_TURN:\nPROFILE_APPLICATION_PLAN_B64:${Buffer.from(plan).toString("base64url")}`;
   const result = await agent.run(prompt, { timeoutMs: TURN_TIMEOUT_MS });
   assert.equal(result.status, "idle", `turn failed: ${result.error ?? result.status}`);
   assert.equal(result.lastMessage, `PROFILE_APPLICATION_DONE:${token}`);
   const page = await agent.timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
-  const calls = new Map<number, ToolCallResult>();
+  const indexedCalls: [number, ToolCallResult][] = [];
   for (const call of toolCallsFrom(page.entries)) {
     const prefix = `call_${token}_`;
     if (!call.callId.startsWith(prefix)) continue;
     const index = Number(call.callId.slice(prefix.length));
-    if (Number.isInteger(index)) calls.set(index, call);
+    if (Number.isInteger(index)) indexedCalls.push([index, call]);
   }
+  const byIndex = new Map(indexedCalls);
   assert.equal(
-    calls.size,
-    commands.length,
-    `expected ${commands.length} tool calls, got ${calls.size}`,
+    byIndex.size,
+    names.length,
+    `expected ${names.length} tool calls, got ${byIndex.size}`,
   );
-  for (let index = 0; index < commands.length; index += 1) {
-    assert.ok(calls.has(index), `missing tool call ${index} for ${commands[index]}`);
+  for (let index = 0; index < names.length; index += 1) {
+    assert.ok(byIndex.has(index), `missing tool call "${names[index]}": ${commands[names[index]]}`);
   }
-  return calls;
+  return Object.fromEntries(
+    names.map((name, index) => [name, byIndex.get(index) as ToolCallResult]),
+  ) as ScriptedTurnCalls<Name>;
 }
 
 function toolCallsFrom(entries: readonly TimelineEntry[]): ToolCallResult[] {

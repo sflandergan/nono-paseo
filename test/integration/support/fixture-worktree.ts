@@ -4,6 +4,7 @@ export const FIXTURE_MODEL_PORT = 45123;
 export const WORKTREE = "/work/worktrees/agent";
 export const GIT_DIRECTORY = "/work/source/.git/worktrees/agent";
 export const GIT_COMMON_DIRECTORY = "/work/source/.git";
+export const SOURCE_CHECKOUT = "/work/source";
 export const DENIED_HOME = "/home/paseo/denied-home.txt";
 export const DENIED_SIBLING = "/work/sibling/denied-sibling.txt";
 export const HOME_LINK = `${WORKTREE}/home-link.txt`;
