@@ -236,7 +236,7 @@ test("a launch of a supported provider gains the Docker socket grant, the buildx
   await installed.cleanup();
 });
 
-test("a launch whose buildx builder definition cannot be written keeps the legacy builder and gains no buildx grant", async (t) => {
+test("a launch whose buildx builder definition cannot be written sets the legacy builder flag", async (t) => {
   const fixture = await createFixture(t);
   await installDocker(fixture.binDirectory, "#!/bin/sh\necho 'no buildx' >&2\nexit 1\n");
   const installed = installContribution(t);

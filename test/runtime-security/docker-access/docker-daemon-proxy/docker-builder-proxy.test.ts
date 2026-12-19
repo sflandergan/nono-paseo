@@ -46,7 +46,7 @@ test("an inspect finds a stopped Docker builder and starts it again", async (t) 
   assert.equal(creations(fixture.daemon), 1);
 });
 
-test("an inspect that cannot prepare the Docker builder is answered 500 with the reason", async (t) => {
+test("an inspect that cannot prepare the Docker builder is answered 500", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.createStatus = 500;
   const reply = await send(fixture, "GET", `/v1.56/containers/${fixture.builderName}/json`);

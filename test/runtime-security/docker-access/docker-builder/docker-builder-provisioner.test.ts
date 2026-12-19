@@ -70,7 +70,7 @@ function starts(daemon: FakeDockerDaemon): number {
   return daemon.received.filter((entry) => entry.path.endsWith("/start")).length;
 }
 
-test("an agent without a Docker builder gets one pulled, created, recorded, and started", async (t) => {
+test("the first build of an agent pulls the pinned image, then creates, records, and starts its Docker builder", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   await provision();
   const builder = daemon.container(BUILDER_NAME);
@@ -81,7 +81,7 @@ test("an agent without a Docker builder gets one pulled, created, recorded, and 
   assert.equal(objects.hasContainer(objects.dockerBuilder() ?? containerIdOf("0")), true);
 });
 
-test("a recorded Docker builder that is stopped is started without creating another", async (t) => {
+test("a stopped recorded Docker builder is started again and no second one is created", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
   daemon.addContainer(BUILDER_NAME, id, { image: DOCKER_BUILDER_IMAGE, running: false });
@@ -123,7 +123,7 @@ test("a recorded Docker builder the daemon no longer has is created again", asyn
   assert.equal(objects.dockerBuilder(), daemon.container(BUILDER_NAME)?.id);
 });
 
-test("three simultaneous builds create the Docker builder once", async (t) => {
+test("simultaneous builds create the Docker builder once", async (t) => {
   const { daemon, provision } = await createFixture(t);
   await Promise.all([provision(), provision(), provision()]);
   assert.equal(creations(daemon), 1);

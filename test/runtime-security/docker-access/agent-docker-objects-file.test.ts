@@ -297,7 +297,7 @@ test("an agent's Docker builder is remembered after a restart", async () => {
   }
 });
 
-test("a file saved before Docker builders existed loads with no Docker builder", async () => {
+test("a Docker objects file written before Docker builders existed loads with no Docker builder", async () => {
   const fixture = await createFileFixture();
   try {
     await mkdir(fixture.directory, { recursive: true });

@@ -77,24 +77,31 @@ test("an exec connection into any other container is not Docker builder activity
   assert.equal(builder.watchExecConnection(other), null);
 });
 
-test("at plugin start a running Docker builder is stopped once idle and a stopped one gets no stop request", async (t) => {
+test("at plugin start a running Docker builder is stopped once idle", async (t) => {
   const { daemon, builders } = await createFixture(t);
   const runningId = parseContainerId("a".repeat(64));
-  const stoppedId = parseContainerId("b".repeat(64));
-  assert.ok(runningId !== null && stoppedId !== null);
+  assert.ok(runningId !== null);
   daemon.addContainer("running-builder", runningId, { image: DOCKER_BUILDER_IMAGE, running: true });
+  const running = emptyObjects(agentIdFrom("agent-running"));
+  await running.recordDockerBuilder(runningId);
+  await builders.startIdleWatchdog(agentIdFrom("agent-running"), running);
+  await eventually(() => daemon.container("running-builder")?.running === false, "the stop");
+  assert.equal(stops(daemon), 1);
+});
+
+test("at plugin start a stopped Docker builder gets no stop request", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  const stoppedId = parseContainerId("b".repeat(64));
+  assert.ok(stoppedId !== null);
   daemon.addContainer("stopped-builder", stoppedId, {
     image: DOCKER_BUILDER_IMAGE,
     running: false,
   });
-  const running = emptyObjects(agentIdFrom("agent-running"));
   const stopped = emptyObjects(agentIdFrom("agent-stopped"));
-  await running.recordDockerBuilder(runningId);
   await stopped.recordDockerBuilder(stoppedId);
-  await builders.startIdleWatchdog(agentIdFrom("agent-running"), running);
   await builders.startIdleWatchdog(agentIdFrom("agent-stopped"), stopped);
-  await eventually(() => daemon.container("running-builder")?.running === false, "the stop");
-  assert.equal(stops(daemon), 1);
+  await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 2));
+  assert.equal(stops(daemon), 0);
 });
 
 test("an agent without a Docker builder gets no stop request at plugin start", async (t) => {
@@ -119,7 +126,7 @@ test("a build that inspects while an idle stop is in progress finds the Docker b
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
 
-test("a failed background pull is reported and not thrown", async (t) => {
+test("a background image pull the daemon refuses is logged as a warning", async (t) => {
   const { daemon, builders, warnings } = await createFixture(t);
   daemon.pullStatus = 500;
   builders.pullImageInBackground();
@@ -133,7 +140,7 @@ test("the background pull makes the pinned image available", async (t) => {
   await eventually(() => daemon.hasImage(DOCKER_BUILDER_IMAGE), "the pull");
 });
 
-test("provisioning the Docker builder fails with the reason when the Docker daemon is unavailable", async (t) => {
+test("provisioning the Docker builder fails when the Docker daemon is unavailable", async (t) => {
   const { builders } = await createFixture(t, false);
   await assert.rejects(
     builders.forAgent(AGENT_ID, emptyObjects()).provision(),

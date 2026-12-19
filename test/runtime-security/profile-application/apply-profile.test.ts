@@ -609,7 +609,7 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
   }
 });
 
-test("a supplied buildx builder definition adds its read-write grant and variables and no legacy-builder switch", async () => {
+test("a supplied buildx builder definition adds its read-write grant and variables", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");

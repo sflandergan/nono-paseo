@@ -489,7 +489,7 @@ test("only the no-new-privileges security option is allowed", () => {
   });
 });
 
-test("an agent cannot give its container seccomp unconfined, which only the plugin gives its Docker builder", () => {
+test("an agent cannot give its container seccomp unconfined", () => {
   assertDenies(decideCreate(withHostConfig({ SecurityOpt: ["seccomp=unconfined"] })), {
     status: "forbidden",
     reason: 'SecurityOpt must be one of "no-new-privileges", "no-new-privileges:true"',
