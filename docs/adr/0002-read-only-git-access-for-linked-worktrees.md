@@ -78,8 +78,10 @@ Rejected alternatives:
 
 ## Consequences
 
-Some of the risks below can be mitigated through the harness's security model (its file-operation
-permissions), rather than by the sandbox grant.
+Some of the risks below can be mitigated through the harness's security model: its file-operation
+permissions can deny direct writes to the shared git configuration (`config`, `hooks/`, `info/`),
+`packed-refs`, refs, objects, and other worktrees' git directories. Writes made by git itself
+through the shell are not covered by file-operation permissions.
 
 - Local git operations work for a sandboxed agent in a linked worktree whose git directory links
   back to the workspace, as proven by the integration suite: `add`, `commit` (with the new commit
@@ -94,8 +96,7 @@ permissions), rather than by the sandbox grant.
   sandbox grant does not stop it; this is the same exposure a repo-root workspace already has.
 - **Accepted: shared-repository write access.** The agent can create, move, or delete refs, rewrite
   `packed-refs`, create or corrupt objects (including `objects/info/alternates`), and write other
-  worktrees' git directories under `worktrees/`. These too can be limited by the harness's
-  file-operation permissions.
+  worktrees' git directories under `worktrees/`.
 - **Mitigation lives in the harness.** Denying agent writes to the shared git configuration
   (`config`, `hooks/`, `info/`) is a file-operation permission of the harness, for example OpenCode
   `edit` rules, enforced at tool level rather than by the sandbox.
