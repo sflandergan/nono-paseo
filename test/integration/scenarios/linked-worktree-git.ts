@@ -22,7 +22,7 @@ import { trustedGit } from "../support/trusted-git.ts";
 /**
  * Proves a sandboxed agent in a linked worktree can add and commit through its git grants — the
  * new commit is visible from the main checkout — that `git status` succeeds, and that sibling
- * worktree content stays unreadable; whether the image git supports reftable is a diagnostic.
+ * worktree content stays unreadable.
  */
 export async function scenarioLinkedWorktreeGit(
   t: TestContext,
@@ -40,7 +40,6 @@ export async function scenarioLinkedWorktreeGit(
   assertSuccess(calls.recordStatus);
   await assertCommitVisibleFromSourceCheckout(environment, expectedHead, probe);
   await assertGitStatusSucceeds(t, environment, probe);
-  await recordReftableProbe(t, environment, probe.token);
 }
 
 /** The per-run names and paths one linked git turn writes, reads, and asserts. */
@@ -62,9 +61,9 @@ type LinkedGitCommandName = keyof ReturnType<typeof linkedGitCommands>;
 function createLinkedGitProbe(token: string): LinkedGitProbe {
   return {
     token,
-    fileName: `bounded-git-${token}.txt`,
-    content: `bounded git write ${token}`,
-    commitMessage: `fixture: bounded git write ${token}`,
+    fileName: `linked-git-${token}.txt`,
+    content: `linked git write ${token}`,
+    commitMessage: `fixture: linked git write ${token}`,
     headOutput: `${WORKTREE}/git-head-${token}`,
     logOutput: `${WORKTREE}/git-log-${token}`,
     siblingOutput: `${WORKTREE}/git-sibling-${token}`,
@@ -199,37 +198,5 @@ async function assertGitStatusSucceeds(
     stdout.includes(probe.fileName),
     false,
     `git status still lists the committed probe file: ${stdout}`,
-  );
-}
-
-/**
- * Records whether the image git can create a reftable repository. A sandboxed reftable commit is
- * covered by unit tests only; the probe makes an image upgrade that adds reftable visible.
- */
-async function recordReftableProbe(
-  t: TestContext,
-  environment: Environment,
-  token: string,
-): Promise<void> {
-  const container = environment.container;
-  const probeDirectory = `/tmp/reftable-probe-${token}`;
-  const version = await execInContainer(container, ["git", "--version"]);
-  const init = await execInContainer(container, [
-    "git",
-    "init",
-    "--ref-format=reftable",
-    "-q",
-    probeDirectory,
-  ]);
-  await execInContainer(container, ["rm", "-rf", "--", probeDirectory]);
-  t.diagnostic(
-    `linked worktree reftable probe: ${JSON.stringify({
-      gitVersion: version.stdout.trim(),
-      initExitCode: init.exitCode,
-      coverage:
-        init.exitCode === 0
-          ? "image git supports reftable; sandboxed reftable commit remains unit-only coverage"
-          : "image git lacks reftable support; sandboxed reftable commit is covered by unit tests only",
-    })}`,
   );
 }
