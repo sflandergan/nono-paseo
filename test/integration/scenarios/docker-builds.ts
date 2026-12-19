@@ -132,7 +132,11 @@ async function assertDaemonBuildKitRefused(
   const calls = await runScriptedTurn(environment, agent, uniqueName("defaultbuilder"), {
     buildWithDefaultBuilder: `docker buildx build --builder default --load -t ${names.buildx}-refused ${names.directory}`,
   });
-  assertDockerRefused(calls.buildWithDefaultBuilder, "a build sent to the daemon's own BuildKit");
+  assertDockerRefused(
+    calls.buildWithDefaultBuilder,
+    "a build sent to the daemon's own BuildKit",
+    /build with the "nono-paseo" builder/,
+  );
 }
 
 /**

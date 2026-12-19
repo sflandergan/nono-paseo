@@ -119,9 +119,21 @@ async function assertHostEscapesRefused(
     runPrivileged: "docker run --rm --privileged alpine:3.20 true",
     execIntoHarnessContainer: `docker exec ${harnessContainer} true`,
   });
-  assertDockerRefused(calls.bindMountHost, "a host bind mount");
-  assertDockerRefused(calls.runPrivileged, "a privileged container");
-  assertDockerRefused(calls.execIntoHarnessContainer, "exec into a container the harness started");
+  assertDockerRefused(
+    calls.bindMountHost,
+    "a host bind mount",
+    /host bind mount "\/etc" is not allowed/,
+  );
+  assertDockerRefused(
+    calls.runPrivileged,
+    "a privileged container",
+    /Privileged must be empty for sandboxed agents/,
+  );
+  assertDockerRefused(
+    calls.execIntoHarnessContainer,
+    "exec into a container the harness started",
+    /container "[^"]+" does not belong to this agent/,
+  );
 }
 
 async function assertAgentContainerSurvivesReopen(
