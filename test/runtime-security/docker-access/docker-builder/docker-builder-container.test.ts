@@ -3,7 +3,6 @@ import test, { type TestContext } from "node:test";
 import { agentIdFrom } from "../../../../src/runtime-security/agent-id.ts";
 import {
   createDockerBuilderContainer,
-  dockerBuilderContainerBody,
   findDockerBuilderContainerByName,
   inspectDockerBuilderContainer,
   removeDockerBuilderContainer,
@@ -21,7 +20,7 @@ import { OWNER_LABEL } from "../../../../src/runtime-security/docker-access/requ
 import { startFakeDockerDaemon } from "../fake-docker-daemon.ts";
 import { daemonClientFor, temporaryDirectory } from "../docker-daemon-proxy/proxy-test-support.ts";
 
-/** The Docker builder container's reviewed configuration and the daemon calls that manage it. */
+/** The Docker builder container's fixed security configuration and the daemon calls that manage it. */
 
 const AGENT_ID = agentIdFrom("agent-1");
 const BUILDER_NAME = dockerBuilderNameFor(AGENT_ID);
@@ -38,21 +37,17 @@ async function createBuilder(client: DockerDaemonClient): Promise<ContainerId> {
   return id;
 }
 
-test("the Docker builder container is rootless BuildKit with only seccomp unconfined widened", () => {
-  assert.deepEqual(dockerBuilderContainerBody(AGENT_ID), {
+test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit with only seccomp unconfined widened", async (t) => {
+  const { daemon, client } = await startDaemon(t);
+  const id = await createBuilder(client);
+  const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
+  assert.equal(created?.path, `/containers/create?name=${BUILDER_NAME}`);
+  assert.deepEqual(JSON.parse(created?.body ?? ""), {
     Image: DOCKER_BUILDER_IMAGE,
     Cmd: ["--oci-worker-no-process-sandbox"],
     Labels: { "nono-paseo.agent": "agent-1" },
     HostConfig: { SecurityOpt: ["seccomp=unconfined"] },
   });
-});
-
-test("the Docker builder container is created under the agent's Docker builder name from its reviewed configuration", async (t) => {
-  const { daemon, client } = await startDaemon(t);
-  const id = await createBuilder(client);
-  const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
-  assert.equal(created?.path, `/containers/create?name=${BUILDER_NAME}`);
-  assert.deepEqual(JSON.parse(created?.body ?? ""), dockerBuilderContainerBody(AGENT_ID));
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
 });
 

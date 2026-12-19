@@ -8,8 +8,8 @@ import { DOCKER_BUILDER_IMAGE } from "./docker-builder-image.ts";
 import { dockerBuilderNameFor } from "./docker-builder-name.ts";
 
 /**
- * The Docker builder's container: its reviewed configuration and the daemon calls that create,
- * inspect, start, stop, and remove it on the agent's behalf.
+ * The Docker builder's container: its fixed security configuration (ADR 0004) and the daemon calls
+ * that create, inspect, start, stop, and remove it on the agent's behalf.
  */
 
 /** What provisioning needs to know about a Docker builder container. */
@@ -21,22 +21,6 @@ export interface DockerBuilderContainerState {
 
 /** The only security option the Docker builder widens; agents cannot request it. */
 const DOCKER_BUILDER_SECURITY_OPT = "seccomp=unconfined";
-
-/**
- * The container create body of an agent's Docker builder: rootless BuildKit without its process
- * sandbox, `seccomp=unconfined` as the only widened option (rootless BuildKit needs a user
- * namespace, which Docker's default seccomp profile blocks), and nothing else added — no
- * capabilities, host mounts, devices, restart policy, or non-default network. Only the plugin
- * sends this; the Docker request policy still refuses `seccomp=unconfined` from agents.
- */
-export function dockerBuilderContainerBody(agentId: AgentId): Readonly<Record<string, unknown>> {
-  return {
-    Image: DOCKER_BUILDER_IMAGE,
-    Cmd: ["--oci-worker-no-process-sandbox"],
-    Labels: { [OWNER_LABEL]: agentId },
-    HostConfig: { SecurityOpt: [DOCKER_BUILDER_SECURITY_OPT] },
-  };
-}
 
 /**
  * Creates the agent's Docker builder container, stopped, and returns its ID. Returns `null` when
@@ -125,6 +109,22 @@ export async function removeDockerBuilderContainer(
   if (!isOneOf(answer, [204, 404])) {
     throw daemonFailure("removing the Docker builder container", answer);
   }
+}
+
+/**
+ * The container create body of an agent's Docker builder: rootless BuildKit without its process
+ * sandbox, `seccomp=unconfined` as the only widened option (rootless BuildKit needs a user
+ * namespace, which Docker's default seccomp profile blocks), and nothing else added — no
+ * capabilities, host mounts, devices, restart policy, or non-default network. Only the plugin
+ * sends this; the Docker request policy still refuses `seccomp=unconfined` from agents.
+ */
+function dockerBuilderContainerBody(agentId: AgentId): Readonly<Record<string, unknown>> {
+  return {
+    Image: DOCKER_BUILDER_IMAGE,
+    Cmd: ["--oci-worker-no-process-sandbox"],
+    Labels: { [OWNER_LABEL]: agentId },
+    HostConfig: { SecurityOpt: [DOCKER_BUILDER_SECURITY_OPT] },
+  };
 }
 
 function readState(json: unknown): DockerBuilderContainerState | null {
