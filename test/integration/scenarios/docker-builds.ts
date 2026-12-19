@@ -133,10 +133,13 @@ async function assertDaemonBuildKitRefused(
   const calls = await runScriptedTurn(environment, agent, uniqueName("defaultbuilder"), {
     buildWithDefaultBuilder: `docker buildx build --builder default --load -t ${names.buildx}-refused ${names.directory}`,
   });
+  // buildx either reaches the daemon's BuildKit over the refused /grpc tunnel, producing the
+  // builder hint, or synthesizes a docker-container "default" builder and is refused when it asks
+  // to create that builder's privileged container.
   assertDockerRefused(
     calls.buildWithDefaultBuilder,
     "a build sent to the daemon's own BuildKit",
-    /build with the "nono-paseo" builder/,
+    /build with the "nono-paseo" builder|Privileged must be empty for sandboxed agents/,
   );
 }
 
