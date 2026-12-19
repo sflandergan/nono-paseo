@@ -20,6 +20,18 @@ import { dockerBuilderNameFor } from "./docker-builder-name.ts";
  * Docker builder's container.
  */
 
+declare const buildxDirectoryPathBrand: unique symbol;
+
+/**
+ * An agent's buildx directory location under the Paseo home.
+ *
+ * The directory may not exist yet: writing the buildx builder definition creates it and removal
+ * deletes it. Only `buildxDirectoryFor` creates this value.
+ */
+export type BuildxDirectoryPath = string & {
+  readonly [buildxDirectoryPathBrand]: "BuildxDirectoryPath";
+};
+
 /** A buildx builder definition written for one launch. */
 export interface BuildxBuilderDefinition {
   /** The agent's buildx directory, which the launch grants read-write and names as `BUILDX_CONFIG`. */
@@ -96,8 +108,18 @@ export async function openBuildxBuilderDefinition(
 }
 
 /** The agent's buildx directory under the Paseo home, beside the file of its Docker objects. */
-export function buildxDirectoryFor(paseoHome: DirectoryPath, agentId: AgentId): string {
-  return join(paseoHome, "nono-paseo", "docker", "agents", agentPathKeyFor(agentId), "buildx");
+export function buildxDirectoryFor(
+  paseoHome: DirectoryPath,
+  agentId: AgentId,
+): BuildxDirectoryPath {
+  return join(
+    paseoHome,
+    "nono-paseo",
+    "docker",
+    "agents",
+    agentPathKeyFor(agentId),
+    "buildx",
+  ) as BuildxDirectoryPath;
 }
 
 /**

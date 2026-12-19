@@ -1,5 +1,6 @@
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
+import { parseDockerImageReference, type DockerImageReference } from "../docker-image-reference.ts";
 
 /**
  * The pinned image of the Docker builder and making it present in the daemon's image store.
@@ -14,17 +15,24 @@ export interface DockerBuilderImage {
   ensurePresent(daemon: DockerDaemonClient): Promise<void>;
 }
 
-export const DOCKER_BUILDER_IMAGE_REPOSITORY = "moby/buildkit";
+const DOCKER_BUILDER_IMAGE_REPOSITORY = "moby/buildkit";
 
 /**
  * The multi-platform index digest of `moby/buildkit:rootless` resolved on 2026-12-16. The
  * reference carries no tag: the daemon matches by digest, and "rootless" is a property of it.
  */
-export const DOCKER_BUILDER_IMAGE_DIGEST =
+const DOCKER_BUILDER_IMAGE_DIGEST =
   "sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585";
 
+const pinnedDockerBuilderImage = parseDockerImageReference(
+  `${DOCKER_BUILDER_IMAGE_REPOSITORY}@${DOCKER_BUILDER_IMAGE_DIGEST}`,
+);
+if (pinnedDockerBuilderImage === null) {
+  throw new Error("The pinned Docker builder image must be a valid image reference.");
+}
+
 /** The image reference every Docker builder container is created from. */
-export const DOCKER_BUILDER_IMAGE = `${DOCKER_BUILDER_IMAGE_REPOSITORY}@${DOCKER_BUILDER_IMAGE_DIGEST}`;
+export const DOCKER_BUILDER_IMAGE: DockerImageReference = pinnedDockerBuilderImage;
 
 /** Creates the Docker builder image, whose pulls are shared plugin-wide. */
 export function createDockerBuilderImage(): DockerBuilderImage {

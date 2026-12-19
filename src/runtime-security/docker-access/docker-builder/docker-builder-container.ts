@@ -1,6 +1,7 @@
 import type { AgentId } from "../../agent-id.ts";
 import type { DockerDaemonAnswer, DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
+import { parseDockerImageReference, type DockerImageReference } from "../docker-image-reference.ts";
 import { parseContainerId, type ContainerId } from "../docker-object-id.ts";
 import { OWNER_LABEL } from "../request-policy/owner-label.ts";
 import { isJsonObject } from "../strict-json.ts";
@@ -15,7 +16,7 @@ import { dockerBuilderNameFor } from "./docker-builder-name.ts";
 /** What provisioning needs to know about a Docker builder container. */
 export interface DockerBuilderContainerState {
   /** The image reference the container was created from. */
-  readonly image: string;
+  readonly image: DockerImageReference;
   readonly running: boolean;
 }
 
@@ -132,9 +133,9 @@ function readState(json: unknown): DockerBuilderContainerState | null {
   const config = json["Config"];
   const state = json["State"];
   if (!isJsonObject(config) || !isJsonObject(state)) return null;
-  const image = config["Image"];
+  const image = parseDockerImageReference(config["Image"]);
   const running = state["Running"];
-  return typeof image === "string" && typeof running === "boolean" ? { image, running } : null;
+  return image !== null && typeof running === "boolean" ? { image, running } : null;
 }
 
 function readBuilderId(json: unknown, agentId: AgentId): ContainerId | null {
@@ -144,7 +145,7 @@ function readBuilderId(json: unknown, agentId: AgentId): ContainerId | null {
   if (!isJsonObject(config) || !isJsonObject(hostConfig)) return null;
   const labels = config["Labels"];
   if (!isJsonObject(labels) || labels[OWNER_LABEL] !== agentId) return null;
-  if (config["Image"] !== DOCKER_BUILDER_IMAGE) return null;
+  if (parseDockerImageReference(config["Image"]) !== DOCKER_BUILDER_IMAGE) return null;
   if (!isOnlyBuilderSecurityOpt(hostConfig["SecurityOpt"])) return null;
   return parseContainerId(json["Id"]);
 }
