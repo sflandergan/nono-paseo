@@ -163,8 +163,10 @@ function joinUpgradedStreams(
   context: DockerProxyContext,
 ): void {
   const body = forwardedBodyText(forwarded.allowed.request);
-  const execContainer = execContainerOf(forwarded);
-  if (execContainer !== null) watchDockerBuilderConnection(execContainer, socket, context);
+  const dockerBuilderContainer = dockerBuilderContainerOfExecStart(forwarded, context);
+  if (dockerBuilderContainer !== null) {
+    watchDockerBuilderConnection(dockerBuilderContainer, socket, context);
+  }
   let daemonRequest: ClientRequest | null = null;
   let daemonSocket: Duplex | null = null;
   socket.on("close", () => {
@@ -192,7 +194,9 @@ function joinUpgradedStreams(
 
 /**
  * An exec stream into the agent's Docker builder is build activity: the Docker builder counts as
- * busy until the client's connection closes.
+ * busy until the client's connection closes. `containerId` is the builder container identified by
+ * `dockerBuilderContainerOfExecStart`; `watchExecConnection` still returns `null`, and nothing is
+ * watched, when it is no longer the agent's recorded Docker builder.
  */
 function watchDockerBuilderConnection(
   containerId: ContainerId,
@@ -203,12 +207,21 @@ function watchDockerBuilderConnection(
   if (release !== null) socket.once("close", release);
 }
 
-/** The container an `exec-start` upgrade connects into, or `null` for any other upgrade route. */
-function execContainerOf(forwarded: ForwardedDockerRequest): ContainerId | null {
+/**
+ * The agent's Docker builder container when an `exec-start` upgrade connects into it, or `null`
+ * for any other upgrade route, an unresolved exec instance, or an exec into another container.
+ * Only an exec stream into the Docker builder counts as Docker builder activity, so the builder
+ * check is made here instead of assuming every exec-start target is the Docker builder.
+ */
+function dockerBuilderContainerOfExecStart(
+  forwarded: ForwardedDockerRequest,
+  context: DockerProxyContext,
+): ContainerId | null {
   const routeMatch = forwarded.request.routeMatch;
   if (routeMatch.policy.route.name !== "exec-start") return null;
   const exec = forwarded.resolved.execInstance(targetExecId(routeMatch));
-  return exec === null ? null : exec.containerId;
+  if (exec === null || exec.containerId !== context.objects.dockerBuilder()) return null;
+  return exec.containerId;
 }
 
 function acceptUpgradedStream(
