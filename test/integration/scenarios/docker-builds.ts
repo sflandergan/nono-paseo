@@ -4,6 +4,7 @@ import type { TestContext } from "node:test";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import { archiveAgent, createAgent } from "../support/agents.ts";
 import { waitFor } from "../support/commands.ts";
+import { DOCKER_BUILDER_IDLE_MS } from "../support/container.ts";
 import { assertDockerRefused } from "../support/docker-refusal.ts";
 import type { Environment } from "../support/environment.ts";
 import { WORKTREE, uniqueName } from "../support/fixture-worktree.ts";
@@ -27,7 +28,7 @@ interface BuildNames {
   readonly token: string;
 }
 
-const IDLE_STOP_TIMEOUT_MS = 90_000;
+const IDLE_STOP_TIMEOUT_MS = DOCKER_BUILDER_IDLE_MS + 60_000;
 const FULL_CAPABILITIES = /Cap(?:Eff|Bnd):\s*(?:000001ffffffffff|0000003fffffffff)/i;
 
 /**
