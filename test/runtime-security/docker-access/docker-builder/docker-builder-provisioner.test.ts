@@ -15,8 +15,11 @@ import {
   parseContainerId,
   type ContainerId,
 } from "../../../../src/runtime-security/docker-access/docker-object-id.ts";
+import { OWNER_LABEL } from "../../../../src/runtime-security/docker-access/request-policy/owner-label.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "../fake-docker-daemon.ts";
 import { daemonClientFor, temporaryDirectory } from "../docker-daemon-proxy/proxy-test-support.ts";
+
+/** Provisioning one agent's Docker builder from its record, the pinned image, and its name. */
 
 const AGENT_ID = agentIdFrom("agent-1");
 const BUILDER_NAME = dockerBuilderNameFor(AGENT_ID);
@@ -135,11 +138,29 @@ test("a build after a failed Docker builder creation tries again", async (t) => 
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
 
-test("an agent's own container with the Docker builder's name fails provisioning and stays untouched", async (t) => {
+test("an unrecorded Docker builder holding its name is adopted, recorded, and started", async (t) => {
+  const { daemon, objects, provision } = await createFixture(t);
+  const id = containerIdOf("b");
+  daemon.addContainer(BUILDER_NAME, id, {
+    image: DOCKER_BUILDER_IMAGE,
+    running: false,
+    labels: { [OWNER_LABEL]: AGENT_ID },
+    securityOpt: ["seccomp=unconfined"],
+  });
+  await provision();
+  assert.equal(daemon.container(BUILDER_NAME)?.id, id);
+  assert.equal(objects.dockerBuilder(), id);
+  assert.equal(daemon.container(id)?.running, true);
+});
+
+test("a foreign container holding the Docker builder name fails provisioning and names the conflict", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const squatter = containerIdOf("e");
   daemon.addContainer(BUILDER_NAME, squatter, { image: "alpine", running: true });
-  await assert.rejects(provision(), /status 409/);
+  await assert.rejects(
+    provision(),
+    /the Docker builder name .* is held by a container that is not the agent's Docker builder/,
+  );
   assert.equal(daemon.container(BUILDER_NAME)?.id, squatter);
   assert.equal(objects.dockerBuilder(), null);
 });

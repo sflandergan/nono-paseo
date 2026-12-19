@@ -84,8 +84,12 @@ the agent's Docker builder name:
 5. Forward the inspect as usual.
 
 Concurrent provisionings for one agent share one in-flight operation. The Docker builder is
-identified by its recorded ID, never by name; an agent's own container squatting on the name is
-simply its own container and the build fails harmlessly.
+identified by its recorded ID, never by name; the name is consulted only to recover a lost record.
+When the record is lost but the agent's Docker builder still holds its name, provisioning adopts it
+after checking the owner label, the pinned image, and `seccomp=unconfined` (a combination only the
+plugin can create). Any other container holding the name fails provisioning with
+`the Docker builder name <name> is held by a container that is not the agent's Docker builder`; an
+agent's own container squatting on the name stays its own container and the build fails harmlessly.
 
 If provisioning fails, the proxy answers the inspect with a 500 whose message starts with
 `nono-paseo: could not prepare the agent's Docker builder:` and the reason, and logs it.

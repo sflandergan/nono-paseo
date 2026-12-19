@@ -80,11 +80,19 @@ export interface FakeDockerDaemon {
   volumeListPaddingBytes: number;
   /** Makes an unversioned lookup at `path` answer `status` with `body` instead of its usual reply. */
   failLookup(path: string, status: number, body: unknown): void;
-  /** Adds a container; it runs unless `running` is false, and its image defaults to `alpine`. */
+  /**
+   * Adds a container; it runs unless `running` is false, its image defaults to `alpine`, and its
+   * labels and security options default to empty.
+   */
   addContainer(
     name: string,
     id: string,
-    options?: { readonly image?: string; readonly running?: boolean },
+    options?: {
+      readonly image?: string;
+      readonly running?: boolean;
+      readonly labels?: Readonly<Record<string, string>>;
+      readonly securityOpt?: readonly string[];
+    },
   ): void;
   /** The container with this name or ID, or `undefined`. */
   container(reference: string): FakeContainerView | undefined;
@@ -110,6 +118,8 @@ interface FakeContainer {
   readonly name: string;
   image: string;
   running: boolean;
+  labels: Record<string, string>;
+  securityOpt: string[];
 }
 
 interface FakeExec {
@@ -183,6 +193,8 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
         name,
         image: options.image ?? "alpine",
         running: options.running ?? true,
+        labels: { ...options.labels },
+        securityOpt: [...(options.securityOpt ?? [])],
       };
       containers.set(name, container);
       containers.set(id, container);
@@ -300,8 +312,9 @@ function answer(
         : reply(res, 200, {
             Id: container.id,
             Name: `/${container.name}`,
-            Config: { Image: container.image },
+            Config: { Image: container.image, Labels: container.labels },
             State: { Running: container.running },
+            HostConfig: { SecurityOpt: container.securityOpt },
           });
     case "DELETE containers/:ref":
       return removeContainer(containers, container, res);
@@ -387,10 +400,13 @@ function createContainer(
       });
     }
     const id = randomBytes(32).toString("hex");
-    const image = requestBody(body)["Image"];
+    const request = requestBody(body);
+    const image = request["Image"];
     daemon.addContainer(name ?? id.slice(0, 12), id, {
       image: typeof image === "string" ? image : "alpine",
       running: false,
+      labels: labelsFrom(request),
+      securityOpt: securityOptFrom(request),
     });
     if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
     reply(res, 201, { Id: id, Warnings: [] });
@@ -478,6 +494,25 @@ function requestBody(body: string): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+function labelsFrom(request: Record<string, unknown>): Record<string, string> {
+  const labels = request["Labels"];
+  if (typeof labels !== "object" || labels === null || Array.isArray(labels)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(labels)) {
+    if (typeof value === "string") result[key] = value;
+  }
+  return result;
+}
+
+function securityOptFrom(request: Record<string, unknown>): string[] {
+  const hostConfig = request["HostConfig"];
+  if (typeof hostConfig !== "object" || hostConfig === null || Array.isArray(hostConfig)) return [];
+  const securityOpt = (hostConfig as Record<string, unknown>)["SecurityOpt"];
+  return Array.isArray(securityOpt)
+    ? securityOpt.filter((entry): entry is string => typeof entry === "string")
+    : [];
 }
 
 function createExec(

@@ -4,22 +4,26 @@ import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { ContainerId } from "../docker-object-id.ts";
 import {
   createDockerBuilderContainer,
+  findDockerBuilderContainerByName,
   inspectDockerBuilderContainer,
   removeDockerBuilderContainer,
   startDockerBuilderContainer,
 } from "./docker-builder-container.ts";
 import { DOCKER_BUILDER_IMAGE, type DockerBuilderImage } from "./docker-builder-image.ts";
+import { dockerBuilderNameFor } from "./docker-builder-name.ts";
 
 /**
- * Provisions one agent's Docker builder: makes it exist from the pinned image, be recorded as an
- * Agent Docker object, and run.
+ * Provisions one agent's Docker builder: makes it exist from the pinned image, records it as an
+ * Agent Docker object, and starts it, adopting the agent's builder when its name is held without
+ * a record.
  */
 
-/** Makes an agent's Docker builder run. */
+/** Makes an agent's Docker builder run, adopting its unrecorded container when it holds its name. */
 export interface DockerBuilderProvisioner {
   /**
    * Resolves when the Docker builder runs. Concurrent calls share one operation; a failed
-   * operation is not remembered, so the next call tries again. Rejects with the reason.
+   * operation is not remembered, so the next call tries again. Rejects with the reason, including
+   * when a container that is not the agent's Docker builder holds the builder name.
    */
   provision(): Promise<void>;
   /** Resolves once any provisioning in progress has finished, whether it succeeded or failed. */
@@ -29,7 +33,10 @@ export interface DockerBuilderProvisioner {
 /** What provisioning one agent's Docker builder needs. */
 export interface DockerBuilderProvisionerDependencies {
   readonly agentId: AgentId;
-  /** The agent's Docker objects; the recorded container ID is the only way the builder is found. */
+  /**
+   * The agent's Docker objects; the recorded container ID is how the builder is found afterwards,
+   * and the name is consulted only to recover a lost record.
+   */
   readonly objects: AgentDockerObjects;
   /** Resolves the host Docker daemon; rejects when it is unavailable. */
   readonly daemon: () => Promise<DockerDaemonClient>;
@@ -64,7 +71,8 @@ async function provisionDockerBuilder(deps: DockerBuilderProvisionerDependencies
   const recorded = deps.objects.dockerBuilder();
   if (recorded !== null && (await runRecordedBuilder(daemon, recorded, deps.objects))) return;
   await deps.image.ensurePresent(daemon);
-  const id = await createDockerBuilderContainer(daemon, deps.agentId);
+  const created = await createDockerBuilderContainer(daemon, deps.agentId);
+  const id = created ?? (await adoptUnrecordedDockerBuilder(daemon, deps));
   await deps.objects.recordDockerBuilder(id);
   await startDockerBuilderContainer(daemon, id);
 }
@@ -86,4 +94,21 @@ async function runRecordedBuilder(
   if (state !== null) await removeDockerBuilderContainer(daemon, id);
   await objects.remove({ kind: "container", id });
   return false;
+}
+
+/**
+ * Finds the agent's Docker builder that still holds its name after create reported the name is
+ * taken; throws when another container holds the name.
+ */
+async function adoptUnrecordedDockerBuilder(
+  daemon: DockerDaemonClient,
+  deps: DockerBuilderProvisionerDependencies,
+): Promise<ContainerId> {
+  const id = await findDockerBuilderContainerByName(daemon, deps.agentId);
+  if (id === null) {
+    throw new Error(
+      `the Docker builder name ${dockerBuilderNameFor(deps.agentId)} is held by a container that is not the agent's Docker builder`,
+    );
+  }
+  return id;
 }

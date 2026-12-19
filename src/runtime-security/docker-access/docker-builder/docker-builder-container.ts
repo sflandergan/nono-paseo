@@ -19,6 +19,9 @@ export interface DockerBuilderContainerState {
   readonly running: boolean;
 }
 
+/** The only security option the Docker builder widens; agents cannot request it. */
+const DOCKER_BUILDER_SECURITY_OPT = "seccomp=unconfined";
+
 /**
  * The container create body of an agent's Docker builder: rootless BuildKit without its process
  * sandbox, `seccomp=unconfined` as the only widened option (rootless BuildKit needs a user
@@ -31,21 +34,25 @@ export function dockerBuilderContainerBody(agentId: AgentId): Readonly<Record<st
     Image: DOCKER_BUILDER_IMAGE,
     Cmd: ["--oci-worker-no-process-sandbox"],
     Labels: { [OWNER_LABEL]: agentId },
-    HostConfig: { SecurityOpt: ["seccomp=unconfined"] },
+    HostConfig: { SecurityOpt: [DOCKER_BUILDER_SECURITY_OPT] },
   };
 }
 
-/** Creates the agent's Docker builder container, stopped, and returns its ID. */
+/**
+ * Creates the agent's Docker builder container, stopped, and returns its ID. Returns `null` when
+ * the Docker builder name is already in use (the daemon's 409) and throws for any other refusal.
+ */
 export async function createDockerBuilderContainer(
   daemon: DockerDaemonClient,
   agentId: AgentId,
-): Promise<ContainerId> {
+): Promise<ContainerId | null> {
   const name = encodeURIComponent(dockerBuilderNameFor(agentId));
   const answer = await daemon.requestJson(
     "POST",
     `/containers/create?name=${name}`,
     JSON.stringify(dockerBuilderContainerBody(agentId)),
   );
+  if (answer.reachable && answer.status === 409) return null;
   const id =
     answer.reachable && answer.status === 201 && isJsonObject(answer.json)
       ? parseContainerId(answer.json["Id"])
@@ -64,6 +71,27 @@ export async function inspectDockerBuilderContainer(
   const state = answer.reachable && answer.status === 200 ? readState(answer.json) : null;
   if (state === null) throw daemonFailure("inspecting the Docker builder container", answer);
   return state;
+}
+
+/**
+ * Finds the agent's Docker builder by its name when the container holding that name is the
+ * builder the plugin created for this agent, or `null` when the name is unused or held by
+ * anything else.
+ *
+ * Ownership is decided by the plugin-only configuration, not by the name: the owner label must be
+ * the agent's ID, the image the pinned Docker builder image, and `HostConfig.SecurityOpt` exactly
+ * `["seccomp=unconfined"]`. The Docker request policy fixes the owner label to the agent and
+ * refuses that security option, so only the plugin can create a container that matches.
+ */
+export async function findDockerBuilderContainerByName(
+  daemon: DockerDaemonClient,
+  agentId: AgentId,
+): Promise<ContainerId | null> {
+  const name = encodeURIComponent(dockerBuilderNameFor(agentId));
+  const answer = await daemon.requestJson("GET", `/containers/${name}/json`);
+  if (answer.reachable && answer.status === 404) return null;
+  if (answer.reachable && answer.status === 200) return readBuilderId(answer.json, agentId);
+  throw daemonFailure("inspecting the Docker builder name", answer);
 }
 
 /** Starts the container; one that already runs is not an error. */
@@ -107,6 +135,26 @@ function readState(json: unknown): DockerBuilderContainerState | null {
   const image = config["Image"];
   const running = state["Running"];
   return typeof image === "string" && typeof running === "boolean" ? { image, running } : null;
+}
+
+function readBuilderId(json: unknown, agentId: AgentId): ContainerId | null {
+  if (!isJsonObject(json)) return null;
+  const config = json["Config"];
+  const hostConfig = json["HostConfig"];
+  if (!isJsonObject(config) || !isJsonObject(hostConfig)) return null;
+  const labels = config["Labels"];
+  if (!isJsonObject(labels) || labels[OWNER_LABEL] !== agentId) return null;
+  if (config["Image"] !== DOCKER_BUILDER_IMAGE) return null;
+  if (!isOnlyBuilderSecurityOpt(hostConfig["SecurityOpt"])) return null;
+  return parseContainerId(json["Id"]);
+}
+
+function isOnlyBuilderSecurityOpt(securityOpt: unknown): boolean {
+  return (
+    Array.isArray(securityOpt) &&
+    securityOpt.length === 1 &&
+    securityOpt[0] === DOCKER_BUILDER_SECURITY_OPT
+  );
 }
 
 function isOneOf(answer: DockerDaemonAnswer, statuses: readonly number[]): boolean {
