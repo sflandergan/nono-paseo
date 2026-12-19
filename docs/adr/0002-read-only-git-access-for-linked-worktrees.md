@@ -80,8 +80,8 @@ Rejected alternatives:
 
 Some of the risks below can be mitigated through the harness's security model: its file-operation
 permissions can deny direct writes to the shared git configuration (`config`, `hooks/`, `info/`),
-`packed-refs`, refs, objects, and other worktrees' git directories. Writes made by git itself
-through the shell are not covered by file-operation permissions.
+`packed-refs`, refs, objects, and other worktrees' git directories, and its shell permissions can
+restrict specific git commands (for example `git config`).
 
 - Local git operations work for a sandboxed agent in a linked worktree whose git directory links
   back to the workspace, as proven by the integration suite: `add`, `commit` (with the new commit
