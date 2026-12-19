@@ -14,9 +14,8 @@ context](contexts/runtime-security/CONTEXT.md).
 - **nono:** Pack download and installation, profile resolution, pack preparation, OS enforcement.
 - **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
   OpenCode runtime directory, and git access for linked worktrees (git common directory
-  read-write); checking
-  prerequisites; pulling the missing official pack once; running the per-agent Docker daemon proxy
-  and its Docker request policy.
+  read-write); checking prerequisites; pulling the missing official pack once; running the
+  per-agent Docker daemon proxy and its Docker request policy.
 
 ## Hook boundary
 
@@ -28,9 +27,12 @@ The entrypoint registers `agent.open.before` (Docker access, then profile applic
 The plugin is trusted code on the daemon host; the sandbox covers only the OpenCode server launched
 through the returned prefix and its descendants. Paseo host tools, plugin-defined host operations,
 and the rest of Paseo's orchestration are outside it. The automatic pack pull is also trusted host
-execution: it can run pack hooks and change OpenCode plugin/skill configuration. The launch itself
-adds no write access and never retries unsandboxed. Paseo owns enable/disable and reopening, which
-affect agents opened afterwards.
+execution: it can run pack hooks and change OpenCode plugin/skill configuration. The launch never
+retries unsandboxed, and its only write grant beyond the workspace scope and `/tmp` is the git
+common directory of a linked worktree, which lets the agent write the shared git configuration and
+hooks that git later runs on the host (an accepted wide permission, see
+[ADR 0002](adr/0002-read-only-git-access-for-linked-worktrees.md)). Paseo owns enable/disable and
+reopening, which affect agents opened afterwards.
 
 The Docker daemon proxy is trusted host code with root-equivalent daemon access; its policy is the
 only barrier between Docker access and host files. On macOS, Seatbelt already denies connecting to
