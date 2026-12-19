@@ -1,5 +1,6 @@
 import type { PluginServerContribution } from "@getpaseo/plugin/server";
 import { agentIdFrom } from "./runtime-security/agent-id.ts";
+import { hookDeadlineFrom } from "./runtime-security/hook-budget.ts";
 import { isSupportedProvider } from "./runtime-security/supported-provider.ts";
 import { createDockerAccess } from "./runtime-security/docker-access/docker-access.ts";
 import type { DockerAccessLogger } from "./runtime-security/docker-access/docker-access-logger.ts";
@@ -24,11 +25,9 @@ const contribution: PluginServerContribution = (server) => {
   const removeHooks = [
     server.addHook("agent.open.before", async ({ request }, context) => {
       if (!isSupportedProvider(request)) return request;
-      const dockerDaemonProxySocket = await dockerAccess.openAgent(
-        agentIdFrom(request.agentId),
-        context,
-      );
-      return applyProfile(request, context, { dockerDaemonProxySocket });
+      const deadline = hookDeadlineFrom();
+      const docker = await dockerAccess.openAgent(agentIdFrom(request.agentId), context, deadline);
+      return applyProfile(request, context, { docker, deadline });
     }),
     server.addHook("agent.archive.after", ({ agent }, context) =>
       dockerAccess.archiveAgent(agentIdFrom(agent.id), context),

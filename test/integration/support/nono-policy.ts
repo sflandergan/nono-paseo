@@ -96,8 +96,9 @@ function expandHome(path: string): string {
 /**
  * Asserts that the captured launch grants bound the linked worktree's git access: a read-only
  * grant for exactly the OpenCode runtime directory; write grants for exactly the workspace,
- * `/tmp`, and the git common directory's single read-write grant, which contains the git directory
- * under `worktrees/`; and no write grant that contains a read-only directory.
+ * `/tmp`, the git common directory's single read-write grant (which contains the git directory
+ * under `worktrees/`), and the agent's buildx directory beneath the Paseo home, in launch order;
+ * and no write grant that contains a read-only directory.
  */
 export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAssetProbe): void {
   const readOnlyDirectories = [probe.runtimeDirectory];
@@ -106,9 +107,15 @@ export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAsset
     readOnlyDirectories,
     `the launch must add a read-only grant for the OpenCode runtime directory: ${grants.command}`,
   );
+  const agentKey = /\/agents\/[0-9a-f]{16}\/buildx$/;
   assert.deepEqual(
-    grants.writeGrants,
-    [WORKTREE, "/tmp", GIT_COMMON_DIRECTORY],
+    grants.writeGrants.map((grant) => grant.replace(agentKey, "/agents/<agent-key>/buildx")),
+    [
+      WORKTREE,
+      "/tmp",
+      GIT_COMMON_DIRECTORY,
+      `${PASEO_HOME}/nono-paseo/docker/agents/<agent-key>/buildx`,
+    ],
     `unexpected write grants: ${grants.command}`,
   );
   for (const writeGrant of grants.writeGrants) {

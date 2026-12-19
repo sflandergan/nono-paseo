@@ -142,25 +142,38 @@ process environment remain readable by the sandboxed server.
 Openings of supported providers always have Docker access through a per-agent Docker daemon proxy
 that runs inside the Paseo daemon process. The sandboxed agent never receives the real daemon
 socket: it gets a connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`,
-plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, and
-`DOCKER_BUILDKIT=0`.
+plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, a read-write grant
+for the agent's buildx directory, and `DOCKER_CONFIG` / `BUILDX_CONFIG` /
+`BUILDX_BUILDER=nono-paseo` (`DOCKER_CONFIG` is the buildx directory because the sandbox has no
+writable `~/.docker`, so host `~/.docker/config.json` registry credentials and plugin locations are
+unavailable inside the sandbox; without the buildx pieces, `DOCKER_BUILDKIT=0` keeps builds on the
+legacy builder).
 The Docker daemon proxy is default-deny and checks every request body, so Docker cannot widen the
 file access nono enforces:
 
-- Works: image pull/list/inspect/tag/remove/load/save, legacy-builder `docker build` with a
-  client-sent context, creating and operating containers the agent itself created, `docker exec`
-  into those containers, copying files into and out of the agent's containers (`docker cp`), and
-  networks and named volumes the agent created. Anonymous volumes become generated agent volumes
-  (`nono-paseo-<hash>-anon-<n>`).
+- Works: image pull/list/inspect/tag/remove/load/save, `docker buildx build --load`, `docker build`,
+  and `docker compose build` through the agent's Docker builder (including `# syntax=` Dockerfiles;
+  needs the `docker buildx` plugin on the host and in the sandbox), the legacy `POST /build` route
+  with a client-sent context, creating and operating containers the agent itself created,
+  `docker exec` into those containers, copying files into and out of the agent's containers
+  (`docker cp`), and networks and named volumes the agent created. Anonymous volumes become
+  generated agent volumes (`nono-paseo-<hash>-anon-<n>`).
 - Refused with a `nono-paseo:` error: host bind mounts of any kind, including the workspace (files
   reach containers through the build context or `docker cp`), `--privileged`, added capabilities,
   devices, host namespaces (`--network host`, `--pid host`, …), exec into containers the agent did
   not create, builds from a remote context or with `--network host`, prune/commit/export/push
-  operations, plugins, swarm/services/secrets, and BuildKit (`/session`, `/grpc`). A test suite that
-  itself bind-mounts a host directory into a container is therefore refused.
+  operations, plugins, swarm/services/secrets, and the daemon's own BuildKit (`/session`, `/grpc`;
+  use `--builder nono-paseo`). A test suite that itself bind-mounts a host directory into a
+  container is therefore refused.
 
 Streaming and held responses (`docker logs`, `docker events`, `docker wait`, and `docker run`)
 are relayed as they arrive rather than buffered.
+
+Each agent's Docker builder is a rootless `moby/buildkit` container (pinned by digest, started with
+`seccomp=unconfined` and `apparmor=unconfined` and nothing else widened) that the plugin creates on
+the agent's first build,
+stops after 15 minutes without a build, and removes when the agent is archived. It is one of the
+agent's Docker objects, so builds cannot reach another agent's builds or the daemon's own BuildKit.
 
 Containers, networks, and volumes an agent creates are its agent Docker objects: the Docker daemon
 proxy recognises containers and networks by full ID and volumes by name, they survive the agent
@@ -179,8 +192,6 @@ Limitations:
   proxy and reach the daemon directly. This gap predates Docker access and is out of scope. On
   macOS, Seatbelt already denies connecting to the raw daemon socket, so the proxy is the only
   path.
-- Only the legacy builder is supported; BuildKit builds are refused (tracked in
-  [#20](https://github.com/sflandergan/nono-paseo/issues/20)).
 - There is no per-project or per-workspace switch; Docker access is always on for openings of
   supported providers (tracked in [#19](https://github.com/sflandergan/nono-paseo/issues/19)).
 - Containers keep the sandbox's network reach, plus `host.docker.internal`, which on Docker

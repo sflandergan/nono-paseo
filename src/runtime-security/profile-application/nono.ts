@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
+import { hookDeadlineFrom } from "../hook-budget.ts";
 import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
 import type { GitDirectories } from "./git-directory.ts";
 
@@ -30,17 +31,26 @@ export interface BuildNonoLaunchCommandInput {
    * as without Docker access.
    */
   readonly dockerProxySocketPath: string | null;
+  /**
+   * The agent's buildx directory, which receives read-write access so buildx can keep its state;
+   * `null` means no buildx builder definition.
+   */
+  readonly buildxDirectory: DirectoryPath | null;
 }
 
 /** Inputs for building a nono launch command. */
 export interface BuildNonoLaunchCommandOptions {
   /** Aborts the prerequisite check when Paseo cancels the opening. */
   readonly signal?: AbortSignal;
+  /**
+   * The time by which the launch must be ready, in epoch milliseconds; defaults to a fresh Paseo
+   * hook budget.
+   */
+  readonly deadline?: number;
 }
 
 const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
-const HOOK_BUDGET_MS = 30_000;
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PACK_PULL_TIMEOUT_MS = 20_000;
 const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
@@ -54,15 +64,16 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
  * each as one literal argument, plus a launch grant for the git directories outside the scope (see
- * `gitDirectoryArguments`) and, when one is supplied, a connect-only grant for the agent's Docker
- * daemon proxy socket, and remains bounded by the Paseo hook budget.
+ * `gitDirectoryArguments`), a read-write grant for the agent's buildx directory when it is not
+ * `null`, and, when not `null`, a connect-only grant for the agent's Docker daemon proxy socket,
+ * and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
   options: BuildNonoLaunchCommandOptions = {},
 ): Promise<PluginLaunchWrap> {
   const executable = await findNonoExecutable();
-  const deadline = Date.now() + HOOK_BUDGET_MS;
+  const deadline = options.deadline ?? hookDeadlineFrom();
   await ensureOpenCodePack(executable, options.signal, deadline);
   return buildNonoArguments(executable, input);
 }
@@ -86,6 +97,7 @@ function buildNonoArguments(
     scope,
     openCodeRuntimeDirectory,
     gitDirectories,
+    buildxDirectory,
     dockerProxySocketPath,
   }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
@@ -104,6 +116,7 @@ function buildNonoArguments(
     "--read",
     openCodeRuntimeDirectory,
     ...gitDirectoryArguments(scope, gitDirectories),
+    ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
     ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
   ];

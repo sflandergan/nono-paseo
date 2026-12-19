@@ -1,6 +1,6 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { isSupportedProvider } from "../supported-provider.ts";
-import type { UnixSocketPath } from "../docker-access/unix-socket-path.ts";
+import type { AgentLaunchDockerAccess } from "../docker-access/agent-launch-docker-access.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
@@ -9,16 +9,20 @@ import { resolveWorkspaceScope } from "./scope.ts";
 
 /**
  * Applies the nono OpenCode profile to an agent opening: workspace scope, OpenCode runtime and
- * git grants, and the optional Docker daemon proxy socket grant.
+ * git grants, and the optional Docker access grants and environment.
  */
 
 /** Additions an opening of a supported provider may carry. */
 export interface ApplyProfileOptions {
   /**
-   * The agent's Docker daemon proxy socket, or `null` when Docker access is not listening
-   * for this agent. `null` leaves the launch vector and environment exactly as without it.
+   * The agent's Docker access for this launch; `null` means no Docker access. Its socket adds a
+   * connect-only grant and `DOCKER_HOST`. Its buildx builder definition adds a read-write grant for
+   * its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`; without one the
+   * launch keeps `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
    */
-  readonly dockerDaemonProxySocket: UnixSocketPath | null;
+  readonly docker: AgentLaunchDockerAccess | null;
+  /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
+  readonly deadline: number;
 }
 
 /**
@@ -31,11 +35,13 @@ export interface ApplyProfileOptions {
  * grant when discovery finds it outside that scope; a git directory without a `commondir` file
  * keeps a single read-only grant. Failed discovery adds nothing and never refuses the opening. A
  * missing workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
- * directory, or an unavailable nono prerequisite rejects the opening. When a Docker daemon proxy
- * socket is supplied for this agent, the launch also gains a connect-only grant for that socket
- * and the matching `DOCKER_HOST` environment; without one, the launch is the same as a
- * profile-only opening. Other providers, and every unrelated request field, pass through
- * unchanged.
+ * directory, or an unavailable nono prerequisite rejects the opening. When Docker access is
+ * supplied for this agent, the launch also gains a connect-only grant for its daemon proxy socket
+ * and the matching `DOCKER_HOST` environment; its buildx builder definition adds a read-write
+ * grant for its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`, while
+ * without one the launch keeps `DOCKER_BUILDKIT=0` so builds use the legacy builder. Without
+ * Docker access, the launch is the same as a profile-only opening. Other providers, and every
+ * unrelated request field, pass through unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
@@ -56,11 +62,12 @@ export async function applyProfile(
       scope,
       openCodeRuntimeDirectory,
       gitDirectories,
-      dockerProxySocketPath: options.dockerDaemonProxySocket,
+      dockerProxySocketPath: options.docker?.socketPath ?? null,
+      buildxDirectory: options.docker?.buildx?.directory ?? null,
     },
-    { signal: context.signal },
+    { signal: context.signal, deadline: options.deadline },
   );
-  const dockerEnvironment = dockerEnvironmentForSocket(options.dockerDaemonProxySocket);
+  const dockerEnvironment = dockerEnvironmentFor(options.docker);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
   // to return the same wrap or fail the opening.
@@ -116,13 +123,25 @@ function launchWrapsMatch(existing: readonly string[], launch: readonly string[]
   );
 }
 
-function dockerEnvironmentForSocket(socketPath: string | null): Readonly<Record<string, string>> {
-  if (socketPath === null) {
+function dockerEnvironmentFor(
+  docker: AgentLaunchDockerAccess | null,
+): Readonly<Record<string, string>> {
+  if (docker === null) {
     return {};
   }
   return {
-    DOCKER_HOST: `unix://${socketPath}`,
+    DOCKER_HOST: `unix://${docker.socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
-    DOCKER_BUILDKIT: "0",
+    // Without a buildx builder definition BuildKit has nowhere to run, so builds stay on the
+    // legacy builder the Docker daemon proxy still supports. The sandbox has no writable
+    // `$HOME/.docker`, so Docker's client configuration lives in the per-agent buildx directory
+    // the launch already grants read-write.
+    ...(docker.buildx === null
+      ? { DOCKER_BUILDKIT: "0" }
+      : {
+          DOCKER_CONFIG: docker.buildx.directory,
+          BUILDX_CONFIG: docker.buildx.directory,
+          BUILDX_BUILDER: docker.buildx.builderName,
+        }),
   };
 }

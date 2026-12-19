@@ -20,6 +20,11 @@ COPY --from=nono /usr/bin/nono /usr/bin/nono
 # The Docker CLI runs inside sandboxed turns and talks to the host daemon only through the
 # plugin's per-agent proxy socket.
 COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
+# buildx runs on the host side (the plugin writes the buildx builder definition) and inside
+# sandboxed turns (`docker buildx build`, `docker compose build`). The Linux CLI reads plugins
+# from `/usr/local/lib/docker/cli-plugins`, which the nono profile's system read grant covers;
+# `/usr/local/libexec` is not readable inside the sandbox.
+COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/lib/docker/cli-plugins
 
 ARG OPENCODE_VERSION=2.3.2
 RUN set -eux; \
@@ -44,6 +49,9 @@ RUN set -eux; \
 
 ENV HOME=/home/paseo
 ENV PATH="/home/paseo/.opencode/bin:/opt/opencode/bin:${PATH}"
+# The sandbox cannot write under $HOME, so Docker and buildx keep their client configuration in
+# the sandbox's writable /tmp instead of the default `$HOME/.docker`.
+ENV DOCKER_CONFIG=/tmp/docker-config
 
 # Stage everything that lives below /home/paseo under /opt; the runtime command
 # materializes it into the declared volume before starting the daemon.
@@ -70,6 +78,8 @@ RUN nono --version \
     && node --version \
     && test -f /opt/integration-home/.config/nono/packages/nolabs-ai/opencode/profiles/opencode.json \
     && test -L /opt/integration-home/.config/opencode/plugins/nono-sandbox.ts \
-    && docker --version
+    && docker --version \
+    && docker buildx version \
+    && docker compose version
 
 USER paseo

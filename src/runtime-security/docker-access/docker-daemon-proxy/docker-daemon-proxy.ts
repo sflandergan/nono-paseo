@@ -4,6 +4,7 @@ import type { Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
+import type { AgentDockerBuilder } from "../docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "../docker-access-logger.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { UnixSocketPath } from "../unix-socket-path.ts";
@@ -24,6 +25,8 @@ export interface DockerDaemonProxyOptions {
   readonly daemon: DockerDaemonClient;
   /** The agent's Docker objects; the proxy adds and removes them as the daemon confirms. */
   readonly objects: AgentDockerObjects;
+  /** The agent's Docker builder. */
+  readonly dockerBuilder: AgentDockerBuilder;
   /** Receives warnings about failed requests and streams. */
   readonly logger: DockerAccessLogger;
 }
@@ -68,6 +71,7 @@ function proxyContext(options: DockerDaemonProxyOptions): DockerProxyContext {
   return {
     daemon: options.daemon,
     objects: options.objects,
+    dockerBuilder: options.dockerBuilder,
     logger: options.logger,
     knownApiVersion: null,
   };

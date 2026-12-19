@@ -9,6 +9,7 @@ import { unixSocketPath } from "../../../../src/runtime-security/docker-access/u
 import { resolveDirectoryPath } from "../../../../src/runtime-security/profile-application/directory-path.ts";
 import {
   messageOf,
+  nonProvisioningDockerBuilderFor,
   proxySocketPathIn,
   send,
   startFixture,
@@ -43,6 +44,7 @@ test("an unreachable Docker daemon is answered with a 502 naming the failure rea
     socketPath: proxySocketPathIn(directory),
     daemon: createDockerDaemonClient(missingSocketPath),
     objects: resources,
+    dockerBuilder: nonProvisioningDockerBuilderFor(agentIdFrom("agent-1")),
     logger: { warn: () => undefined },
   });
   t.after(() => proxy.close());

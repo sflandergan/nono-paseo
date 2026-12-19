@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -11,10 +11,12 @@ import type {
 import contribution from "../../src/index.server.ts";
 import { agentIdFrom } from "../../src/runtime-security/agent-id.ts";
 import { dockerDaemonProxySocketPath } from "../../src/runtime-security/docker-access/agent-proxy-registry.ts";
+import { buildxDirectoryFor } from "../../src/runtime-security/docker-access/docker-builder/buildx-builder-definition.ts";
 import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../src/runtime-security/profile-application/directory-path.ts";
+import { hookDeadlineFrom } from "../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
 import { withPluginEnvironment } from "./profile-application/plugin-environment.ts";
 import {
@@ -22,12 +24,23 @@ import {
   type FakeDockerDaemon,
 } from "./docker-access/fake-docker-daemon.ts";
 
+/** The plugin server entrypoint's opening and archiving hooks compose nono and Docker access. */
+
 const PROFILE_DESCRIPTION = JSON.stringify({
   name: "opencode",
   filesystem: {},
   network: {},
   workdir: {},
 });
+
+const RECORDING_DOCKER = `#!/bin/sh
+printf '%s\\n' "$@" > "$BUILDX_CONFIG/arguments"
+printf '%s' "$DOCKER_HOST" > "$BUILDX_CONFIG/docker-host"
+`;
+
+async function installDocker(binDirectory: string, script: string): Promise<void> {
+  await writeFile(join(binDirectory, "docker"), script, { mode: 0o755 });
+}
 
 interface Fixture {
   readonly binDirectory: string;
@@ -54,6 +67,7 @@ async function createFixture(t: TestContext): Promise<Fixture> {
     `#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s' '${PROFILE_DESCRIPTION}'\n`,
     { mode: 0o755 },
   );
+  await installDocker(binDirectory, RECORDING_DOCKER);
   const paseoHome = join(root, "home");
   await mkdir(join(paseoHome, "runtime", "opencode"), { recursive: true });
   const workspace = join(root, "workspace");
@@ -193,21 +207,55 @@ async function captureWarnings<T>(
   }
 }
 
-test("a launch of a supported provider gains the Docker socket grant and environment together", async (t) => {
+test("a launch of a supported provider gains the Docker socket grant, the buildx grant, and their environment together", async (t) => {
   const fixture = await createFixture(t);
   const installed = installContribution(t);
-  const result = await openThroughContribution(fixture, installed);
+  const result = await openThroughContribution(fixture, installed, openRequest(fixture), {
+    DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+  });
   const socketPath = socketArgument(result.wrap);
+  const buildxDirectory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
   assert.equal(
     socketPath,
     dockerDaemonProxySocketPath(fixture.canonicalHome, agentIdFrom("agent-1")),
   );
+  assert.ok(
+    result.wrap?.some(
+      (argument, index) => argument === buildxDirectory && result.wrap?.[index - 1] === "--allow",
+    ),
+  );
+  assert.deepEqual(result.env, {
+    DOCKER_HOST: `unix://${socketPath}`,
+    TESTCONTAINERS_RYUK_DISABLED: "true",
+    DOCKER_CONFIG: buildxDirectory,
+    BUILDX_CONFIG: buildxDirectory,
+    BUILDX_BUILDER: "nono-paseo",
+  });
+  assert.equal(await pingStatus(socketPath ?? ""), 200);
+  assert.match(await readFile(join(buildxDirectory, "arguments"), "utf8"), /^buildx\ncreate\n/);
+  await installed.cleanup();
+});
+
+test("a launch whose buildx builder definition cannot be written sets the legacy builder flag", async (t) => {
+  const fixture = await createFixture(t);
+  await installDocker(fixture.binDirectory, "#!/bin/sh\necho 'no buildx' >&2\nexit 1\n");
+  const installed = installContribution(t);
+  const { result, warnings } = await captureWarnings(() =>
+    openThroughContribution(fixture, installed, openRequest(fixture), {
+      DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+    }),
+  );
+  const socketPath = socketArgument(result.wrap);
   assert.deepEqual(result.env, {
     DOCKER_HOST: `unix://${socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
     DOCKER_BUILDKIT: "0",
   });
-  assert.equal(await pingStatus(socketPath ?? ""), 200);
+  assert.equal(
+    result.wrap?.includes(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
+    false,
+  );
+  assert.ok(warnings.some((message) => message.includes("no buildx")));
   await installed.cleanup();
 });
 
@@ -224,7 +272,8 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
       async () => {
         const request = openRequest(fixture);
         const withoutDocker = await applyProfile(request, hookContext(), {
-          dockerDaemonProxySocket: null,
+          docker: null,
+          deadline: hookDeadlineFrom(),
         });
         const first = await installed.open({ request }, hookContext());
         const second = await installed.open(

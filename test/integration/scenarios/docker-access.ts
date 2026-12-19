@@ -1,46 +1,22 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import type { TestContext } from "node:test";
-import { promisify } from "node:util";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import { archiveAgent, createAgent } from "../support/agents.ts";
 import { waitFor, withTimeout } from "../support/commands.ts";
+import { assertDockerRefused } from "../support/docker-refusal.ts";
 import type { Environment } from "../support/environment.ts";
 import { uniqueName } from "../support/fixture-worktree.ts";
-import { assertSuccess, runScriptedTurn, type ToolCallResult } from "../support/sandboxed-turn.ts";
+import { hostDocker, hostDockerHas } from "../support/host-docker.ts";
+import { assertSuccess, runScriptedTurn } from "../support/sandboxed-turn.ts";
 
-const execFileAsync = promisify(execFile);
+// Integration scenario proving a sandboxed agent's Docker access stays inside the plugin's
+// per-agent daemon proxy.
 
 /** Names of the Docker objects one scenario run creates through the agent's Docker daemon proxy. */
 interface AgentDockerNames {
   readonly container: string;
   readonly network: string;
   readonly volume: string;
-}
-
-async function hostDocker(args: readonly string[]): Promise<string> {
-  const { stdout } = await execFileAsync("docker", [...args]);
-  return stdout;
-}
-
-/** True when the host daemon knows the object; `kind` is `container`, `network`, or `volume`. */
-async function hostDockerHas(kind: string, name: string): Promise<boolean> {
-  try {
-    await execFileAsync("docker", [kind, "inspect", name]);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function assertDockerRefused(call: ToolCallResult | undefined, label: string): void {
-  assert.ok(call, `missing tool call for ${label}`);
-  assert.notEqual(call.exitCode, 0, `expected Docker to refuse ${label}: ${call.output}`);
-  assert.match(
-    call.output,
-    /nono-paseo:/,
-    `expected a nono-paseo refusal for ${label}: ${call.output}`,
-  );
 }
 
 /**
@@ -86,7 +62,7 @@ async function assertDockerRunSucceeds(
   const token = uniqueName("dockerok");
   const calls = await runScriptedTurn(environment, agent, token, {
     runContainer: `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
-    printDockerEnvironment: `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT"`,
+    printDockerEnvironment: `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s BUILDER=%s CONFIG=%s DOCKER_CONFIG=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT" "$BUILDX_BUILDER" "$BUILDX_CONFIG" "$DOCKER_CONFIG"`,
   });
   assertSuccess(calls.runContainer);
   assert.ok(
@@ -100,7 +76,16 @@ async function assertDockerRunSucceeds(
     /DOCKER_HOST=unix:\/\/.*nono-paseo\/docker\/[0-9a-f]{16}\.sock/,
     environmentOutput,
   );
-  assert.match(environmentOutput, /RYUK=true BUILDKIT=0/, environmentOutput);
+  const buildxEnvironment =
+    /RYUK=true BUILDKIT= BUILDER=nono-paseo CONFIG=(\/\S*nono-paseo\/docker\/agents\/[0-9a-f]{16}\/buildx) DOCKER_CONFIG=(\S+)(?:\s|$)/.exec(
+      environmentOutput,
+    );
+  assert.ok(buildxEnvironment, environmentOutput);
+  assert.equal(
+    buildxEnvironment[2],
+    buildxEnvironment[1],
+    `DOCKER_CONFIG must equal the buildx directory when BUILDX_BUILDER=nono-paseo: ${environmentOutput}`,
+  );
 }
 
 async function assertNetworkAndVolumeUsable(
@@ -134,9 +119,21 @@ async function assertHostEscapesRefused(
     runPrivileged: "docker run --rm --privileged alpine:3.20 true",
     execIntoHarnessContainer: `docker exec ${harnessContainer} true`,
   });
-  assertDockerRefused(calls.bindMountHost, "a host bind mount");
-  assertDockerRefused(calls.runPrivileged, "a privileged container");
-  assertDockerRefused(calls.execIntoHarnessContainer, "exec into a container the harness started");
+  assertDockerRefused(
+    calls.bindMountHost,
+    "a host bind mount",
+    /nono-paseo: host bind mount "\/etc" is not allowed/,
+  );
+  assertDockerRefused(
+    calls.runPrivileged,
+    "a privileged container",
+    /nono-paseo: Privileged must be empty for sandboxed agents/,
+  );
+  assertDockerRefused(
+    calls.execIntoHarnessContainer,
+    "exec into a container the harness started",
+    /nono-paseo: container "[^"]+" does not belong to this agent/,
+  );
 }
 
 async function assertAgentContainerSurvivesReopen(

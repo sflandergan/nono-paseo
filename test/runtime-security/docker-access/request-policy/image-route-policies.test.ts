@@ -121,6 +121,13 @@ test("[image-inspect] a multi-segment image name is inspected", () => {
   });
 });
 
+test("an image inspect with the manifests parameter that docker compose sends is forwarded", () => {
+  assertAllowsForwarding(decide({ path: "/images/alpine:3.20/json", query: "manifests=1" }), {
+    path: "/v1.56/images/alpine%3A3.20/json",
+    query: forwardedQuery("manifests=1"),
+  });
+});
+
 test("[image-history] platform is forwarded", () => {
   assertAllowsForwarding(
     decide({ path: "/images/alpine:3.20/history", query: "platform=linux/amd64" }),
