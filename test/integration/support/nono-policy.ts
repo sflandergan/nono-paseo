@@ -3,7 +3,7 @@ import { isAbsolute, relative, sep } from "node:path";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
 import { asRecord, execInContainer } from "./commands.ts";
-import { GIT_COMMON_DIRECTORY, GIT_DIRECTORY, WORKTREE } from "./fixture-worktree.ts";
+import { GIT_COMMON_DIRECTORY, WORKTREE } from "./fixture-worktree.ts";
 import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
 import { OPENCODE_RUNTIME_DIRECTORY, type PaseoPluginAssetProbe } from "./paseo-opencode-plugin.ts";
 
@@ -94,21 +94,21 @@ function expandHome(path: string): string {
 }
 
 /**
- * Asserts that the captured launch grants keep the OpenCode runtime directory and the linked
- * worktree's git directories read-only: read grants for exactly those three directories, in
- * launch order, and no write grant that contains any of them.
+ * Asserts that the captured launch grants bound the linked worktree's git access: a read-only
+ * grant for exactly the OpenCode runtime directory; write grants for exactly the workspace,
+ * `/tmp`, and the git common directory's single read-write grant, which contains the git directory
+ * under `worktrees/`; and no write grant that contains a read-only directory.
  */
 export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAssetProbe): void {
-  const readOnlyDirectories = [probe.runtimeDirectory, GIT_DIRECTORY, GIT_COMMON_DIRECTORY];
+  const readOnlyDirectories = [probe.runtimeDirectory];
   assert.deepEqual(
     grants.readOnlyLaunchGrants,
     readOnlyDirectories,
-    `the launch must add read-only grants for the OpenCode runtime directory, the git directory, ` +
-      `and the git common directory: ${grants.command}`,
+    `the launch must add a read-only grant for the OpenCode runtime directory: ${grants.command}`,
   );
   assert.deepEqual(
     grants.writeGrants,
-    [WORKTREE, "/tmp"],
+    [WORKTREE, "/tmp", GIT_COMMON_DIRECTORY],
     `unexpected write grants: ${grants.command}`,
   );
   for (const writeGrant of grants.writeGrants) {

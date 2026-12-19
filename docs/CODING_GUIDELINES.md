@@ -20,6 +20,16 @@ audits do not apply to bundled shell or browser code.
 - Use `PascalCase` for types and `camelCase` for values and functions. Use kebab-case for ordinary
   project modules; host-required entrypoint filenames are explicit exceptions.
 
+## Absent values
+
+- `null` means a lookup, parse, or discovery ran and found nothing usable. Such functions return
+  `T | null`.
+- `undefined` means a value was not supplied: optional properties and parameters (`x?: T`) and
+  the result of optional chaining.
+- Convert explicitly where the two meet (`value ?? undefined`, `value ?? null`). Do not return
+  `undefined` for "looked and found nothing", and do not use both for the same meaning in one
+  flow.
+
 ## Domain language and structure
 
 - Name each module, type, and exported function after what it is:

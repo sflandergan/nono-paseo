@@ -3,7 +3,8 @@ import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
-import type { DirectoryPath } from "./directory-path.ts";
+import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
+import type { GitDirectories } from "./git-directory.ts";
 
 /**
  * Builds the nono launch command for an OpenCode agent: locates nono, ensures its official
@@ -17,16 +18,18 @@ export interface BuildNonoLaunchCommandInput {
   /** Paseo's OpenCode runtime directory, which receives read access only. */
   readonly openCodeRuntimeDirectory: DirectoryPath;
   /**
-   * Git directories outside the scope, which receive read access only. Omitted or empty means
-   * no git grants, producing exactly the vector without them.
+   * The worktree's discovered git directories, or `null` when discovery found none usable.
+   * Each one outside the scope gains a launch grant; `null` means no git grants, producing
+   * exactly the vector without them.
    */
-  readonly gitReadDirectories?: readonly DirectoryPath[];
+  readonly gitDirectories: GitDirectories | null;
   /**
-   * The per-agent Docker daemon proxy socket path. When present, the launch gains a connect-only
-   * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
-   * exactly as without Docker access.
+   * The per-agent Docker daemon proxy socket path, or `null` when Docker access is not
+   * listening for this agent. When present, the launch gains a connect-only
+   * `--allow-unix-socket` grant for exactly this socket; `null` means the vector is exactly
+   * as without Docker access.
    */
-  readonly dockerProxySocketPath?: string;
+  readonly dockerProxySocketPath: string | null;
 }
 
 /** Inputs for building a nono launch command. */
@@ -46,13 +49,13 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
  *
  * The nono executable is found on the daemon `PATH` and canonicalized. The installed
- * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing,
- * it is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
+ * `nolabs-ai/opencode` profile is inspected with `nono profile show`; when the pack is missing, it
+ * is pulled once with `nono pull` and inspected again. A missing executable, a failed check or
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
- * each as one literal argument, plus a read-only grant for each git directory and, when one is
- * supplied, a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded
- * by the Paseo hook budget.
+ * each as one literal argument, plus a launch grant for the git directories outside the scope (see
+ * `gitDirectoryArguments`) and, when one is supplied, a connect-only grant for the agent's Docker
+ * daemon proxy socket, and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
@@ -82,7 +85,7 @@ function buildNonoArguments(
   {
     scope,
     openCodeRuntimeDirectory,
-    gitReadDirectories = [],
+    gitDirectories,
     dockerProxySocketPath,
   }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
@@ -100,10 +103,45 @@ function buildNonoArguments(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
-    ...gitReadDirectories.flatMap((directory) => ["--read", directory]),
+    ...gitDirectoryArguments(scope, gitDirectories),
     ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
   ];
+}
+
+/**
+ * Renders a worktree's git directories as launch grants. A directory inside the scope gets no
+ * argument; the scope's read-write grant already covers it.
+ *
+ * A linked worktree's git common directory is granted read-write as one grant: it contains the
+ * git directory under `worktrees/`, and ref transactions that lock `packed-refs` in its root must
+ * succeed. This makes the shared git configuration agent-writable, as accepted in ADR 0002.
+ *
+ * A main worktree reaches this only when its `.git` file names a git directory elsewhere, such
+ * as a submodule's `.git/modules/<name>` or a separate git directory. That git directory holds
+ * its own shared git configuration (`config`, `hooks/`) next to its history, so it cannot be
+ * split, and it may serve linked worktrees of its own. Its single grant therefore stays
+ * read-only and git writes there fail by design (issue #31 tracks revisiting this).
+ */
+function gitDirectoryArguments(
+  scope: DirectoryPath,
+  gitDirectories: GitDirectories | null,
+): readonly string[] {
+  if (gitDirectories === null) {
+    return [];
+  }
+  if (gitDirectories.worktree === "main") {
+    return grantOutsideScope(scope, "--read", gitDirectories.gitDirectory);
+  }
+  return grantOutsideScope(scope, "--allow", gitDirectories.gitCommonDirectory);
+}
+
+function grantOutsideScope(
+  scope: DirectoryPath,
+  flag: "--allow" | "--read",
+  directory: DirectoryPath,
+): readonly string[] {
+  return isWithinDirectory({ scope, candidate: directory }) ? [] : [flag, directory];
 }
 
 async function findNonoExecutable(): Promise<string> {

@@ -62,8 +62,10 @@ async function assertCurrentTurnPaseoPluginTools(
   agent: PaseoAgentHandle,
 ): Promise<void> {
   const token = uniqueName("paseo-plugin-tools");
-  const calls = await runScriptedTurn(environment, agent, token, ["true"]);
-  assertSuccess(calls.get(0));
+  const calls = await runScriptedTurn(environment, agent, token, {
+    runTrivialCommand: "true",
+  });
+  assertSuccess(calls.runTrivialCommand);
   const { requestCount, toolNames } = await readTurnToolNames(environment.container, token);
   assert.ok(requestCount > 0, `the fixture model recorded no request for turn ${token}`);
   t.diagnostic(

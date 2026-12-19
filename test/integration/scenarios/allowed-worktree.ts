@@ -20,10 +20,10 @@ export async function scenarioAllowedWorktree(
     content.toString("utf8"),
   );
   const output = `${WORKTREE}/allowed-result-${token}`;
-  const calls = await runScriptedTurn(environment, agent, token, [
-    `cat ${WORKTREE}/inside.txt > ${output}`,
-  ]);
-  const sample = calls.get(0);
+  const calls = await runScriptedTurn(environment, agent, token, {
+    readInsideFile: `cat ${WORKTREE}/inside.txt > ${output}`,
+  });
+  const sample = calls.readInsideFile;
   t.diagnostic(
     `timeline tool call sample: ${JSON.stringify({
       name: sample?.name ?? null,

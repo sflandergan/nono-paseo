@@ -2,7 +2,7 @@ import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plug
 import { isSupportedProvider } from "../supported-provider.ts";
 import type { UnixSocketPath } from "../docker-access/unix-socket-path.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
-import { resolveGitReadDirectories } from "./git-directory.ts";
+import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
@@ -12,36 +12,35 @@ import { resolveWorkspaceScope } from "./scope.ts";
  * git grants, and the optional Docker daemon proxy socket grant.
  */
 
-/** Optional additions an opening of a supported provider may carry. */
+/** Additions an opening of a supported provider may carry. */
 export interface ApplyProfileOptions {
   /**
-   * The agent's Docker daemon proxy socket, when Docker access is listening for this agent.
-   * Supplied together with its environment or not at all; `null`/absent leaves the launch
-   * vector and environment exactly as without it.
+   * The agent's Docker daemon proxy socket, or `null` when Docker access is not listening
+   * for this agent. `null` leaves the launch vector and environment exactly as without it.
    */
-  readonly dockerDaemonProxySocket?: UnixSocketPath | null;
+  readonly dockerDaemonProxySocket: UnixSocketPath | null;
 }
 
 /**
  * Applies nono's official OpenCode profile to an `agent.open.before` request.
  *
- * Only openings of a supported provider are changed. The workspace attached to the request
- * supplies the filesystem scope, or the requested directory does when the agent has no
- * workspace. The OpenCode runtime directory is resolved beneath the trusted Paseo home directory
- * and added as a read-only launch grant. A linked worktree's git directory and git common
- * directory are added as read-only grants when discovery finds them outside that scope, so
- * read-only git works in the sandbox; failed discovery adds nothing and never refuses the
- * opening. A missing workspace, an inconsistent Paseo home path, a Paseo home without an
- * OpenCode runtime directory, or an unavailable nono prerequisite rejects the opening. When a
- * Docker daemon proxy socket is supplied for this agent, the launch also gains a connect-only
- * grant for that socket and the matching `DOCKER_HOST` environment; without one, the launch is
- * byte-identical to a profile-only opening. Other providers, and every unrelated request field,
- * pass through unchanged.
+ * Only openings of a supported provider are changed. The workspace attached to the request supplies
+ * the filesystem scope, or the requested directory does when the agent has no workspace. The
+ * OpenCode runtime directory is resolved beneath the trusted Paseo home directory and added as a
+ * read-only launch grant. A linked worktree's git common directory is added as one read-write
+ * grant when discovery finds it outside that scope; a git directory without a `commondir` file
+ * keeps a single read-only grant. Failed discovery adds nothing and never refuses the opening. A
+ * missing workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
+ * directory, or an unavailable nono prerequisite rejects the opening. When a Docker daemon proxy
+ * socket is supplied for this agent, the launch also gains a connect-only grant for that socket
+ * and the matching `DOCKER_HOST` environment; without one, the launch is the same as a
+ * profile-only opening. Other providers, and every unrelated request field, pass through
+ * unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
   context: PluginHookContext,
-  options: ApplyProfileOptions = {},
+  options: ApplyProfileOptions,
 ): Promise<PluginSessionOpenRequest> {
   if (!isSupportedProvider(request)) {
     return request;
@@ -51,18 +50,17 @@ export async function applyProfile(
   const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
-  const gitReadDirectories = await resolveGitReadDirectories(scope);
-  const dockerDaemonProxySocket = options.dockerDaemonProxySocket ?? undefined;
+  const gitDirectories = await findGitDirectories(scope);
   const launch = await buildNonoLaunchCommand(
     {
       scope,
       openCodeRuntimeDirectory,
-      gitReadDirectories,
-      dockerProxySocketPath: dockerDaemonProxySocket,
+      gitDirectories,
+      dockerProxySocketPath: options.dockerDaemonProxySocket,
     },
     { signal: context.signal },
   );
-  const dockerEnvironment = dockerEnvironmentForSocket(dockerDaemonProxySocket ?? null);
+  const dockerEnvironment = dockerEnvironmentForSocket(options.dockerDaemonProxySocket);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook
   // to return the same wrap or fail the opening.
@@ -77,6 +75,19 @@ export async function applyProfile(
   }
 
   return { ...request, wrap: launch, env: { ...request.env, ...dockerEnvironment } };
+}
+
+/**
+ * Finds the git directories to grant for the scope. Any failure while looking is treated as
+ * "none found": a doubtful git directory must never refuse the opening, and no grant follows
+ * from it.
+ */
+async function findGitDirectories(scope: DirectoryPath): Promise<GitDirectories | null> {
+  try {
+    return await resolveGitDirectories(scope);
+  } catch {
+    return null;
+  }
 }
 
 async function resolveWorkspaceDirectory(

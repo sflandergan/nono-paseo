@@ -16,6 +16,7 @@ import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import type { GitDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
 
@@ -91,16 +92,47 @@ async function createOpenCodeRuntimeDirectory(root: string): Promise<DirectoryPa
   return resolveDirectoryPath(openCodeRuntimeDirectory, "OpenCode runtime directory");
 }
 
-async function createGitReadDirectories(root: string): Promise<readonly DirectoryPath[]> {
-  const gitDirectory = join(root, "main repo $draft; & cache", ".git", "worktrees", "agent");
-  const gitCommonDirectory = join(root, "main repo $draft; & cache", ".git");
-  await mkdir(gitDirectory, { recursive: true });
-  await mkdir(join(gitCommonDirectory, "objects"), { recursive: true });
-  await mkdir(join(gitCommonDirectory, "refs"), { recursive: true });
-  return [
-    await resolveDirectoryPath(gitDirectory, "git directory"),
-    await resolveDirectoryPath(gitCommonDirectory, "git common directory"),
-  ];
+interface LinkedGitDirectoriesFixture {
+  readonly gitDirectories: GitDirectories;
+  readonly gitDirectory: DirectoryPath;
+  readonly gitCommonDirectory: DirectoryPath;
+}
+
+async function createLinkedGitDirectories(root: string): Promise<LinkedGitDirectoriesFixture> {
+  const gitCommonDirectoryPath = join(root, "main repo $draft; & cache", ".git");
+  const gitDirectoryPath = join(gitCommonDirectoryPath, "worktrees", "agent");
+  await mkdir(gitDirectoryPath, { recursive: true });
+  await mkdir(join(gitCommonDirectoryPath, "objects"), { recursive: true });
+  await mkdir(join(gitCommonDirectoryPath, "refs"), { recursive: true });
+  const gitDirectory = await resolveDirectoryPath(gitDirectoryPath, "git directory");
+  const gitCommonDirectory = await resolveDirectoryPath(
+    gitCommonDirectoryPath,
+    "git common directory",
+  );
+  return {
+    gitDirectories: {
+      worktree: "linked",
+      gitDirectory,
+      gitCommonDirectory,
+    },
+    gitDirectory,
+    gitCommonDirectory,
+  };
+}
+
+function launchWithGitDirectories(
+  fixture: NonoFixture,
+  scope: DirectoryPath,
+  gitDirectories: GitDirectories,
+) {
+  return withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+    buildNonoLaunchCommand({
+      scope,
+      openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+      gitDirectories,
+      dockerProxySocketPath: null,
+    }),
+  );
 }
 
 async function readArgumentLog(path: string): Promise<string[]> {
@@ -234,9 +266,8 @@ function buildExpectedLaunchVector(
   executable: string,
   scope: DirectoryPath,
   openCodeRuntimeDirectory: DirectoryPath,
-  gitReadDirectories: readonly DirectoryPath[] = [],
+  gitArguments: readonly string[] = [],
 ): readonly string[] {
-  const gitReads = gitReadDirectories.flatMap((directory) => ["--read", directory]);
   return [
     executable,
     "run",
@@ -251,7 +282,7 @@ function buildExpectedLaunchVector(
     "/tmp",
     "--read",
     openCodeRuntimeDirectory,
-    ...gitReads,
+    ...gitArguments,
     "--",
   ];
 }
@@ -265,6 +296,8 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -284,6 +317,8 @@ test("checking the official OpenCode profile runs nono profile show", async () =
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -308,15 +343,12 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
     const executable = await realpath(fixture.executable);
 
-    assert.equal(
-      launch.includes("--read"),
-      true,
-      "the launch must grant the OpenCode runtime directory read access",
-    );
     assert.deepEqual(
       launch,
       buildExpectedLaunchVector(executable, scope, fixture.openCodeRuntimeDirectory),
@@ -327,21 +359,15 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
   }
 });
 
-test("a linked worktree launch grants its git directories read-only", async () => {
+test("a linked worktree launch grants write access to its git common directory", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scopeDirectory = join(fixture.root, "workspace");
     await mkdir(scopeDirectory, { recursive: true });
     const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
-    const gitReadDirectories = await createGitReadDirectories(fixture.root);
+    const linked = await createLinkedGitDirectories(fixture.root);
 
-    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-      buildNonoLaunchCommand({
-        scope,
-        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitReadDirectories,
-      }),
-    );
+    const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
 
     assert.deepEqual(
       launch,
@@ -349,19 +375,82 @@ test("a linked worktree launch grants its git directories read-only", async () =
         await realpath(fixture.executable),
         scope,
         fixture.openCodeRuntimeDirectory,
-        gitReadDirectories,
+        ["--allow", linked.gitCommonDirectory],
       ),
     );
-    assert.deepEqual(grantedDirectories(launch), [
-      scope,
-      "/tmp",
-      fixture.openCodeRuntimeDirectory,
-      ...gitReadDirectories,
-    ]);
-    for (const directory of gitReadDirectories) {
-      assert.equal(launch[launch.indexOf(directory) - 1], "--read");
-    }
-    assert.equal(launch.includes("--write"), false);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a git directory without a commondir file launches with read access to it only", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scopeDirectory = join(fixture.root, "workspace");
+    await mkdir(scopeDirectory, { recursive: true });
+    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
+    const linked = await createLinkedGitDirectories(fixture.root);
+
+    const launch = await launchWithGitDirectories(fixture, scope, {
+      worktree: "main",
+      gitDirectory: linked.gitDirectory,
+    });
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+        ["--read", linked.gitDirectory],
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("git directories inside the workspace launch without git grants", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+    const linked = await createLinkedGitDirectories(fixture.root);
+
+    const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a git directory inside the workspace still launches with write access to its git common directory", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const linked = await createLinkedGitDirectories(fixture.root);
+    const scope = await resolveDirectoryPath(
+      join(linked.gitCommonDirectory, "worktrees"),
+      "agent working directory",
+    );
+
+    const launch = await launchWithGitDirectories(fixture, scope, linked.gitDirectories);
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+        ["--allow", linked.gitCommonDirectory],
+      ),
+    );
   } finally {
     await fixture.cleanup();
   }
@@ -376,7 +465,8 @@ test("a workspace without git directories keeps the launch vector unchanged", as
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitReadDirectories: [],
+        gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -403,6 +493,8 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -430,6 +522,8 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -454,6 +548,8 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -480,6 +576,8 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -503,7 +601,12 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand(
-        { scope, openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory },
+        {
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
+        },
         { signal: controller.signal },
       ),
     );
@@ -528,6 +631,8 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -558,6 +663,8 @@ test("an installed official pack is not pulled", async () => {
       buildNonoLaunchCommand({
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        dockerProxySocketPath: null,
       }),
     );
 
@@ -579,6 +686,8 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       (error: unknown) => {
@@ -608,10 +717,14 @@ test("concurrent openings of a supported provider share one automatic pack pull"
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ]),
     );
@@ -631,7 +744,12 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const launch = withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand(
-        { scope, openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory },
+        {
+          scope,
+          openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
+        },
         { signal: controller.signal },
       ),
     );
@@ -660,6 +778,8 @@ test("an installed but unusable profile is not pulled", async () => {
         buildNonoLaunchCommand({
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+          gitDirectories: null,
+          dockerProxySocketPath: null,
         }),
       ),
       /unusable description/i,
@@ -680,6 +800,8 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
     // @ts-expect-error Raw scope strings must be validated with resolveDirectoryPath.
     scope: directory,
     openCodeRuntimeDirectory: directory as DirectoryPath,
+    gitDirectories: null,
+    dockerProxySocketPath: null,
   });
 }
 
@@ -688,14 +810,20 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     scope: directory as DirectoryPath,
     // @ts-expect-error Raw OpenCode runtime directory strings must be validated with resolveDirectoryPath.
     openCodeRuntimeDirectory: directory,
+    gitDirectories: null,
+    dockerProxySocketPath: null,
   });
 }
 
-function assertUncheckedGitReadDirectoryStringIsRejected(directory: string): void {
+function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     scope: directory as DirectoryPath,
     openCodeRuntimeDirectory: directory as DirectoryPath,
-    // @ts-expect-error Raw git read directory strings must be validated with resolveDirectoryPath.
-    gitReadDirectories: [directory],
+    gitDirectories: {
+      worktree: "main",
+      // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
+      gitDirectory: directory,
+    },
+    dockerProxySocketPath: null,
   });
 }
