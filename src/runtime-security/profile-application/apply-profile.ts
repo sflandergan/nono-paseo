@@ -84,11 +84,11 @@ export async function applyProfile(
  * "none found": a doubtful git directory must never refuse the opening, and no grant follows
  * from it.
  */
-async function findGitDirectories(scope: DirectoryPath): Promise<GitDirectories | undefined> {
+async function findGitDirectories(scope: DirectoryPath): Promise<GitDirectories | null> {
   try {
-    return (await resolveGitDirectories(scope)) ?? undefined;
+    return await resolveGitDirectories(scope);
   } catch {
-    return undefined;
+    return null;
   }
 }
 

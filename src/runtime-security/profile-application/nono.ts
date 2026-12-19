@@ -18,10 +18,11 @@ export interface BuildNonoLaunchCommandInput {
   /** Paseo's OpenCode runtime directory, which receives read access only. */
   readonly openCodeRuntimeDirectory: DirectoryPath;
   /**
-   * The worktree's discovered git directories. Each one outside the scope gains a launch grant;
-   * omitted means no git grants, producing exactly the vector without them.
+   * The worktree's discovered git directories, or `null` when discovery found none usable.
+   * Each one outside the scope gains a launch grant; `null` means no git grants, producing
+   * exactly the vector without them.
    */
-  readonly gitDirectories?: GitDirectories;
+  readonly gitDirectories: GitDirectories | null;
   /**
    * The per-agent Docker daemon proxy socket path. When present, the launch gains a connect-only
    * `--allow-unix-socket` grant for exactly this socket; omitted or empty means the vector is
@@ -123,9 +124,9 @@ function buildNonoArguments(
  */
 function gitDirectoryArguments(
   scope: DirectoryPath,
-  gitDirectories: GitDirectories | undefined,
+  gitDirectories: GitDirectories | null,
 ): readonly string[] {
-  if (gitDirectories === undefined) {
+  if (gitDirectories === null) {
     return [];
   }
   if (gitDirectories.worktree === "main") {
