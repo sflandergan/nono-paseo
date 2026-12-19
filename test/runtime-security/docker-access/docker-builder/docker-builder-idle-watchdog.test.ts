@@ -55,6 +55,17 @@ test("a variable that is not a positive whole number leaves the default idle tim
   }
 });
 
+test("an idle time longer than a timer can wait leaves the default idle time", () => {
+  assert.equal(
+    dockerBuilderIdleMs({ [DOCKER_BUILDER_IDLE_MS_VARIABLE]: "2147483648" }),
+    DEFAULT_DOCKER_BUILDER_IDLE_MS,
+  );
+  assert.equal(
+    dockerBuilderIdleMs({ [DOCKER_BUILDER_IDLE_MS_VARIABLE]: "2147483647" }),
+    2147483647,
+  );
+});
+
 test("an idle Docker builder is stopped once the idle time has passed", async (t) => {
   const { watchdog, stopped } = createFixture(t);
   watchdog.start(AGENT);

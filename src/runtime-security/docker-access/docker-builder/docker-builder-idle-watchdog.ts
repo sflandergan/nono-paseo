@@ -35,12 +35,14 @@ export const DEFAULT_DOCKER_BUILDER_IDLE_MS = 15 * 60_000;
 /** The environment variable that overrides the idle time; it exists for the integration suite. */
 export const DOCKER_BUILDER_IDLE_MS_VARIABLE = "NONO_PASEO_DOCKER_BUILDER_IDLE_MS";
 
-/** The idle time: the override when it is a positive whole number of milliseconds, else 15 minutes. */
+const MAX_TIMER_DELAY_MS = 2_147_483_647; // setTimeout treats longer delays as 1 ms
+
+/** The idle time: the override when it is a positive whole number of milliseconds a timer can wait, else 15 minutes. */
 export function dockerBuilderIdleMs(env: NodeJS.ProcessEnv): number {
   const value = env[DOCKER_BUILDER_IDLE_MS_VARIABLE];
   if (value === undefined || !/^[1-9]\d*$/.test(value)) return DEFAULT_DOCKER_BUILDER_IDLE_MS;
   const milliseconds = Number(value);
-  return Number.isSafeInteger(milliseconds) ? milliseconds : DEFAULT_DOCKER_BUILDER_IDLE_MS;
+  return milliseconds <= MAX_TIMER_DELAY_MS ? milliseconds : DEFAULT_DOCKER_BUILDER_IDLE_MS;
 }
 
 /** Creates the plugin-wide idle watchdog. */
