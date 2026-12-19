@@ -11,7 +11,7 @@ Issue: [#3](https://github.com/sflandergan/nono-paseo/issues/3)
 > leftover state makes the next `git switch` fail with "cannot switch branch while cherry-picking".
 > No grant narrower than the whole root fixes this: Landlock cannot grant creation of one
 > not-yet-existing file. The operator chose to grant the git common directory read-write and
-> explicitly accepted the security regression recorded under "Security implications".
+> explicitly accepted the wide permission recorded under "Security implications".
 
 ## Goal
 
@@ -24,7 +24,7 @@ content.
 
 - Fetch, push, remote credentials, or credential protection (#6).
 - Protecting the shared git configuration (`config`, `hooks/`, `info/`) from a linked-worktree
-  agent; this is an accepted regression (see "Security implications").
+  agent; this is an accepted wide permission (see "Security implications").
 - Any change for a repo-root workspace or for a git directory without a `commondir` file
   (separate git directory, submodule); these keep today's behaviour (issue #31).
 - nono command policies (`commands.git.sandbox`), dynamic `@git:*` path tokens, or a custom profile
@@ -98,13 +98,12 @@ grants at all and never refuses the opening.
 
 ## Security implications (documented in the ADR and README)
 
-- **Accepted regression: shared git configuration is agent-writable.** A linked-worktree agent can
-  rewrite the shared `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases) and plant
-  files in `hooks/` and `info/`. Git run later on the host — in the main checkout or any sibling
-  worktree, by the user or by tools — executes that configuration and those hooks outside the
-  sandbox. For linked worktrees the sandbox therefore no longer contains the agent against a host
-  git invocation. This matches the exposure a repo-root workspace already has, whose `.git`
-  directory sits inside the scope grant.
+- **Accepted wide permission: shared git configuration is agent-writable.** A linked-worktree
+  agent can rewrite the shared `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases)
+  and plant files in `hooks/` and `info/`. Git run later on the host — in the main checkout or any
+  sibling worktree, by the user or by tools — executes that configuration and those hooks outside
+  the sandbox. The sandbox grant does not stop it; this is the same exposure a repo-root workspace
+  already has, whose `.git` directory sits inside the scope grant.
 - **Accepted: shared-repository write access.** The agent can create, move, or delete refs,
   rewrite `packed-refs`, create or corrupt objects (including `objects/info/alternates`), and
   write other worktrees' git directories under `worktrees/`.

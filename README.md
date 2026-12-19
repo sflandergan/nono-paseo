@@ -97,12 +97,11 @@ Git in a linked-worktree workspace:
 
 - **Works:** local git writes (`add`, `commit`, branch create/switch, `stash`, `tag`, `reset`,
   `rebase`, merge) and reads (`rev-parse`, `log`, `diff`, `status`).
-- **Accepted regression:** the agent can write the shared git configuration — the shared
+- **Accepted wide permission:** the agent can write the shared git configuration — the shared
   `config` (for example `core.fsmonitor`, `core.hooksPath`, aliases) and files in `hooks/` and
   `info/` — so git run later on the host in the main checkout or any sibling worktree executes
-  that configuration and those hooks outside the sandbox. For linked worktrees the sandbox no
-  longer contains the agent against a host git invocation; this matches the exposure a repo-root
-  workspace already has.
+  that configuration and those hooks outside the sandbox. The sandbox grant does not stop it;
+  this is the same exposure a repo-root workspace already has.
 - **Accepted trade-off:** shared write access to history and the git common directory. The agent
   can create, move, or delete refs, rewrite `packed-refs`, create or corrupt objects shared with
   the main checkout and sibling worktrees, and write other worktrees' git directories — the same
@@ -113,6 +112,22 @@ Git in a linked-worktree workspace:
   - A submodule or separate git directory outside the workspace (a git directory without a
     `commondir` file) stays read-only, so git writes there fail
     ([#31](https://github.com/sflandergan/nono-paseo/issues/31)).
+
+The shared git configuration belongs to the repository the linked worktree belongs to and lives
+outside the workspace. The sandbox grant cannot withhold it from the agent, so deny writes to it
+with the harness's file-operation permissions, for example with OpenCode `edit` rules adapted from
+its documented syntax. OpenCode's tools check these rules, not the sandbox, and this example has
+not been exercised against a linked worktree.
+
+```jsonc
+{
+  "permissions": [
+    { "action": "edit", "resource": "*/.git/config", "effect": "deny" },
+    { "action": "edit", "resource": "*/.git/hooks/*", "effect": "deny" },
+    { "action": "edit", "resource": "*/.git/info/*", "effect": "deny" }
+  ]
+}
+```
 
 A normal repo-root workspace keeps broader access, because its `.git` directory already sits
 inside `ROOT`.
