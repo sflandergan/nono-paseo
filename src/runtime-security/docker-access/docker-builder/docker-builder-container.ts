@@ -20,30 +20,38 @@ export interface DockerBuilderContainerState {
   readonly running: boolean;
 }
 
+/**
+ * The daemon created the container, or the Docker builder name is already held by another
+ * container.
+ */
+export type DockerBuilderCreation =
+  { readonly kind: "created"; readonly id: ContainerId } | { readonly kind: "name-conflict" };
+
 /** The only security option the Docker builder widens; agents cannot request it. */
 const DOCKER_BUILDER_SECURITY_OPT = "seccomp=unconfined";
 
 /**
- * Creates the agent's Docker builder container, stopped, and returns its ID. Returns `null` when
- * the Docker builder name is already in use (the daemon's 409) and throws for any other refusal.
+ * Creates the agent's Docker builder container, stopped, and returns `created` with its ID.
+ * Returns `name-conflict` when the Docker builder name is already in use (the daemon's 409) and
+ * throws for any other refusal.
  */
 export async function createDockerBuilderContainer(
   daemon: DockerDaemonClient,
   agentId: AgentId,
-): Promise<ContainerId | null> {
+): Promise<DockerBuilderCreation> {
   const name = encodeURIComponent(dockerBuilderNameFor(agentId));
   const answer = await daemon.requestJson(
     "POST",
     `/containers/create?name=${name}`,
     JSON.stringify(dockerBuilderContainerBody(agentId)),
   );
-  if (answer.reachable && answer.status === 409) return null;
+  if (answer.reachable && answer.status === 409) return { kind: "name-conflict" };
   const id =
     answer.reachable && answer.status === 201 && isJsonObject(answer.json)
       ? parseContainerId(answer.json["Id"])
       : null;
   if (id === null) throw daemonFailure("creating the Docker builder container", answer);
-  return id;
+  return { kind: "created", id };
 }
 
 /** Reads the container's image and running state; `null` when the daemon has no such container. */

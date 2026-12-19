@@ -16,7 +16,6 @@ import {
   type ContainerId,
 } from "../../../../src/runtime-security/docker-access/docker-object-id.ts";
 import type { DockerDaemonClient } from "../../../../src/runtime-security/docker-access/docker-daemon-client.ts";
-import { OWNER_LABEL } from "../../../../src/runtime-security/docker-access/request-policy/owner-label.ts";
 import { startFakeDockerDaemon } from "../fake-docker-daemon.ts";
 import { daemonClientFor, temporaryDirectory } from "../docker-daemon-proxy/proxy-test-support.ts";
 
@@ -32,9 +31,9 @@ async function startDaemon(t: TestContext) {
 }
 
 async function createBuilder(client: DockerDaemonClient): Promise<ContainerId> {
-  const id = await createDockerBuilderContainer(client, AGENT_ID);
-  assert.ok(id !== null);
-  return id;
+  const creation = await createDockerBuilderContainer(client, AGENT_ID);
+  assert.equal(creation.kind, "created");
+  return creation.id;
 }
 
 test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit with only seccomp unconfined widened", async (t) => {
@@ -51,54 +50,18 @@ test("the Docker builder container is created under the agent's Docker builder n
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
 });
 
-test("creating the Docker builder container reports a taken name as null", async (t) => {
+test("creating the Docker builder container under a taken name reports a name conflict", async (t) => {
   const { daemon, client } = await startDaemon(t);
   daemon.addContainer(BUILDER_NAME, "e".repeat(64));
-  assert.equal(await createDockerBuilderContainer(client, AGENT_ID), null);
+  assert.deepEqual(await createDockerBuilderContainer(client, AGENT_ID), {
+    kind: "name-conflict",
+  });
 });
 
-test("finding the agent's Docker builder by name reports the container it created", async (t) => {
+test("finding the agent's Docker builder by name returns the container the plugin created", async (t) => {
   const { client } = await startDaemon(t);
   const id = await createBuilder(client);
   assert.equal(await findDockerBuilderContainerByName(client, AGENT_ID), id);
-});
-
-test("a container holding the Docker builder name without the builder's configuration is not the agent's Docker builder", async (t) => {
-  const id = parseContainerId("e".repeat(64));
-  assert.ok(id !== null);
-  const cases = [
-    {
-      name: "a different owner label",
-      options: {
-        image: DOCKER_BUILDER_IMAGE,
-        labels: { [OWNER_LABEL]: "agent-2" },
-        securityOpt: ["seccomp=unconfined"],
-      },
-    },
-    {
-      name: "a different image",
-      options: {
-        image: "alpine",
-        labels: { [OWNER_LABEL]: AGENT_ID },
-        securityOpt: ["seccomp=unconfined"],
-      },
-    },
-    {
-      name: "missing seccomp=unconfined",
-      options: {
-        image: DOCKER_BUILDER_IMAGE,
-        labels: { [OWNER_LABEL]: AGENT_ID },
-        securityOpt: [],
-      },
-    },
-  ];
-  for (const subcase of cases) {
-    await t.test(subcase.name, async (t) => {
-      const { daemon, client } = await startDaemon(t);
-      daemon.addContainer(BUILDER_NAME, id, { ...subcase.options, running: false });
-      assert.equal(await findDockerBuilderContainerByName(client, AGENT_ID), null);
-    });
-  }
 });
 
 test("inspecting a Docker builder container reports its image and whether it runs", async (t) => {

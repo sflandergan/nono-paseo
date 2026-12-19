@@ -153,14 +153,62 @@ test("an unrecorded Docker builder holding its name is adopted, recorded, and st
   assert.equal(daemon.container(id)?.running, true);
 });
 
-test("a foreign container holding the Docker builder name fails provisioning and names the conflict", async (t) => {
-  const { daemon, objects, provision } = await createFixture(t);
-  const squatter = containerIdOf("e");
-  daemon.addContainer(BUILDER_NAME, squatter, { image: "alpine", running: true });
-  await assert.rejects(
-    provision(),
-    /the Docker builder name .* is held by a container that is not the agent's Docker builder/,
-  );
-  assert.equal(daemon.container(BUILDER_NAME)?.id, squatter);
-  assert.equal(objects.dockerBuilder(), null);
+/**
+ * Why adoption must be strict: the provisioner adopts whatever container holds the Docker
+ * builder's name when its record is lost — it records it, starts it, runs buildx's exec into it,
+ * and force-removes it on archive. The Docker request policy leaves the create `name` parameter
+ * unrestricted, so an agent can create its own container under its Docker builder's name first.
+ * The agent's container carries its owner label (the proxy adds it) and can use the pinned image,
+ * but it cannot carry `seccomp=unconfined` because the policy refuses that option from agents. So
+ * `findDockerBuilderContainerByName` accepts only a container with the agent's owner label, the
+ * pinned image, and exactly `seccomp=unconfined`. Provisioning then fails with `the Docker builder
+ * name … is held by a container that is not the agent's Docker builder`, leaves the container as
+ * it was (not started, not removed), and records nothing.
+ */
+test("a container that holds the Docker builder name without being the plugin's Docker builder is not adopted: provisioning fails and the container is left alone", async (t) => {
+  const cases = [
+    {
+      name: "an agent's container from another image",
+      options: {
+        image: "alpine",
+        labels: { [OWNER_LABEL]: AGENT_ID },
+        securityOpt: ["seccomp=unconfined"],
+      },
+    },
+    {
+      name: "another agent's container",
+      options: {
+        image: DOCKER_BUILDER_IMAGE,
+        labels: { [OWNER_LABEL]: "agent-2" },
+        securityOpt: ["seccomp=unconfined"],
+      },
+    },
+    {
+      name: "an agent's container from the pinned image without seccomp unconfined",
+      options: {
+        image: DOCKER_BUILDER_IMAGE,
+        labels: { [OWNER_LABEL]: AGENT_ID },
+        securityOpt: [],
+      },
+    },
+  ];
+  for (const subcase of cases) {
+    await t.test(subcase.name, async (t) => {
+      const { daemon, objects, provision } = await createFixture(t);
+      const squatter = containerIdOf("e");
+      daemon.addContainer(BUILDER_NAME, squatter, { running: false, ...subcase.options });
+      await assert.rejects(
+        provision(),
+        /the Docker builder name .* is held by a container that is not the agent's Docker builder/,
+      );
+      assert.equal(daemon.container(BUILDER_NAME)?.id, squatter);
+      assert.equal(daemon.container(BUILDER_NAME)?.running, false);
+      assert.equal(starts(daemon), 0);
+      assert.equal(
+        daemon.received.some((entry) => entry.method === "DELETE"),
+        false,
+      );
+      assert.equal(objects.dockerBuilder(), null);
+    });
+  }
 });

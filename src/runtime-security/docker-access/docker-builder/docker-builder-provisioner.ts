@@ -71,8 +71,9 @@ async function provisionDockerBuilder(deps: DockerBuilderProvisionerDependencies
   const recorded = deps.objects.dockerBuilder();
   if (recorded !== null && (await runRecordedBuilder(daemon, recorded, deps.objects))) return;
   await deps.image.ensurePresent(daemon);
-  const created = await createDockerBuilderContainer(daemon, deps.agentId);
-  const id = created ?? (await adoptUnrecordedDockerBuilder(daemon, deps));
+  const creation = await createDockerBuilderContainer(daemon, deps.agentId);
+  const id =
+    creation.kind === "created" ? creation.id : await adoptUnrecordedDockerBuilder(daemon, deps);
   await deps.objects.recordDockerBuilder(id);
   await startDockerBuilderContainer(daemon, id);
 }
@@ -97,8 +98,8 @@ async function runRecordedBuilder(
 }
 
 /**
- * Finds the agent's Docker builder that still holds its name after create reported the name is
- * taken; throws when another container holds the name.
+ * Runs after a name conflict: finds the agent's Docker builder that still holds its name; throws
+ * when another container holds the name.
  */
 async function adoptUnrecordedDockerBuilder(
   daemon: DockerDaemonClient,
