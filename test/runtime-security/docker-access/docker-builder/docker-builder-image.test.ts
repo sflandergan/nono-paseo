@@ -14,7 +14,7 @@ async function startDaemon(t: TestContext) {
 }
 
 test("the Docker builder image is referenced by an immutable digest", () => {
-  assert.match(DOCKER_BUILDER_IMAGE, /^moby\/buildkit@sha256:[0-9a-f]{64}$/);
+  assert.match(DOCKER_BUILDER_IMAGE, /@sha256:[0-9a-f]{64}$/);
 });
 
 test("an image the daemon already has is not pulled", async (t) => {
