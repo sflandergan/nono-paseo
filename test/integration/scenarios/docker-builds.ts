@@ -8,7 +8,12 @@ import { DOCKER_BUILDER_IDLE_MS } from "../support/container.ts";
 import { assertDockerRefused } from "../support/docker-refusal.ts";
 import type { Environment } from "../support/environment.ts";
 import { WORKTREE, uniqueName } from "../support/fixture-worktree.ts";
-import { hostDocker, hostDockerContainerRunning, hostDockerHas } from "../support/host-docker.ts";
+import {
+  hostDocker,
+  hostDockerContainerRunning,
+  hostDockerHas,
+  hostDockerOutput,
+} from "../support/host-docker.ts";
 import { assertSuccess, runScriptedTurn } from "../support/sandboxed-turn.ts";
 
 // Integration scenario proving BuildKit builds succeed through the agent's Docker builder while
@@ -61,11 +66,34 @@ export async function scenarioDockerBuilds(
       async () => !(await hostDockerHas("container", names.builder)),
     );
   } finally {
-    if (!archived) await archiveAgent(environment, agent.id).catch(() => undefined);
+    if (!archived) {
+      // Before archiving (which removes the builder), record why it could not be built through:
+      // its state and logs, and whether the pinned builder image was ever pulled.
+      t.diagnostic(await dockerBuilderDiagnosis(names.builder));
+      await archiveAgent(environment, agent.id).catch(() => undefined);
+    }
     await hostDocker(["rmi", "-f", names.buildx, names.plain, names.compose, names.insecure]).catch(
       () => undefined,
     );
   }
+}
+
+/** The builder container's host-side state, image, and logs at the moment the scenario failed. */
+async function dockerBuilderDiagnosis(builder: string): Promise<string> {
+  const state = await hostDockerOutput([
+    "inspect",
+    "--format",
+    "status={{.State.Status}} exit={{.State.ExitCode}} error={{.State.Error}} image={{.Config.Image}} securityOpt={{json .HostConfig.SecurityOpt}}",
+    builder,
+  ]);
+  const images = await hostDockerOutput([
+    "images",
+    "moby/buildkit",
+    "--format",
+    "{{.ID}} {{.Digest}} {{.Size}}",
+  ]);
+  const logs = await hostDockerOutput(["logs", "--tail", "50", builder]);
+  return `docker builder ${builder}:\n${state}\nbuildkit images:\n${images}\nlogs:\n${logs}`;
 }
 
 function buildNames(agentId: string): BuildNames {
