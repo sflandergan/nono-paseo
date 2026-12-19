@@ -10,7 +10,10 @@ import {
   stopDockerBuilderContainer,
 } from "./docker-builder-container.ts";
 import { createDockerBuilderIdleWatchdog } from "./docker-builder-idle-watchdog.ts";
-import { createDockerBuilderProvisioner } from "./docker-builder-provisioner.ts";
+import {
+  createDockerBuilderProvisioner,
+  type DockerBuilderProvisioner,
+} from "./docker-builder-provisioner.ts";
 import { createDockerBuilderImage } from "./docker-builder-image.ts";
 import { dockerBuilderNameFor, type DockerBuilderName } from "./docker-builder-name.ts";
 
@@ -23,8 +26,9 @@ import { dockerBuilderNameFor, type DockerBuilderName } from "./docker-builder-n
 export interface AgentDockerBuilder {
   readonly name: DockerBuilderName;
   /**
-   * Provisions the Docker builder (it exists, is current, and runs), then restarts its idle
-   * watchdog's countdown unless an exec connection is open. Rejects with the reason when it cannot.
+   * Waits for any stop of the Docker builder in progress, provisions it (it exists, is current,
+   * and runs), then starts its idle watchdog's countdown unless an exec connection is open, the
+   * agent was forgotten, or the plugin is closed. Rejects with the reason when it cannot.
    */
   provision(): Promise<void>;
   /**
@@ -37,7 +41,11 @@ export interface AgentDockerBuilder {
 
 /** The Docker builders of every agent in one plugin process. */
 export interface DockerBuilders {
-  /** Returns the agent's Docker builder, bound to the agent's Docker objects. */
+  /**
+   * Returns the agent's Docker builder, bound to the agent's Docker objects. Reuses the agent's
+   * provisioner while its Docker objects are unchanged, so concurrent reopenings share one
+   * provisioning.
+   */
   forAgent(agentId: AgentId, objects: AgentDockerObjects): AgentDockerBuilder;
   /** Starts pulling the pinned image; a failed pull is reported and otherwise ignored. */
   pullImageInBackground(): void;
@@ -46,9 +54,16 @@ export interface DockerBuilders {
    * failed check is reported.
    */
   startIdleWatchdog(agentId: AgentId, objects: AgentDockerObjects): Promise<void>;
-  /** Stops the agent's idle watchdog and forgets the agent; used when it is archived. */
-  stopIdleWatchdog(agentId: AgentId): void;
-  /** Cancels every idle countdown; running Docker builders are left running. */
+  /**
+   * Forgets an archived agent: stops its idle watchdog, so no countdown runs for it again, and
+   * resolves once any provisioning in progress has finished, so the caller sees every container
+   * that provisioning recorded.
+   */
+  forgetAgent(agentId: AgentId): Promise<void>;
+  /**
+   * Cancels every idle countdown and prevents a later provisioning from starting another; running
+   * Docker builders are left running.
+   */
   close(): void;
 }
 
@@ -65,6 +80,9 @@ export interface DockerBuildersDependencies {
 export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBuilders {
   const image = createDockerBuilderImage();
   const objectsByAgent = new Map<AgentId, AgentDockerObjects>();
+  const provisioners = new Map<AgentId, DockerBuilderProvisioner>();
+  const stopsInFlight = new Map<AgentId, Promise<void>>();
+  let closed = false;
 
   async function daemon(): Promise<DockerDaemonClient> {
     const socket = await deps.daemonSocket.available();
@@ -74,7 +92,16 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
 
   async function stopBuilder(agentId: AgentId): Promise<void> {
     const id = objectsByAgent.get(agentId)?.dockerBuilder() ?? null;
-    if (id !== null) await stopDockerBuilderContainer(await daemon(), id);
+    const stopping =
+      id === null
+        ? Promise.resolve()
+        : daemon().then((client) => stopDockerBuilderContainer(client, id));
+    stopsInFlight.set(agentId, stopping);
+    try {
+      await stopping;
+    } finally {
+      if (stopsInFlight.get(agentId) === stopping) stopsInFlight.delete(agentId);
+    }
   }
 
   const idleWatchdog = createDockerBuilderIdleWatchdog({
@@ -85,13 +112,18 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
 
   return {
     forAgent(agentId, objects) {
-      objectsByAgent.set(agentId, objects);
-      const provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
+      let provisioner = provisioners.get(agentId);
+      if (provisioner === undefined || objectsByAgent.get(agentId) !== objects) {
+        objectsByAgent.set(agentId, objects);
+        provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
+        provisioners.set(agentId, provisioner);
+      }
       return {
         name: dockerBuilderNameFor(agentId),
         async provision() {
+          await stopsInFlight.get(agentId)?.catch(() => {});
           await provisioner.provision();
-          idleWatchdog.start(agentId);
+          if (!closed && objectsByAgent.get(agentId) === objects) idleWatchdog.start(agentId);
         },
         watchExecConnection: (containerId) =>
           objects.dockerBuilder() === containerId ? idleWatchdog.connectionOpened(agentId) : null,
@@ -119,11 +151,16 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
         );
       }
     },
-    stopIdleWatchdog(agentId) {
-      idleWatchdog.stop(agentId);
+    async forgetAgent(agentId) {
+      const provisioner = provisioners.get(agentId);
       objectsByAgent.delete(agentId);
+      provisioners.delete(agentId);
+      idleWatchdog.stop(agentId);
+      await provisioner?.settled();
+      idleWatchdog.stop(agentId);
     },
     close() {
+      closed = true;
       idleWatchdog.close();
     },
   };

@@ -11,15 +11,17 @@ import type { ContainerId, NetworkId } from "./docker-object-id.ts";
 import type { VolumeName } from "./volume-name.ts";
 
 /**
- * Removes an archived agent's Docker objects from the daemon, containers first, then networks,
- * then volumes, stops its Docker builder's idle watchdog, and deletes its buildx directory.
+ * Forgets an archived agent's Docker builder, waiting for any provisioning in progress, then
+ * removes its Docker objects from the daemon, containers first, then networks, then volumes, and
+ * deletes its buildx directory.
  */
 
 /** Removes an archived agent's Docker objects from the daemon. */
 export interface AgentDockerObjectsRemoval {
   /**
-   * Stops the agent's Docker builder idle watchdog, then removes the objects containers first, then
-   * networks, then volumes, and once nothing is left deletes its buildx directory before its file.
+   * Forgets the agent's Docker builder, waiting for its provisioning, then removes the objects
+   * containers first, then networks, then volumes, and once nothing is left deletes its buildx
+   * directory before its file.
    */
   remove(agentId: AgentId): Promise<void>;
 }
@@ -34,8 +36,8 @@ export interface AgentDockerObjectsRemovalDependencies {
   readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
   /** Resolves the canonical Paseo home directory. */
   readonly resolvePaseoHome: () => Promise<DirectoryPath>;
-  /** Stops an archived agent's Docker builder idle watchdog. */
-  readonly dockerBuilders: Pick<DockerBuilders, "stopIdleWatchdog">;
+  /** Forgets an archived agent's Docker builder, waiting for any provisioning in progress. */
+  readonly dockerBuilders: Pick<DockerBuilders, "forgetAgent">;
 }
 
 /**
@@ -48,7 +50,7 @@ export function createAgentDockerObjectsRemoval(
   deps: AgentDockerObjectsRemovalDependencies,
 ): AgentDockerObjectsRemoval {
   async function remove(agentId: AgentId): Promise<void> {
-    deps.dockerBuilders.stopIdleWatchdog(agentId);
+    await deps.dockerBuilders.forgetAgent(agentId);
     const daemonSocket = await deps.daemonSocket.available();
     if (daemonSocket === null) return;
     const daemon = createDockerDaemonClient(daemonSocket);

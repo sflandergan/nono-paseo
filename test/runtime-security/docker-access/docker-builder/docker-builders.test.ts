@@ -122,8 +122,51 @@ test("an agent without a Docker builder gets no stop request at plugin start", a
 test("an archived agent's running Docker builder is not stopped once its idle watchdog is stopped", async (t) => {
   const { daemon, builders } = await createFixture(t);
   await builders.forAgent(AGENT_ID, emptyObjects()).provision();
-  builders.stopIdleWatchdog(AGENT_ID);
+  await builders.forgetAgent(AGENT_ID);
   await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
+  assert.equal(daemon.container(BUILDER_NAME)?.running, true);
+});
+
+test("forgetting an agent waits for its provisioning and leaves no idle countdown", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  const objects = emptyObjects();
+  daemon.holdCreates = true;
+  const provisioning = builders.forAgent(AGENT_ID, objects).provision();
+  await eventually(
+    () =>
+      daemon.received.some(
+        (entry) => entry.method === "POST" && entry.path.includes("/containers/create"),
+      ),
+    "the Docker builder create",
+  );
+  const forgotten = builders.forgetAgent(AGENT_ID);
+  let forgottenSettled = false;
+  void forgotten.then(() => {
+    forgottenSettled = true;
+  });
+  await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
+  assert.equal(forgottenSettled, false);
+  daemon.releaseCreates();
+  await provisioning;
+  await forgotten;
+  assert.notEqual(objects.dockerBuilder(), null);
+  await new Promise((resolve) => setTimeout(resolve, IDLE_MS * 3));
+  assert.equal(daemon.container(BUILDER_NAME)?.running, true);
+  assert.equal(stops(daemon), 0);
+});
+
+test("a build that inspects while an idle stop is in progress finds the Docker builder running afterwards", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  daemon.stopDelayMs = IDLE_MS / 2;
+  const builder = builders.forAgent(AGENT_ID, emptyObjects());
+  await builder.provision();
+  await eventually(
+    () => stops(daemon) > 0 && daemon.container(BUILDER_NAME)?.running === true,
+    "the idle stop to be in progress",
+  );
+  const reprovisioning = builder.provision();
+  await new Promise((resolve) => setTimeout(resolve, IDLE_MS));
+  await reprovisioning;
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
 

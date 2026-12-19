@@ -22,6 +22,8 @@ export interface DockerBuilderProvisioner {
    * operation is not remembered, so the next call tries again. Rejects with the reason.
    */
   provision(): Promise<void>;
+  /** Resolves once any provisioning in progress has finished, whether it succeeded or failed. */
+  settled(): Promise<void>;
 }
 
 /** What provisioning one agent's Docker builder needs. */
@@ -45,6 +47,14 @@ export function createDockerBuilderProvisioner(
         inFlight = null;
       });
       return inFlight;
+    },
+    settled() {
+      return inFlight === null
+        ? Promise.resolve()
+        : inFlight.then(
+            () => {},
+            () => {},
+          );
     },
   };
 }

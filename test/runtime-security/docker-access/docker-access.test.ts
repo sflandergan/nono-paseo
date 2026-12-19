@@ -12,6 +12,7 @@ import {
 } from "../../../src/runtime-security/docker-access/agent-docker-objects-file.ts";
 import type { AgentDockerObjects } from "../../../src/runtime-security/docker-access/agent-docker-objects.ts";
 import { dockerDaemonProxySocketPath } from "../../../src/runtime-security/docker-access/agent-proxy-registry.ts";
+import { agentPathKeyFor } from "../../../src/runtime-security/docker-access/agent-path-key.ts";
 import type { DockerAccessOpening } from "../../../src/runtime-security/docker-access/docker-access-opening.ts";
 import {
   createDockerAccess,
@@ -144,6 +145,25 @@ function pingStatus(socketPath: string): Promise<number> {
       res.resume();
       res.on("end", () => resolve(res.statusCode ?? 0));
     });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+function inspectContainerStatus(socketPath: string, name: string): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const req = request(
+      {
+        socketPath,
+        method: "GET",
+        path: `/containers/${encodeURIComponent(name)}/json`,
+        agent: false,
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode ?? 0));
+      },
+    );
     req.on("error", reject);
     req.end();
   });
@@ -403,6 +423,40 @@ test("archiving an agent removes its Docker builder with its other containers an
   await archiveAgent(access, "agent-1");
   assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
+});
+
+test("archiving an agent while its Docker builder is being provisioned removes the builder and its file", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  const socketPath = (await openAgent(access)) ?? "";
+  fixture.daemon.holdCreates = true;
+  const agentId = agentIdFrom("agent-1");
+  const builderName = dockerBuilderNameFor(agentId);
+  void inspectContainerStatus(socketPath, builderName).catch(() => undefined);
+  await eventually(
+    () =>
+      fixture.daemon.received.some(
+        (entry) => entry.method === "POST" && entry.path.includes("/containers/create"),
+      ),
+    "the Docker builder create",
+  );
+  const archived = archiveAgent(access, "agent-1");
+  // Let a removal that does not wait for provisioning list and delete before the builder exists.
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  fixture.daemon.releaseCreates();
+  await archived;
+  assert.equal(fixture.daemon.container(builderName), undefined);
+  const objectsFile = join(
+    fixture.canonicalHome,
+    "nono-paseo",
+    "docker",
+    "agents",
+    `${agentPathKeyFor(agentId)}.json`,
+  );
+  await assert.rejects(stat(objectsFile), { code: "ENOENT" });
+  await assert.rejects(stat(buildxDirectoryFor(fixture.canonicalHome, agentId)), {
+    code: "ENOENT",
+  });
 });
 
 test("archiving an agent that never created a Docker object still deletes its buildx directory", async (t) => {

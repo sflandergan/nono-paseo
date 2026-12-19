@@ -61,6 +61,12 @@ export interface FakeDockerDaemon {
   apiVersion: string;
   /** The status a container create answers with. */
   createStatus: number;
+  /** Makes `POST /containers/create` answers wait for `releaseCreates()`. */
+  holdCreates: boolean;
+  /** Container creates whose answer is withheld while `holdCreates` is true. */
+  readonly heldCreates: Array<() => void>;
+  /** Answers every held container create. */
+  releaseCreates(): void;
   /** Overrides a successful container create reply; `null` answers with the created container's JSON. */
   createReply: {
     readonly status: number;
@@ -91,6 +97,8 @@ export interface FakeDockerDaemon {
   pullStatus: number;
   /** The status a container start answers with. */
   startStatus: number;
+  /** How long a container stop takes before it is marked stopped and answered; 0 by default. */
+  stopDelayMs: number;
   hasContainer(id: string): boolean;
   /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
   addVolume(name: string): void;
@@ -123,6 +131,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   let closedHeldWaits = 0;
   const heldWaits: Array<() => void> = [];
   const heldExecLookups: Array<() => void> = [];
+  const heldCreates: Array<() => void> = [];
   const server = createServer((req, res) => {
     void readText(req).then((body) =>
       answer(daemon, containers, execs, volumes, images, failedLookups, req, res, body, () => {
@@ -153,6 +162,11 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     apiVersion: "1.56",
     createStatus: 201,
+    holdCreates: false,
+    heldCreates,
+    releaseCreates: () => {
+      for (const release of heldCreates.splice(0)) release();
+    },
     createReply: null,
     volumeRemoveStatus: 204,
     volumeListPaddingBytes: 0,
@@ -162,6 +176,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     pulls,
     pullStatus: 200,
     startStatus: 204,
+    stopDelayMs: 0,
     addContainer: (name, id, options = {}) => {
       const container: FakeContainer = {
         id,
@@ -184,6 +199,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     close: async () => {
       daemon.releaseWaits();
       daemon.releaseExecLookups();
+      daemon.releaseCreates();
       for (const socket of upgraded) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -292,7 +308,7 @@ function answer(
     case "POST containers/:ref/start":
       return startContainer(daemon, container, res);
     case "POST containers/:ref/stop":
-      return stopContainer(container, res);
+      return stopContainer(daemon, container, res);
     case "POST containers/:ref/exec":
       return createExec(execs, container, res);
     case "GET exec/:ref/json": {
@@ -361,22 +377,26 @@ function createContainer(
   res: ServerResponse,
   body: string,
 ): void {
-  if (daemon.createStatus !== 201)
-    return reply(res, daemon.createStatus, { message: "create failed" });
-  const name = url.searchParams.get("name");
-  if (name !== null && containers.has(name)) {
-    return reply(res, 409, {
-      message: `Conflict. The container name "/${name}" is already in use`,
+  const answerCreate = (): void => {
+    if (daemon.createStatus !== 201)
+      return reply(res, daemon.createStatus, { message: "create failed" });
+    const name = url.searchParams.get("name");
+    if (name !== null && containers.has(name)) {
+      return reply(res, 409, {
+        message: `Conflict. The container name "/${name}" is already in use`,
+      });
+    }
+    const id = randomBytes(32).toString("hex");
+    const image = requestBody(body)["Image"];
+    daemon.addContainer(name ?? id.slice(0, 12), id, {
+      image: typeof image === "string" ? image : "alpine",
+      running: false,
     });
-  }
-  const id = randomBytes(32).toString("hex");
-  const image = requestBody(body)["Image"];
-  daemon.addContainer(name ?? id.slice(0, 12), id, {
-    image: typeof image === "string" ? image : "alpine",
-    running: false,
-  });
-  if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
-  reply(res, 201, { Id: id, Warnings: [] });
+    if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
+    reply(res, 201, { Id: id, Warnings: [] });
+  };
+  if (daemon.holdCreates) daemon.heldCreates.push(answerCreate);
+  else answerCreate();
 }
 
 function pullImage(
@@ -406,10 +426,18 @@ function startContainer(
   reply(res, 204, "");
 }
 
-function stopContainer(container: FakeContainer | undefined, res: ServerResponse): void {
+function stopContainer(
+  daemon: FakeDockerDaemon,
+  container: FakeContainer | undefined,
+  res: ServerResponse,
+): void {
   if (container === undefined) return reply(res, 404, { message: "No such container" });
-  container.running = false;
-  reply(res, 204, "");
+  const answer = (): void => {
+    container.running = false;
+    reply(res, 204, "");
+  };
+  if (daemon.stopDelayMs > 0) setTimeout(answer, daemon.stopDelayMs);
+  else answer();
 }
 
 function replyCreateOverride(
