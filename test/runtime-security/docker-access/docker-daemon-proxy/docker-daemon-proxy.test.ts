@@ -11,7 +11,7 @@ import { startDockerDaemonProxy } from "../../../../src/runtime-security/docker-
 import { unixSocketPath } from "../../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { resolveDirectoryPath } from "../../../../src/runtime-security/profile-application/directory-path.ts";
 import {
-  inertDockerBuilderFor,
+  nonProvisioningDockerBuilderFor,
   openRawConnection,
   rawRequest,
   startFixture,
@@ -35,7 +35,7 @@ test("starting the proxy replaces a stale socket file and makes the socket priva
       unixSocketPath(join(directory, "missing.sock"), "Docker daemon socket"),
     ),
     objects: resources,
-    dockerBuilder: inertDockerBuilderFor(agentIdFrom("agent-1")),
+    dockerBuilder: nonProvisioningDockerBuilderFor(agentIdFrom("agent-1")),
     logger: { warn: () => undefined },
   });
   t.after(() => proxy.close());

@@ -123,7 +123,7 @@ export async function startFixture(
 }
 
 /** A Docker builder that provisions nothing and watches no connections, for proxy tests of other behavior. */
-export function inertDockerBuilderFor(agentId: AgentId): AgentDockerBuilder {
+export function nonProvisioningDockerBuilderFor(agentId: AgentId): AgentDockerBuilder {
   return {
     name: dockerBuilderNameFor(agentId),
     provision: async () => {},

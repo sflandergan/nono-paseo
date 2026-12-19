@@ -11,7 +11,7 @@ import {
   anonymousVolumeNameFor,
   createAgentContainer,
   daemonClientFor,
-  inertDockerBuilderFor,
+  nonProvisioningDockerBuilderFor,
   openRawConnection,
   proxySocketPathIn,
   rawRequest,
@@ -113,7 +113,7 @@ test("an exec instance created before the plugin restarted can still be started"
       warn: () => undefined,
     }).getOrCreate(agentIdFrom("agent-1"));
     const warnings: string[] = [];
-    const dockerBuilder = inertDockerBuilderFor(agentIdFrom("agent-1"));
+    const dockerBuilder = nonProvisioningDockerBuilderFor(agentIdFrom("agent-1"));
     const proxy = await startDockerDaemonProxy({
       socketPath,
       daemon: daemonClientFor(daemon),
