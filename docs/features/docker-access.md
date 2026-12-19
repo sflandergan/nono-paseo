@@ -71,9 +71,9 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   `nono-paseo: could not prepare the agent's Docker builder:` (visible on a direct inspect and in
   the plugin log), while buildx itself retries the failed inspect and then fails with a deadline
   error.
-- The Docker builder's idle time is 15 minutes; `NONO_PASEO_DOCKER_BUILDER_IDLE_MS` overrides it for
-  the integration suite only. Clean Paseo shutdown does not stop Docker builders; at the next
-  plugin start the idle watchdog of each running one of a live agent is started.
+- The Docker builder's idle time is 15 minutes; `NONO_PASEO_DOCKER_BUILDER_IDLE_MS` can override it.
+  Clean Paseo shutdown does not stop Docker builders; at the next plugin start the idle watchdog of
+  each running one of a live agent is started.
 - Anonymous volumes become generated agent volumes (`nono-paseo-<hash>-anon-<n>`) instead of being
   refused or left untracked, so archive cleanup finds them.
 - The proxy advertises at most the reviewed Docker API version (1.56) and only the legacy builder;
