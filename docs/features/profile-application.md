@@ -6,7 +6,10 @@ For a linked-worktree workspace whose git directory links back to it, it also gr
 access to the git common directory — which contains the git directory — so local git writes
 work, accepting that the agent can rewrite the shared git configuration and plant hooks that git
 later runs on the host; a git directory without a `commondir` file keeps a single read-only
-grant. Failed discovery grants nothing and never refuses the launch. Paseo owns
+grant. Failed discovery grants nothing and never refuses the launch. It also grants read-only
+access to the host's GitHub CLI configuration directory when it resolves outside the scope, so
+sandboxed `gh` can use the user's existing login; failed resolution grants nothing and never
+refuses the launch. Paseo owns
 workspace and agent lifecycle, nono owns profile resolution and OS enforcement, and this plugin
 selects the openings of supported providers and supplies launch arguments through Paseo's hook.
 
@@ -14,8 +17,8 @@ selects the openings of supported providers and supplies launch arguments throug
 
 - `src/index.server.ts` — server entrypoint registering the `agent.open.before` hook.
 - `src/runtime-security/profile-application/` — profile application: provider and scope
-  selection, OpenCode runtime directory resolution, git directory resolution, prerequisite
-  checks, and nono launch construction.
+  selection, OpenCode runtime directory resolution, git directory resolution, GitHub CLI
+  configuration directory resolution, prerequisite checks, and nono launch construction.
 
 ## Non-obvious Decisions
 
@@ -27,3 +30,6 @@ selects the openings of supported providers and supplies launch arguments throug
   workspace, accepting that the agent can rewrite the shared git configuration and plant hooks
   that git later runs on the host; failed discovery grants nothing rather than refusing the
   launch.
+- [ADR 0005](../adr/0005-read-only-github-cli-configuration.md) — the host's GitHub CLI
+  configuration directory is granted read-only so sandboxed `gh` works with the user's login,
+  accepting that the agent can read the credential until #33 provides credential protection.

@@ -23,6 +23,18 @@ export async function withPluginEnvironment<T>(
   }
 }
 
+/**
+ * Environment overrides under which the host's own GitHub CLI configuration cannot be found:
+ * `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` are removed and `HOME` is `home`, a directory the test
+ * owns. Spread it into the overrides of every test that opens a supported provider, so a login on
+ * the machine running the tests never varies a launch.
+ */
+export function noGitHubCliConfiguration(
+  home: string,
+): Readonly<Record<string, string | undefined>> {
+  return { GH_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, HOME: home };
+}
+
 function setEnvironmentValue(name: string, value: string | undefined): void {
   if (value === undefined) {
     delete process.env[name];

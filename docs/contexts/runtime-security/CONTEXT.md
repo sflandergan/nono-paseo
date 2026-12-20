@@ -60,6 +60,12 @@ the requested directory for an agent without a workspace — with a harness laun
 **Profile management**:
 The selection and maintenance of nono policies and their resource-access rules.
 
+**GitHub CLI configuration directory**:
+The host directory where the GitHub CLI (`gh`) keeps its settings and account login, resolved as
+`gh` resolves it. Granting it read-only lets the agent use the user's login; it is not credential
+protection.
+_Avoid_: gh config, GitHub credentials directory
+
 **Credential protection**:
 Authentication to approved external systems without exposing real credential material to
 the agent.

@@ -68,7 +68,7 @@ directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_COMMON_DIRECTORY] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
+  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_COMMON_DIRECTORY] [--read GITHUB_CLI_CONFIGURATION_DIRECTORY] [--allow BUILDX_DIRECTORY] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
 ```
 
 Effective filesystem access is the union of:
@@ -79,6 +79,8 @@ Effective filesystem access is the union of:
 - Recursive read/write access to `ROOT` and to all of `/tmp`.
 - Read-only access to `OPENCODE_RUNTIME_DIRECTORY`, Paseo's
   `<PASEO_HOME>/runtime/opencode` directory.
+- Read-only access to `GITHUB_CLI_CONFIGURATION_DIRECTORY`, the host directory where `gh` keeps
+  its settings and account login, when it exists outside `ROOT` (see GitHub CLI below).
 - For a linked-worktree workspace whose git directory links back to it, git access outside
   `ROOT`: write access to `GIT_COMMON_DIRECTORY`, which contains `GIT_DIRECTORY` under its
   `worktrees/` folder (the bracketed grant in the launch prefix). A submodule or separate git
@@ -131,6 +133,27 @@ not been exercised against a linked worktree.
 
 A normal repo-root workspace keeps broader access, because its `.git` directory already sits
 inside `ROOT`.
+
+GitHub CLI (`gh`) in a sandboxed agent:
+
+- **Works:** read commands against your existing host login — for example `gh auth token`,
+  `gh config get`, and `gh api` — including the token gh stores in the macOS keychain item gh
+  itself created, with no keychain prompt. The plugin never reads, handles, logs, or writes the
+  token.
+- **Accepted exposure:** the agent can read your gh credential (for example with
+  `gh auth token`) and act as you on GitHub within that token's scopes. This is the exposure
+  Paseo has without this plugin; keeping the credential out of the sandbox is tracked separately
+  ([#33](https://github.com/sflandergan/nono-paseo/issues/33)).
+- **Refused by design:** commands that change the login or configuration (`gh auth login`,
+  `gh auth switch`, `gh auth logout`, `gh config set`) fail with a permission error, because
+  the grant is read-only.
+- **Limitations:** a login stored in a Linux or WSL2 Secret Service keyring is not reachable
+  from the sandbox (`hosts.yml` storage works), and a file inside the directory that is a
+  symbolic link to a file outside it (for example a dotfiles-managed `hosts.yml`) is not covered
+  by the grant.
+
+The decision is recorded in
+[ADR 0005](docs/adr/0005-read-only-github-cli-configuration.md).
 
 `/tmp` and the pack's temporary paths are shared, not private to an agent. The sandbox covers the
 OpenCode server process and its descendants; Paseo host tools, provider probes, and orchestration

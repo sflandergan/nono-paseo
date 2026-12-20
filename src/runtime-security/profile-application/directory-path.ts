@@ -26,7 +26,8 @@ export type DirectoryRole =
   | "OpenCode runtime directory"
   | "buildx directory"
   | "git directory"
-  | "git common directory";
+  | "git common directory"
+  | "GitHub CLI configuration directory";
 
 /** A candidate directory tested for containment within a scope directory. */
 export interface DirectoryContainment {

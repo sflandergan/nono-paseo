@@ -3,13 +3,14 @@ import { isSupportedProvider } from "../supported-provider.ts";
 import type { AgentLaunchDockerAccess } from "../docker-access/agent-launch-docker-access.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
+import { resolveGitHubCliConfigurationDirectory } from "./github-cli-configuration-directory.ts";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
 
 /**
- * Applies the nono OpenCode profile to an agent opening: workspace scope, OpenCode runtime and
- * git grants, and the optional Docker access grants and environment.
+ * Applies the nono OpenCode profile to an agent opening: workspace scope, OpenCode runtime, git,
+ * and GitHub CLI configuration grants, and the optional Docker access grants and environment.
  */
 
 /** Additions an opening of a supported provider may carry. */
@@ -33,8 +34,11 @@ export interface ApplyProfileOptions {
  * OpenCode runtime directory is resolved beneath the trusted Paseo home directory and added as a
  * read-only launch grant. A linked worktree's git common directory is added as one read-write
  * grant when discovery finds it outside that scope; a git directory without a `commondir` file
- * keeps a single read-only grant. Failed discovery adds nothing and never refuses the opening. A
- * missing workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
+ * keeps a single read-only grant. Failed discovery adds nothing and never refuses the opening.
+ * The GitHub CLI configuration directory is resolved from the plugin's trusted environment, as
+ * `gh` resolves it, and added as a read-only grant when it exists outside the scope; failed
+ * resolution adds nothing, never refuses the opening, and changes no environment. A missing
+ * workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
  * directory, or an unavailable nono prerequisite rejects the opening. When Docker access is
  * supplied for this agent, the launch also gains a connect-only grant for its daemon proxy socket
  * and the matching `DOCKER_HOST` environment; its buildx builder definition adds a read-write
@@ -57,11 +61,13 @@ export async function applyProfile(
   const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
+  const gitHubCliConfigurationDirectory = await resolveGitHubCliConfigurationDirectory();
   const launch = await buildNonoLaunchCommand(
     {
       scope,
       openCodeRuntimeDirectory,
       gitDirectories,
+      gitHubCliConfigurationDirectory,
       dockerProxySocketPath: options.docker?.socketPath ?? null,
       buildxDirectory: options.docker?.buildx?.directory ?? null,
     },
