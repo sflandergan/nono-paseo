@@ -5,7 +5,7 @@ import { archiveAgent, createAgent } from "../support/agents.ts";
 import { waitFor, withTimeout } from "../support/commands.ts";
 import { assertDockerRefused } from "../support/docker-refusal.ts";
 import type { Environment } from "../support/environment.ts";
-import { uniqueName } from "../support/fixture-worktree.ts";
+import { WORKTREE, uniqueName } from "../support/fixture-worktree.ts";
 import { hostDocker, hostDockerHas } from "../support/host-docker.ts";
 import { assertSuccess, runScriptedTurn } from "../support/sandboxed-turn.ts";
 
@@ -15,15 +15,17 @@ import { assertSuccess, runScriptedTurn } from "../support/sandboxed-turn.ts";
 /** Names of the Docker objects one scenario run creates through the agent's Docker daemon proxy. */
 interface AgentDockerNames {
   readonly container: string;
+  readonly image: string;
   readonly network: string;
   readonly volume: string;
 }
 
 /**
- * An agent of a supported provider runs containers and uses its own network and volume through its
- * Docker daemon proxy; host bind mounts, privileged mode, and exec into a container the harness
- * started are refused; the agent's container survives a reopen; archiving the agent removes its
- * container, network, and volume. Runs on its own agent and archives it.
+ * An agent of a supported provider runs containers, lists images, and uses its own network and
+ * volume through its Docker daemon proxy; a legacy-builder `FROM scratch` build succeeds; host
+ * bind mounts, privileged mode, exec into a container the harness started, and a direct build
+ * request with `version=2` are refused; the agent's container survives a reopen; archiving the
+ * agent removes its container, network, and volume. Runs on its own agent and archives it.
  */
 export async function scenarioDockerAccess(
   t: TestContext,
@@ -33,6 +35,7 @@ export async function scenarioDockerAccess(
   const harnessContainer = uniqueName("nono-paseo-harness");
   const names: AgentDockerNames = {
     container: uniqueName("nono-paseo-agent"),
+    image: uniqueName("nono-paseo-image"),
     network: uniqueName("nono-paseo-net"),
     volume: uniqueName("test-data"),
   };
@@ -41,6 +44,7 @@ export async function scenarioDockerAccess(
     await hostDocker(["run", "-d", "--name", harnessContainer, "alpine:3.20", "sleep", "600"]);
     t.diagnostic(`harness container started on the host daemon: ${harnessContainer}`);
     await assertDockerRunSucceeds(environment, agent);
+    await assertLegacyBuildSucceedsAndVersionTwoIsRefused(t, environment, agent, names.image);
     await assertNetworkAndVolumeUsable(environment, agent, names);
     await assertHostEscapesRefused(environment, agent, harnessContainer);
     await assertAgentContainerSurvivesReopen(environment, agent, names.container);
@@ -52,6 +56,7 @@ export async function scenarioDockerAccess(
     await hostDocker(["rm", "-f", harnessContainer, names.container]).catch(() => undefined);
     await hostDocker(["network", "rm", names.network]).catch(() => undefined);
     await hostDocker(["volume", "rm", "-f", names.volume]).catch(() => undefined);
+    await hostDocker(["rmi", "-f", names.image]).catch(() => undefined);
   }
 }
 
@@ -62,12 +67,18 @@ async function assertDockerRunSucceeds(
   const token = uniqueName("dockerok");
   const calls = await runScriptedTurn(environment, agent, token, {
     runContainer: `docker run --rm alpine:3.20 echo docker-access-ok-${token}`,
+    listImages: `docker images`,
     printDockerEnvironment: `printf 'DOCKER_HOST=%s RYUK=%s BUILDKIT=%s BUILDER=%s CONFIG=%s DOCKER_CONFIG=%s\\n' "$DOCKER_HOST" "$TESTCONTAINERS_RYUK_DISABLED" "$DOCKER_BUILDKIT" "$BUILDX_BUILDER" "$BUILDX_CONFIG" "$DOCKER_CONFIG"`,
   });
   assertSuccess(calls.runContainer);
   assert.ok(
     calls.runContainer.output.includes(`docker-access-ok-${token}`),
     `expected the container output: ${calls.runContainer.output}`,
+  );
+  assertSuccess(calls.listImages);
+  assert.ok(
+    calls.listImages.output.includes("alpine"),
+    `expected the image list to contain alpine: ${calls.listImages.output}`,
   );
   assertSuccess(calls.printDockerEnvironment);
   const environmentOutput = calls.printDockerEnvironment.output;
@@ -86,6 +97,38 @@ async function assertDockerRunSucceeds(
     buildxEnvironment[1],
     `DOCKER_CONFIG must equal the buildx directory when BUILDX_BUILDER=nono-paseo: ${environmentOutput}`,
   );
+}
+
+async function assertLegacyBuildSucceedsAndVersionTwoIsRefused(
+  t: TestContext,
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  image: string,
+): Promise<void> {
+  const directory = `${WORKTREE}/legacy-build`;
+  const build = await runScriptedTurn(environment, agent, uniqueName("legacybuild"), {
+    writeLegacyDockerfile: `mkdir -p ${directory} && printf '%b' 'FROM scratch\\nCOPY hello.txt /hello.txt\\n' > ${directory}/Dockerfile && printf 'hello\\n' > ${directory}/hello.txt`,
+    buildWithLegacyBuilder: `DOCKER_BUILDKIT=0 docker build -t ${image} ${directory}`,
+  });
+  assertSuccess(build.writeLegacyDockerfile);
+  assertSuccess(build.buildWithLegacyBuilder);
+  t.diagnostic(`legacy build output:\n${build.buildWithLegacyBuilder.output}`);
+  assert.equal(
+    await hostDockerHas("image", image),
+    true,
+    `the host daemon has the legacy-built image ${image}`,
+  );
+  const probe = await runScriptedTurn(environment, agent, uniqueName("buildversion"), {
+    probeVersionTwoBuild: `curl -sS -w '\\n%{http_code}\\n' --unix-socket "\${DOCKER_HOST#unix://}" -X POST "http://localhost/build?version=2"`,
+  });
+  assertSuccess(probe.probeVersionTwoBuild);
+  const probeOutput = probe.probeVersionTwoBuild.output;
+  assert.match(
+    probeOutput,
+    /version must be one of \\"1\\"/,
+    `expected the build version policy reason: ${probeOutput}`,
+  );
+  assert.match(probeOutput, /\n403\s*$/, `expected HTTP 403 from the proxy: ${probeOutput}`);
 }
 
 async function assertNetworkAndVolumeUsable(
