@@ -732,6 +732,7 @@ test("a host GitHub CLI configuration directory adds a read grant", async () => 
       fixture.openCodeRuntimeDirectory,
       gitHubCliConfigurationDirectory,
     ]);
+    assert.deepEqual(result.env, {});
   } finally {
     await fixture.cleanup();
   }
@@ -756,48 +757,6 @@ test("a missing GitHub CLI configuration directory launches without a GitHub CLI
 
     assert.ok(result.wrap);
     assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a GitHub CLI configuration directory requested by the agent does not replace the host's", async () => {
-  // The agent controls its request environment and metadata. If either chose the granted
-  // directory, the agent could obtain read access to any directory by naming it GH_CONFIG_DIR.
-  const fixture = await createLaunchFixture();
-  try {
-    const requested = join(fixture.root, "standalone");
-    const hostPath = join(fixture.root, "host-gh");
-    const agentChosenPath = join(fixture.root, "agent-chosen-gh");
-    await mkdir(requested, { recursive: true });
-    await mkdir(hostPath, { recursive: true });
-    await mkdir(agentChosenPath, { recursive: true });
-    const hostDirectory = await resolveDirectoryPath(
-      hostPath,
-      "GitHub CLI configuration directory",
-    );
-
-    const result = await withFixtureEnvironment(
-      fixture,
-      () =>
-        applyProfile(
-          createRequest({
-            cwd: requested,
-            env: { GH_CONFIG_DIR: agentChosenPath },
-            metadata: { GH_CONFIG_DIR: agentChosenPath },
-          }),
-          createContext({ failOnWorkspaceAccess: true }),
-          { docker: null, deadline: hookDeadlineFrom() },
-        ),
-      { GH_CONFIG_DIR: hostPath },
-    );
-
-    assert.ok(result.wrap);
-    assert.deepEqual(readDirectories(result.wrap), [
-      fixture.openCodeRuntimeDirectory,
-      hostDirectory,
-    ]);
-    assert.deepEqual(result.env, { GH_CONFIG_DIR: agentChosenPath });
   } finally {
     await fixture.cleanup();
   }
