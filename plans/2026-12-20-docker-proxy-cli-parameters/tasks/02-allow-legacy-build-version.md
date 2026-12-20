@@ -12,7 +12,7 @@
 
 **Context:** Today the legacy-builder `docker build` fallback fails with `nono-paseo: unknown parameter "version" is not allowed`, because `imageBuildParameters` (`image-route-policies.ts:56-79`) does not list `version`. Admitting only `"1"` keeps the daemon's own BuildKit refused: `version=2` would reopen the daemon `/grpc` and `/session` path that ADR 0004 refuses, sending BuildKit builds to the agent's Docker builder instead. The existing unknown-parameter test at `image-route-policies.test.ts:189-206` currently lists `version: "2"` among the parameters denied as unknown; after this change `version=2` is denied for a different reason (the `oneOf` reason), so that entry leaves the unknown-parameter list while `remote`, `session`, `outputs`, and `cgroupparent` stay denied as unknown. Do not change the proxy relay, version negotiation, or any other route.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 First, include `version=1` in the existing build-forwarding test so forwarding of the admitted value is asserted (`image-route-policies.test.ts:181-187`):
 
@@ -57,12 +57,12 @@ test("[image-build] version=1 followed by version=2 is denied with forbidden sta
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `node --test test/runtime-security/docker-access/request-policy/image-route-policies.test.ts`
 Expected: FAIL — 26 pass, 3 fail (29 tests total). The forwarding test and both new denial tests fail because `version` is still denied as `unknown parameter "version" is not allowed` instead of being forwarded (`version=1`) or denied with the `oneOf` reason. The unknown-parameter test now passes at this stage (its remaining entries are still unknown); that is expected — it guards the entries that must stay denied after the implementation.
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 In `src/runtime-security/docker-access/request-policy/route-policies/image-route-policies.ts`, add `oneOf` to the existing import from `docker-field-policy-expressions.ts` (line 2):
 
@@ -81,7 +81,7 @@ Then add `version: oneOf(["1"])` as the last entry of `imageBuildParameters`, af
 
 Change nothing else in the file.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm run format`
 Then run: `node --test test/runtime-security/docker-access/request-policy/image-route-policies.test.ts`
@@ -97,7 +97,7 @@ pnpm run format:check
 
 Expected: all three exit 0; `pnpm test` passes the whole unit suite, including every pre-existing Docker request policy test outside this file.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/runtime-security/docker-access/request-policy/route-policies/image-route-policies.ts test/runtime-security/docker-access/request-policy/image-route-policies.test.ts

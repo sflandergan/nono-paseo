@@ -12,7 +12,7 @@
 
 **Context:** Today `docker images` fails inside a sandboxed agent with `nono-paseo: unknown parameter "manifests" is not allowed`, because the `image-list` route lists only `all`, `filters`, `shared-size`, and `digests` (`image-route-policies.ts:95-100`). The `image-inspect` route already admits `manifests` unrestricted (`image-route-policies.ts:104-107`, added for the parameter `docker compose` sends); this task mirrors that on the listing route. `manifests` is a display flag on a listing the agent may already request: it names no Docker object and cannot reach host resources, which is the stated criterion for `unrestricted`. The daemon rejects unparseable boolean spellings itself, as it already does for the sibling parameters. Case-variant names (e.g. `Manifests`) stay unknown and denied — do not touch the case handling.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Extend the existing listing-forwarding test so its query includes `manifests=1`; the test already asserts the forwarded query equals `forwardedQuery(query)`, so the new parameter reaching the forwarded query is asserted by the same assertion:
 
@@ -26,12 +26,12 @@ test("[image-list] the listing parameters are forwarded", () => {
 });
 ```
 
-- [ ] **Step 2: Run test to verify it fails**
+- [x] **Step 2: Run test to verify it fails**
 
 Run: `node --test test/runtime-security/docker-access/request-policy/image-route-policies.test.ts`
 Expected: FAIL — 26 pass, 1 fail. The `[image-list] the listing parameters are forwarded` test fails because the decision is a denial (`forbidden`, `unknown parameter "manifests" is not allowed`) instead of an allow.
 
-- [ ] **Step 3: Write minimal implementation**
+- [x] **Step 3: Write minimal implementation**
 
 Add `manifests: unrestricted` as the last entry of the `image-list` route's `queryParameters` in `src/runtime-security/docker-access/request-policy/route-policies/image-route-policies.ts`. The route becomes:
 
@@ -51,7 +51,7 @@ Add `manifests: unrestricted` as the last entry of the `image-list` route's `que
 
 `unrestricted` is already imported; change nothing else in the file.
 
-- [ ] **Step 4: Run test to verify it passes**
+- [x] **Step 4: Run test to verify it passes**
 
 Run: `pnpm run format`
 Then run: `node --test test/runtime-security/docker-access/request-policy/image-route-policies.test.ts`
@@ -60,7 +60,7 @@ Expected: PASS — 27 tests pass, 0 fail.
 Then run: `pnpm run typecheck && pnpm run format:check`
 Expected: both exit 0 with no errors.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add src/runtime-security/docker-access/request-policy/route-policies/image-route-policies.ts test/runtime-security/docker-access/request-policy/image-route-policies.test.ts
