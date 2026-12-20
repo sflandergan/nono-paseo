@@ -186,6 +186,13 @@ test("[image-build] listed parameters are forwarded", () => {
   });
 });
 
+test("[image-build] version=1 alone is forwarded unchanged", () => {
+  assertAllowsForwarding(decide({ method: "POST", path: "/build", query: "version=1" }), {
+    path: "/v1.56/build",
+    query: "version=1",
+  });
+});
+
 test("[image-build] parameters outside the listed set are rejected with forbidden status", () => {
   const parameters: Readonly<Record<string, string>> = {
     remote: "https://example.invalid/c.tar",
