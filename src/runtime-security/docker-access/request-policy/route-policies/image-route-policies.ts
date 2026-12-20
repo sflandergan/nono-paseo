@@ -1,5 +1,5 @@
 import { networkReference, type NetworkReference } from "../../docker-object-reference.ts";
-import { text, unrestricted } from "../docker-field-policy-expressions.ts";
+import { oneOf, text, unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../docker-field-policy.ts";
 import {
   isDaemonDefaultNetworkMode,
@@ -76,6 +76,7 @@ const imageBuildParameters: DockerFieldPolicies = {
   platform: unrestricted,
   target: unrestricted,
   networkmode: imageBuildNetworkMode,
+  version: oneOf(["1"]),
 };
 
 export const imageRoutePolicies: readonly DockerRoutePolicy[] = [
@@ -97,6 +98,7 @@ export const imageRoutePolicies: readonly DockerRoutePolicy[] = [
       filters: unrestricted,
       "shared-size": unrestricted,
       digests: unrestricted,
+      manifests: unrestricted,
     },
     requestBody: { kind: "none" },
   },

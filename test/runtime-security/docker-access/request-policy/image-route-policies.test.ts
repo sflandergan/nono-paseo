@@ -108,7 +108,7 @@ test("[image-pull] a pull with fromSrc is rejected with forbidden status", () =>
 });
 
 test("[image-list] the listing parameters are forwarded", () => {
-  const query = "all=1&filters=dangling&shared-size=1&digests=1";
+  const query = "all=1&filters=dangling&shared-size=1&digests=1&manifests=1";
   assertAllowsForwarding(decide({ path: "/images/json", query }), {
     path: "/v1.56/images/json",
     query: forwardedQuery(query),
@@ -179,17 +179,23 @@ test("[image-save] repeated names are forwarded in order", () => {
 });
 
 test("[image-build] listed parameters are forwarded", () => {
-  const query = "dockerfile=Dockerfile&t=app&pull=1";
+  const query = "dockerfile=Dockerfile&t=app&pull=1&version=1";
   assertAllowsForwarding(decide({ method: "POST", path: "/build", query }), {
     path: "/v1.56/build",
     query: forwardedQuery(query),
   });
 });
 
+test("[image-build] version=1 alone is forwarded unchanged", () => {
+  assertAllowsForwarding(decide({ method: "POST", path: "/build", query: "version=1" }), {
+    path: "/v1.56/build",
+    query: "version=1",
+  });
+});
+
 test("[image-build] parameters outside the listed set are rejected with forbidden status", () => {
   const parameters: Readonly<Record<string, string>> = {
     remote: "https://example.invalid/c.tar",
-    version: "2",
     session: "abc",
     outputs: "type=local,dest=/out",
     cgroupparent: "/",
@@ -203,6 +209,22 @@ test("[image-build] parameters outside the listed set are rejected with forbidde
       },
     );
   }
+});
+
+test("[image-build] a version other than 1 is denied with forbidden status", () => {
+  for (const query of ["version=2", "version="]) {
+    assertDenies(decide({ method: "POST", path: "/build", query }), {
+      status: "forbidden",
+      reason: 'version must be one of "1"',
+    });
+  }
+});
+
+test("[image-build] version=1 followed by version=2 is denied with forbidden status", () => {
+  assertDenies(decide({ method: "POST", path: "/build", query: "version=1&version=2" }), {
+    status: "forbidden",
+    reason: 'version must be one of "1"',
+  });
 });
 
 test("[image-build] the daemon-default and shared network modes are forwarded", () => {
