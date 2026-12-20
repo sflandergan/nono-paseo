@@ -33,8 +33,11 @@ execution: it can run pack hooks and change OpenCode plugin/skill configuration.
 retries unsandboxed, and its only write grant beyond the workspace scope and `/tmp` is the git
 common directory of a linked worktree, which lets the agent write the shared git configuration and
 hooks that git later runs on the host (an accepted wide permission, see
-[ADR 0002](adr/0002-read-only-git-access-for-linked-worktrees.md)). Paseo owns enable/disable and
-reopening, which affect agents opened afterwards.
+[ADR 0002](adr/0002-read-only-git-access-for-linked-worktrees.md)). The launch also grants read-only
+access to the host's GitHub CLI configuration directory, so the agent can read the user's gh
+credential and act as the user on GitHub within that token's scopes, as it can without the plugin
+(an accepted exposure, see [ADR 0005](adr/0005-read-only-github-cli-configuration.md)). Paseo owns
+enable/disable and reopening, which affect agents opened afterwards.
 
 The Docker daemon proxy is trusted host code with root-equivalent daemon access; its policy is the
 only barrier between Docker access and host files. On macOS, Seatbelt already denies connecting to
