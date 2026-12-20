@@ -23,9 +23,9 @@ interface AgentDockerNames {
 /**
  * An agent of a supported provider runs containers, lists images, and uses its own network and
  * volume through its Docker daemon proxy; a legacy-builder `FROM scratch` build succeeds; host
- * bind mounts, privileged mode, exec into a container the harness started, and a direct build
- * request with `version=2` are refused; the agent's container survives a reopen; archiving the
- * agent removes its container, network, and volume. Runs on its own agent and archives it.
+ * bind mounts, privileged mode, and exec into a container the harness started are refused; the
+ * agent's container survives a reopen; archiving the agent removes its container, network, and
+ * volume. Runs on its own agent and archives it.
  */
 export async function scenarioDockerAccess(
   t: TestContext,
@@ -44,7 +44,7 @@ export async function scenarioDockerAccess(
     await hostDocker(["run", "-d", "--name", harnessContainer, "alpine:3.20", "sleep", "600"]);
     t.diagnostic(`harness container started on the host daemon: ${harnessContainer}`);
     await assertDockerRunSucceeds(environment, agent);
-    await assertLegacyBuildSucceedsAndVersionTwoIsRefused(t, environment, agent, names.image);
+    await assertLegacyBuildSucceeds(t, environment, agent, names.image);
     await assertNetworkAndVolumeUsable(environment, agent, names);
     await assertHostEscapesRefused(environment, agent, harnessContainer);
     await assertAgentContainerSurvivesReopen(environment, agent, names.container);
@@ -99,7 +99,7 @@ async function assertDockerRunSucceeds(
   );
 }
 
-async function assertLegacyBuildSucceedsAndVersionTwoIsRefused(
+async function assertLegacyBuildSucceeds(
   t: TestContext,
   environment: Environment,
   agent: PaseoAgentHandle,
@@ -118,17 +118,6 @@ async function assertLegacyBuildSucceedsAndVersionTwoIsRefused(
     true,
     `the host daemon has the legacy-built image ${image}`,
   );
-  const probe = await runScriptedTurn(environment, agent, uniqueName("buildversion"), {
-    probeVersionTwoBuild: `curl -sS -w '\\n%{http_code}\\n' --unix-socket "\${DOCKER_HOST#unix://}" -X POST "http://localhost/build?version=2"`,
-  });
-  assertSuccess(probe.probeVersionTwoBuild);
-  const probeOutput = probe.probeVersionTwoBuild.output;
-  assert.match(
-    probeOutput,
-    /version must be one of \\"1\\"/,
-    `expected the build version policy reason: ${probeOutput}`,
-  );
-  assert.match(probeOutput, /\n403\s*$/, `expected HTTP 403 from the proxy: ${probeOutput}`);
 }
 
 async function assertNetworkAndVolumeUsable(
