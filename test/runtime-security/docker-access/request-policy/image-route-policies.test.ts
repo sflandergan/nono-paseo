@@ -108,7 +108,7 @@ test("[image-pull] a pull with fromSrc is rejected with forbidden status", () =>
 });
 
 test("[image-list] the listing parameters are forwarded", () => {
-  const query = "all=1&filters=dangling&shared-size=1&digests=1";
+  const query = "all=1&filters=dangling&shared-size=1&digests=1&manifests=1";
   assertAllowsForwarding(decide({ path: "/images/json", query }), {
     path: "/v1.56/images/json",
     query: forwardedQuery(query),

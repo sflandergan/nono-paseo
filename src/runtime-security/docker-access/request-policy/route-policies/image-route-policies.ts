@@ -97,6 +97,7 @@ export const imageRoutePolicies: readonly DockerRoutePolicy[] = [
       filters: unrestricted,
       "shared-size": unrestricted,
       digests: unrestricted,
+      manifests: unrestricted,
     },
     requestBody: { kind: "none" },
   },
