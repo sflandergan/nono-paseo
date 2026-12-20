@@ -8,7 +8,7 @@ import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix
 import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
-import { hostGitHubCliConfigurationAbsent, withPluginEnvironment } from "./plugin-environment.ts";
+import { noGitHubCliConfiguration, withPluginEnvironment } from "./plugin-environment.ts";
 
 /** Applies the nono OpenCode profile to opening requests with scope, git, and Docker grants. */
 
@@ -78,7 +78,7 @@ function withFixtureEnvironment<T>(
       PATH: fixture.binDirectory,
       PASEO_HOME: fixture.paseoHome,
       // Tests that exercise the GitHub CLI configuration override GH_CONFIG_DIR.
-      ...hostGitHubCliConfigurationAbsent(join(fixture.root, "host-home")),
+      ...noGitHubCliConfiguration(join(fixture.root, "host-home")),
       ...environmentOverrides,
     },
     operation,

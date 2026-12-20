@@ -29,7 +29,7 @@ export async function withPluginEnvironment<T>(
  * owns. Spread it into the overrides of every test that opens a supported provider, so a login on
  * the machine running the tests never varies a launch.
  */
-export function hostGitHubCliConfigurationAbsent(
+export function noGitHubCliConfiguration(
   home: string,
 ): Readonly<Record<string, string | undefined>> {
   return { GH_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, HOME: home };

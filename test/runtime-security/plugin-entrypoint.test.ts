@@ -19,7 +19,7 @@ import {
 import { hookDeadlineFrom } from "../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
 import {
-  hostGitHubCliConfigurationAbsent,
+  noGitHubCliConfiguration,
   withPluginEnvironment,
 } from "./profile-application/plugin-environment.ts";
 import {
@@ -177,7 +177,7 @@ function openThroughContribution(
     {
       PATH: fixture.binDirectory,
       PASEO_HOME: fixture.paseoHome,
-      ...hostGitHubCliConfigurationAbsent(fixture.paseoHome),
+      ...noGitHubCliConfiguration(fixture.paseoHome),
       ...environment,
     },
     () => installed.open({ request: openRequestValue }, hookContext()),
@@ -275,7 +275,7 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
       {
         PATH: fixture.binDirectory,
         PASEO_HOME: fixture.paseoHome,
-        ...hostGitHubCliConfigurationAbsent(fixture.paseoHome),
+        ...noGitHubCliConfiguration(fixture.paseoHome),
         DOCKER_HOST: "tcp://127.0.0.1:2375",
       },
       async () => {
