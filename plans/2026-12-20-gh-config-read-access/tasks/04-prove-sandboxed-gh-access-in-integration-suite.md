@@ -131,7 +131,7 @@ async function assertOpeningWithoutGitHubCliConfiguration(
     const nono = findNonoParent(server);
     assert.ok(nono, "the dedicated OpenCode server has no nono parent");
     assert.equal(
-      readGrantValues(nono.cmd.split(" ")).includes(GITHUB_CLI_CONFIGURATION_DIRECTORY),
+      nono.cmd.split(" ").includes(GITHUB_CLI_CONFIGURATION_DIRECTORY),
       false,
       `the launch grants a missing GitHub CLI configuration directory: ${nono.cmd}`,
     );
@@ -149,14 +149,6 @@ async function assertOpeningWithoutGitHubCliConfiguration(
     );
   }
 }
-
-function readGrantValues(args: readonly string[]): string[] {
-  const values: string[] = [];
-  for (let index = 0; index < args.length - 1; index += 1) {
-    if (args[index] === "--read") values.push(args[index + 1] as string);
-  }
-  return values;
-}
 ```
 
 Add the directory constant in `test/integration/support/fixture-worktree.ts` after the
@@ -167,10 +159,10 @@ export const GITHUB_CLI_CONFIGURATION_DIRECTORY = "/home/paseo/.config/gh";
 ```
 
 Update `assertLaunchGrants` in `test/integration/support/nono-policy.ts`: extend the
-`fixture-worktree.ts` import with `GITHUB_CLI_CONFIGURATION_DIRECTORY`; in the doc comment
-replace `a read-only grant for exactly the OpenCode runtime directory;` with
-`read-only grants for exactly the OpenCode runtime directory and the GitHub CLI configuration
-directory;`; and replace:
+`fixture-worktree.ts` import with `GITHUB_CLI_CONFIGURATION_DIRECTORY`; rewrite the sentence in
+the doc comment that says the launch has a read-only grant for exactly the OpenCode runtime
+directory (it wraps across two lines) to say it has read-only grants for exactly the OpenCode
+runtime directory and the GitHub CLI configuration directory; and replace:
 
 ```ts
   const readOnlyDirectories = [probe.runtimeDirectory];

@@ -237,19 +237,29 @@ test("a symlinked GitHub CLI configuration directory resolves to its target dire
   }
 });
 
-test("with GH_CONFIG_DIR, XDG_CONFIG_HOME, and HOME all unset, no GitHub CLI configuration directory is found", async () => {
-  const fixture = await createFixture();
-  try {
-    assert.equal(
-      await resolveWith(fixture, {
-        GH_CONFIG_DIR: undefined,
-        XDG_CONFIG_HOME: undefined,
-        HOME: undefined,
-      }),
-      null,
-    );
-  } finally {
-    await fixture.cleanup();
+test("a daemon environment with no GH_CONFIG_DIR, no XDG_CONFIG_HOME, and no usable HOME yields no GitHub CLI configuration directory", async (t) => {
+  // A daemon started without a home directory (for example under `env -i`) is rare, but the
+  // resolver must return null for it instead of failing the opening.
+  const cases = [
+    ["HOME is unset", { HOME: undefined }],
+    ["HOME is empty", { HOME: "" }],
+  ] as const;
+  for (const [situation, home] of cases) {
+    await t.test(situation, async () => {
+      const fixture = await createFixture();
+      try {
+        assert.equal(
+          await resolveWith(fixture, {
+            GH_CONFIG_DIR: undefined,
+            XDG_CONFIG_HOME: undefined,
+            ...home,
+          }),
+          null,
+        );
+      } finally {
+        await fixture.cleanup();
+      }
+    });
   }
 });
 ```

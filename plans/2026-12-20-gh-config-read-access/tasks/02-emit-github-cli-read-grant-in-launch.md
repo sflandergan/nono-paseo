@@ -1,8 +1,8 @@
 # Task 02 — Emit the GitHub CLI read grant in the nono launch
 
 **Objective:** Add `gitHubCliConfigurationDirectory` to `BuildNonoLaunchCommandInput` and emit
-one `--read` grant for it when it lies outside the scope, after the git grant and before the
-buildx grant.
+one `--read` grant for it when it lies outside the scope, before the `--` that ends the nono
+options.
 
 **Dependencies:** Task 01 (the `"GitHub CLI configuration directory"` role used by the new test
 fixtures). Task 03 depends on this task.
@@ -31,8 +31,8 @@ compile against the new required field:
 
 1. In every `buildNonoLaunchCommand({ ... })` object literal (find them with
    `grep -n "buildNonoLaunchCommand({" test/runtime-security/profile-application/nono.test.ts`;
-   there are 17 call sites including `launchWithGitDirectories`, plus the 3 compile-time
-   contract helpers at the end of the file), insert this line immediately after the
+   there are 18: 15 in test bodies and helpers, including `launchWithGitDirectories`, plus the
+   3 compile-time contract helpers at the end of the file), insert this line immediately after the
    `gitDirectories` entry, matching the literal's indentation:
 
    ```ts
@@ -121,63 +121,11 @@ test("a launch with a GitHub CLI configuration directory grants read access to i
   }
 });
 
-test("a fully granted launch keeps the GitHub CLI read grant between the git and buildx grants", async () => {
+test("a GitHub CLI configuration directory inside the workspace launches without a read grant for it", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
-    const scopeDirectory = join(fixture.root, "workspace");
-    await mkdir(scopeDirectory, { recursive: true });
-    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
-    const linked = await createLinkedGitDirectories(fixture.root);
-    const gitHubCliConfigurationDirectory =
-      await createGitHubCliConfigurationDirectory(fixture.root);
-    const buildxDirectoryPath = join(fixture.root, "buildx");
-    await mkdir(buildxDirectoryPath, { recursive: true });
-    const buildxDirectory = await resolveDirectoryPath(buildxDirectoryPath, "buildx directory");
-    const dockerProxySocketPath = join(fixture.root, "docker.sock");
-
-    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-      buildNonoLaunchCommand({
-        scope,
-        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitDirectories: linked.gitDirectories,
-        gitHubCliConfigurationDirectory,
-        dockerProxySocketPath,
-        buildxDirectory,
-      }),
-    );
-
-    assert.deepEqual(launch, [
-      await realpath(fixture.executable),
-      "run",
-      "--silent",
-      "--profile",
-      "nolabs-ai/opencode",
-      "--workdir",
-      scope,
-      "--allow",
-      scope,
-      "--allow",
-      "/tmp",
-      "--read",
-      fixture.openCodeRuntimeDirectory,
-      "--allow",
-      linked.gitCommonDirectory,
-      "--read",
-      gitHubCliConfigurationDirectory,
-      "--allow",
-      buildxDirectory,
-      "--allow-unix-socket",
-      dockerProxySocketPath,
-      "--",
-    ]);
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a GitHub CLI configuration directory inside the workspace launch scope grants no read access", async () => {
-  const fixture = await createFixture({ stdout: usableProfileDescription });
-  try {
+    // The workspace grant already covers the directory (for example GH_CONFIG_DIR pointing into
+    // the repository), so a separate read grant would be redundant.
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
     const gitHubCliConfigurationDirectory =
       await createGitHubCliConfigurationDirectory(fixture.root);
@@ -201,36 +149,6 @@ test("a GitHub CLI configuration directory inside the workspace launch scope gra
         fixture.openCodeRuntimeDirectory,
       ),
     );
-  } finally {
-    await fixture.cleanup();
-  }
-});
-
-test("a launch without a GitHub CLI configuration directory grants no read access for it", async () => {
-  const fixture = await createFixture({ stdout: usableProfileDescription });
-  try {
-    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
-
-    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
-      buildNonoLaunchCommand({
-        scope,
-        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-        gitDirectories: null,
-        gitHubCliConfigurationDirectory: null,
-        dockerProxySocketPath: null,
-        buildxDirectory: null,
-      }),
-    );
-
-    assert.deepEqual(
-      launch,
-      buildExpectedLaunchVector(
-        await realpath(fixture.executable),
-        scope,
-        fixture.openCodeRuntimeDirectory,
-      ),
-    );
-    assert.deepEqual(grantedDirectories(launch), [scope, "/tmp", fixture.openCodeRuntimeDirectory]);
   } finally {
     await fixture.cleanup();
   }
@@ -241,9 +159,9 @@ test("a launch without a GitHub CLI configuration directory grants no read acces
 
 Run: `node --test test/runtime-security/profile-application/nono.test.ts`
 Expected: FAIL — `a launch with a GitHub CLI configuration directory grants read access to it`
-and `a fully granted launch keeps the GitHub CLI read grant between the git and buildx grants`
-fail with a launch-vector mismatch (the `--read` grant is missing); the inside-scope and `null`
-tests already pass because the field is not yet consumed. Do not run `pnpm run typecheck` yet;
+fails with a launch-vector mismatch (the `--read` grant is missing); the inside-workspace test
+already passes because the field is not yet consumed, and the existing tests, which now pass
+`null`, keep passing and pin the launch without the grant. Do not run `pnpm run typecheck` yet;
 it fails until Step 3 adds the field (unknown-property and missing-property errors).
 
 - [ ] **Step 3: Write minimal implementation**
@@ -299,7 +217,7 @@ Run: `pnpm run format`
 Expected: reformats the touched TypeScript files if needed; no other output.
 
 Run: `node --test test/runtime-security/profile-application/nono.test.ts`
-Expected: PASS (all tests, including the four new ones and the pre-existing vector tests).
+Expected: PASS (all tests, including the two new ones and the pre-existing vector tests).
 
 Run: `pnpm run typecheck`
 Expected: PASS (the `@ts-expect-error` contract helpers confirm the raw-string rejection).

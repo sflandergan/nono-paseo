@@ -10,6 +10,8 @@ launch builder, and keep the host's own directory variables from varying existin
 
 - Modify: `src/runtime-security/profile-application/apply-profile.ts` (import, header comment,
   `applyProfile` JSDoc, resolution, launch input)
+- Modify: `test/runtime-security/profile-application/plugin-environment.ts` (shared
+  `hostGitHubCliConfigurationAbsent` helper)
 - Modify: `test/runtime-security/profile-application/apply-profile.test.ts`
   (`withFixtureEnvironment` helper, three new tests)
 - Modify: `test/runtime-security/plugin-entrypoint.test.ts` (environment defaults in
@@ -21,11 +23,32 @@ launch builder, and keep the host's own directory variables from varying existin
   the `gitHubCliConfigurationDirectory` launch input (Task 02).
 - Produces: `applyProfile` behavior — a supported provider's opening gains the read-only grant
   when the resolver returns a directory outside the scope; `result.env` is unchanged by this
-  feature. No signature changes.
+  feature. No signature changes. The test helper
+  `hostGitHubCliConfigurationAbsent(home: string)` from `plugin-environment.ts`, which every
+  test that opens a supported provider through the trusted environment spreads into its
+  environment overrides.
 
 - [ ] **Step 1: Write the failing tests**
 
-In `test/runtime-security/profile-application/apply-profile.test.ts`, replace
+In `test/runtime-security/profile-application/plugin-environment.ts`, add this exported function
+between `withPluginEnvironment` and the private `setEnvironmentValue`:
+
+```ts
+/**
+ * Environment overrides under which the host's own GitHub CLI configuration cannot be found:
+ * `GH_CONFIG_DIR` and `XDG_CONFIG_HOME` are removed and `HOME` is `home`, a directory the test
+ * owns. Spread it into the overrides of every test that opens a supported provider, so a login on
+ * the machine running the tests never varies a launch.
+ */
+export function hostGitHubCliConfigurationAbsent(
+  home: string,
+): Readonly<Record<string, string | undefined>> {
+  return { GH_CONFIG_DIR: undefined, XDG_CONFIG_HOME: undefined, HOME: home };
+}
+```
+
+In `test/runtime-security/profile-application/apply-profile.test.ts`, extend the
+`./plugin-environment.ts` import with `hostGitHubCliConfigurationAbsent`, then replace
 `withFixtureEnvironment` (currently lines 71-79) with:
 
 ```ts
@@ -38,11 +61,8 @@ function withFixtureEnvironment<T>(
     {
       PATH: fixture.binDirectory,
       PASEO_HOME: fixture.paseoHome,
-      // The host's GitHub CLI configuration must not vary these launches; tests that exercise
-      // it override these variables.
-      GH_CONFIG_DIR: undefined,
-      XDG_CONFIG_HOME: undefined,
-      HOME: join(fixture.root, "host-home"),
+      // Tests that exercise the GitHub CLI configuration override GH_CONFIG_DIR.
+      ...hostGitHubCliConfigurationAbsent(join(fixture.root, "host-home")),
       ...environmentOverrides,
     },
     operation,
@@ -53,7 +73,7 @@ function withFixtureEnvironment<T>(
 Then append these tests at the end of the file:
 
 ```ts
-test("a host GitHub CLI configuration directory adds a read grant and leaves the environment unchanged", async () => {
+test("a host GitHub CLI configuration directory adds a read grant", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
@@ -69,7 +89,7 @@ test("a host GitHub CLI configuration directory adds a read grant and leaves the
       fixture,
       () =>
         applyProfile(
-          createRequest({ cwd: requested, env: { KEEP: "value" } }),
+          createRequest({ cwd: requested }),
           createContext({ failOnWorkspaceAccess: true }),
           { docker: null, deadline: hookDeadlineFrom() },
         ),
@@ -81,7 +101,6 @@ test("a host GitHub CLI configuration directory adds a read grant and leaves the
       fixture.openCodeRuntimeDirectory,
       gitHubCliConfigurationDirectory,
     ]);
-    assert.deepEqual(result.env, { KEEP: "value" });
   } finally {
     await fixture.cleanup();
   }
@@ -111,28 +130,42 @@ test("a missing GitHub CLI configuration directory launches without a GitHub CLI
   }
 });
 
-test("an agent-supplied GitHub CLI configuration directory cannot add a read grant", async () => {
+test("a GitHub CLI configuration directory requested by the agent does not replace the host's", async () => {
+  // The agent controls its request environment and metadata. If either chose the granted
+  // directory, the agent could obtain read access to any directory by naming it GH_CONFIG_DIR.
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
+    const hostPath = join(fixture.root, "host-gh");
     const agentChosenPath = join(fixture.root, "agent-chosen-gh");
     await mkdir(requested, { recursive: true });
+    await mkdir(hostPath, { recursive: true });
     await mkdir(agentChosenPath, { recursive: true });
+    const hostDirectory = await resolveDirectoryPath(
+      hostPath,
+      "GitHub CLI configuration directory",
+    );
 
-    const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
-        createRequest({
-          cwd: requested,
-          env: { GH_CONFIG_DIR: agentChosenPath },
-          metadata: { GH_CONFIG_DIR: agentChosenPath },
-        }),
-        createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom() },
-      ),
+    const result = await withFixtureEnvironment(
+      fixture,
+      () =>
+        applyProfile(
+          createRequest({
+            cwd: requested,
+            env: { GH_CONFIG_DIR: agentChosenPath },
+            metadata: { GH_CONFIG_DIR: agentChosenPath },
+          }),
+          createContext({ failOnWorkspaceAccess: true }),
+          { docker: null, deadline: hookDeadlineFrom() },
+        ),
+      { GH_CONFIG_DIR: hostPath },
     );
 
     assert.ok(result.wrap);
-    assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
+    assert.deepEqual(readDirectories(result.wrap), [
+      fixture.openCodeRuntimeDirectory,
+      hostDirectory,
+    ]);
     assert.deepEqual(result.env, { GH_CONFIG_DIR: agentChosenPath });
   } finally {
     await fixture.cleanup();
@@ -140,8 +173,10 @@ test("an agent-supplied GitHub CLI configuration directory cannot add a read gra
 });
 ```
 
-In `test/runtime-security/plugin-entrypoint.test.ts`, neutralize the host GitHub CLI variables
-in both places that open a supported provider through the trusted environment:
+In `test/runtime-security/plugin-entrypoint.test.ts`, extend the
+`./profile-application/plugin-environment.ts` import with `hostGitHubCliConfigurationAbsent` and
+neutralize the host GitHub CLI variables in both places that open a supported provider through
+the trusted environment:
 
 1. In `openThroughContribution` (currently lines 173-176), replace:
 
@@ -159,9 +194,7 @@ in both places that open a supported provider through the trusted environment:
        {
          PATH: fixture.binDirectory,
          PASEO_HOME: fixture.paseoHome,
-         GH_CONFIG_DIR: undefined,
-         XDG_CONFIG_HOME: undefined,
-         HOME: fixture.paseoHome,
+         ...hostGitHubCliConfigurationAbsent(fixture.paseoHome),
          ...environment,
        },
        () => installed.open({ request: openRequestValue }, hookContext()),
@@ -169,22 +202,20 @@ in both places that open a supported provider through the trusted environment:
    ```
 
 2. In the test `"a launch of a supported provider without a usable Docker daemon is unchanged..."`,
-   add the same three variables to its `withPluginEnvironment` object (currently lines 266-271),
-   after the `PASEO_HOME` entry:
+   add the same spread to its `withPluginEnvironment` object (currently lines 266-271), after
+   the `PASEO_HOME` entry:
 
    ```ts
-           GH_CONFIG_DIR: undefined,
-           XDG_CONFIG_HOME: undefined,
-           HOME: fixture.paseoHome,
+           ...hostGitHubCliConfigurationAbsent(fixture.paseoHome),
    ```
 
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `node --test test/runtime-security/profile-application/apply-profile.test.ts`
-Expected: FAIL — `a host GitHub CLI configuration directory adds a read grant and leaves the
-environment unchanged` fails because `readDirectories(result.wrap)` is
-`[fixture.openCodeRuntimeDirectory]` only. The missing-directory and agent-supplied tests pass
-already (they are regression guards).
+Expected: FAIL — `a host GitHub CLI configuration directory adds a read grant` and
+`a GitHub CLI configuration directory requested by the agent does not replace the host's` fail
+because `readDirectories(result.wrap)` is `[fixture.openCodeRuntimeDirectory]` only. The
+missing-directory test passes already (it is a regression guard).
 
 Run: `node --test test/runtime-security/plugin-entrypoint.test.ts`
 Expected: PASS (the neutralization changes no asserted behavior).
@@ -256,6 +287,6 @@ Expected: PASS.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/runtime-security/profile-application/apply-profile.ts test/runtime-security/profile-application/apply-profile.test.ts test/runtime-security/plugin-entrypoint.test.ts
+git add src/runtime-security/profile-application/apply-profile.ts test/runtime-security/profile-application/plugin-environment.ts test/runtime-security/profile-application/apply-profile.test.ts test/runtime-security/plugin-entrypoint.test.ts
 git commit -m "Resolve and grant the GitHub CLI configuration directory on openings (#32)"
 ```
