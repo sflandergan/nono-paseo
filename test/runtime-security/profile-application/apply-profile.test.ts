@@ -8,7 +8,7 @@ import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix
 import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
-import { withPluginEnvironment } from "./plugin-environment.ts";
+import { hostGitHubCliConfigurationAbsent, withPluginEnvironment } from "./plugin-environment.ts";
 
 /** Applies the nono OpenCode profile to opening requests with scope, git, and Docker grants. */
 
@@ -71,9 +71,16 @@ async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
 function withFixtureEnvironment<T>(
   fixture: LaunchFixture,
   operation: () => Promise<T>,
+  environmentOverrides: Readonly<Record<string, string | undefined>> = {},
 ): Promise<T> {
   return withPluginEnvironment(
-    { PATH: fixture.binDirectory, PASEO_HOME: fixture.paseoHome },
+    {
+      PATH: fixture.binDirectory,
+      PASEO_HOME: fixture.paseoHome,
+      // Tests that exercise the GitHub CLI configuration override GH_CONFIG_DIR.
+      ...hostGitHubCliConfigurationAbsent(join(fixture.root, "host-home")),
+      ...environmentOverrides,
+    },
     operation,
   );
 }
@@ -692,6 +699,105 @@ test("a malformed git file launches without git grants", async () => {
     assert.ok(result.wrap);
     assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
     assert.deepEqual(allowedDirectories(result.wrap), [worktree.canonicalScope, "/tmp"]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a host GitHub CLI configuration directory adds a read grant", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    const gitHubPath = join(fixture.root, "host-home", ".config", "gh");
+    await mkdir(requested, { recursive: true });
+    await mkdir(gitHubPath, { recursive: true });
+    const gitHubCliConfigurationDirectory = await resolveDirectoryPath(
+      gitHubPath,
+      "GitHub CLI configuration directory",
+    );
+
+    const result = await withFixtureEnvironment(
+      fixture,
+      () =>
+        applyProfile(
+          createRequest({ cwd: requested }),
+          createContext({ failOnWorkspaceAccess: true }),
+          { docker: null, deadline: hookDeadlineFrom() },
+        ),
+      { GH_CONFIG_DIR: gitHubPath },
+    );
+
+    assert.ok(result.wrap);
+    assert.deepEqual(readDirectories(result.wrap), [
+      fixture.openCodeRuntimeDirectory,
+      gitHubCliConfigurationDirectory,
+    ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a missing GitHub CLI configuration directory launches without a GitHub CLI read grant", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    await mkdir(requested, { recursive: true });
+
+    const result = await withFixtureEnvironment(
+      fixture,
+      () =>
+        applyProfile(
+          createRequest({ cwd: requested }),
+          createContext({ failOnWorkspaceAccess: true }),
+          { docker: null, deadline: hookDeadlineFrom() },
+        ),
+      { GH_CONFIG_DIR: join(fixture.root, "missing-gh") },
+    );
+
+    assert.ok(result.wrap);
+    assert.deepEqual(readDirectories(result.wrap), [fixture.openCodeRuntimeDirectory]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a GitHub CLI configuration directory requested by the agent does not replace the host's", async () => {
+  // The agent controls its request environment and metadata. If either chose the granted
+  // directory, the agent could obtain read access to any directory by naming it GH_CONFIG_DIR.
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    const hostPath = join(fixture.root, "host-gh");
+    const agentChosenPath = join(fixture.root, "agent-chosen-gh");
+    await mkdir(requested, { recursive: true });
+    await mkdir(hostPath, { recursive: true });
+    await mkdir(agentChosenPath, { recursive: true });
+    const hostDirectory = await resolveDirectoryPath(
+      hostPath,
+      "GitHub CLI configuration directory",
+    );
+
+    const result = await withFixtureEnvironment(
+      fixture,
+      () =>
+        applyProfile(
+          createRequest({
+            cwd: requested,
+            env: { GH_CONFIG_DIR: agentChosenPath },
+            metadata: { GH_CONFIG_DIR: agentChosenPath },
+          }),
+          createContext({ failOnWorkspaceAccess: true }),
+          { docker: null, deadline: hookDeadlineFrom() },
+        ),
+      { GH_CONFIG_DIR: hostPath },
+    );
+
+    assert.ok(result.wrap);
+    assert.deepEqual(readDirectories(result.wrap), [
+      fixture.openCodeRuntimeDirectory,
+      hostDirectory,
+    ]);
+    assert.deepEqual(result.env, { GH_CONFIG_DIR: agentChosenPath });
   } finally {
     await fixture.cleanup();
   }
