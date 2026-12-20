@@ -114,7 +114,11 @@ function configureContainer(
     .withCommand([
       "bash",
       "-c",
-      `${materializeHomeCommand()} && ` +
+      // Clearing both makes the daemon resolve the seeded $HOME/.config/gh exactly as a host
+      // login does, independent of the base image. `unset` rather than an empty value because
+      // nono rejects an empty XDG_CONFIG_HOME.
+      `unset GH_CONFIG_DIR XDG_CONFIG_HOME && ` +
+        `${materializeHomeCommand()} && ` +
         `mkdir -p "${PASEO_HOME}" && ` +
         `printf '%s' '${DAEMON_CONFIG}' > "${PASEO_HOME}/config.json" && ` +
         `paseo daemon run --home "${PASEO_HOME}" & exec sleep infinity`,

@@ -26,6 +26,23 @@ COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 # `/usr/local/libexec` is not readable inside the sandbox.
 COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/lib/docker/cli-plugins
 
+# gh runs inside sandboxed turns against the seeded host configuration. The tarballs extract to
+# gh_<version>_linux_<arch>/bin/gh.
+ARG GH_VERSION=2.108.0
+RUN set -eux; \
+    arch="$(uname -m)"; \
+    case "${arch}" in \
+      x86_64|amd64) suffix="amd64"; checksum="09e70fd99387e52be0194131aafbac111d3404970ccc0a936f77654bba5f691e" ;; \
+      aarch64|arm64) suffix="arm64"; checksum="46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02" ;; \
+      *) echo "unsupported build architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/gh.tar.gz \
+      "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${suffix}.tar.gz"; \
+    echo "${checksum}  /tmp/gh.tar.gz" | sha256sum -c -; \
+    tar -xzf /tmp/gh.tar.gz -C /tmp; \
+    install -m 0755 "/tmp/gh_${GH_VERSION}_linux_${suffix}/bin/gh" /usr/local/bin/gh; \
+    rm -f /tmp/gh.tar.gz
+
 ARG OPENCODE_VERSION=2.3.2
 RUN set -eux; \
     arch="$(uname -m)"; \
@@ -73,6 +90,14 @@ USER paseo
 RUN nono pull nolabs-ai/opencode@0.4.2 \
     && cp -a /home/paseo/. /opt/integration-home/
 
+# Seed the host GitHub CLI configuration the integration scenario reads. It lives in the payload
+# copied to /opt so the runtime materializes it into the real home. The hosts.yml login holds a
+# stub token in the file; no keyring is involved and no network is needed.
+RUN mkdir -p /opt/integration-home/.config/gh \
+    && printf 'git_protocol: https\nprompt: disabled\n' > /opt/integration-home/.config/gh/config.yml \
+    && printf 'github.com:\n    user: integration-user\n    oauth_token: gho_integration_stub_token_0001\n' > /opt/integration-home/.config/gh/hosts.yml \
+    && chmod 600 /opt/integration-home/.config/gh/hosts.yml
+
 RUN nono --version \
     && /opt/opencode/bin/opencode --version \
     && node --version \
@@ -80,6 +105,7 @@ RUN nono --version \
     && test -L /opt/integration-home/.config/opencode/plugins/nono-sandbox.ts \
     && docker --version \
     && docker buildx version \
-    && docker compose version
+    && docker compose version \
+    && gh --version
 
 USER paseo
