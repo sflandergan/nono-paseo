@@ -130,6 +130,7 @@ function launchWithGitDirectories(
       scope,
       openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       gitDirectories,
+      gitHubCliConfigurationDirectory: null,
       dockerProxySocketPath: null,
       buildxDirectory: null,
     }),
@@ -268,6 +269,7 @@ function buildExpectedLaunchVector(
   scope: DirectoryPath,
   openCodeRuntimeDirectory: DirectoryPath,
   gitArguments: readonly string[] = [],
+  gitHubCliArguments: readonly string[] = [],
 ): readonly string[] {
   return [
     executable,
@@ -284,6 +286,7 @@ function buildExpectedLaunchVector(
     "--read",
     openCodeRuntimeDirectory,
     ...gitArguments,
+    ...gitHubCliArguments,
     "--",
   ];
 }
@@ -298,6 +301,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
       }),
@@ -320,6 +324,7 @@ test("checking the official OpenCode profile runs nono profile show", async () =
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
       }),
@@ -347,6 +352,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
       }),
@@ -470,6 +476,83 @@ test("a workspace without git directories keeps the launch vector unchanged", as
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
+        dockerProxySocketPath: null,
+        buildxDirectory: null,
+      }),
+    );
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+async function createGitHubCliConfigurationDirectory(root: string): Promise<DirectoryPath> {
+  const directory = join(root, "github cli $draft; & cache");
+  await mkdir(directory, { recursive: true });
+  return resolveDirectoryPath(directory, "GitHub CLI configuration directory");
+}
+
+test("a launch with a GitHub CLI configuration directory grants read access to it", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scopeDirectory = join(fixture.root, "workspace");
+    await mkdir(scopeDirectory, { recursive: true });
+    const scope = await resolveDirectoryPath(scopeDirectory, "agent working directory");
+    const gitHubCliConfigurationDirectory = await createGitHubCliConfigurationDirectory(
+      fixture.root,
+    );
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        gitHubCliConfigurationDirectory,
+        dockerProxySocketPath: null,
+        buildxDirectory: null,
+      }),
+    );
+
+    assert.deepEqual(
+      launch,
+      buildExpectedLaunchVector(
+        await realpath(fixture.executable),
+        scope,
+        fixture.openCodeRuntimeDirectory,
+        [],
+        ["--read", gitHubCliConfigurationDirectory],
+      ),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a GitHub CLI configuration directory inside the workspace launches without a read grant for it", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    // The workspace grant already covers the directory (for example GH_CONFIG_DIR pointing into
+    // the repository), so a separate read grant would be redundant.
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+    const gitHubCliConfigurationDirectory = await createGitHubCliConfigurationDirectory(
+      fixture.root,
+    );
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        gitHubCliConfigurationDirectory,
         dockerProxySocketPath: null,
         buildxDirectory: null,
       }),
@@ -499,6 +582,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -529,6 +613,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -556,6 +641,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -585,6 +671,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -614,6 +701,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         },
@@ -642,6 +730,7 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
       }),
@@ -675,6 +764,7 @@ test("an installed official pack is not pulled", async () => {
         scope,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
       }),
@@ -699,6 +789,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -731,6 +822,7 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -738,6 +830,7 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -763,6 +856,7 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         },
@@ -795,6 +889,7 @@ test("an installed but unusable profile is not pulled", async () => {
           scope,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
+          gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
         }),
@@ -818,6 +913,7 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
     scope: directory,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: null,
+    gitHubCliConfigurationDirectory: null,
     dockerProxySocketPath: null,
     buildxDirectory: null,
   });
@@ -829,6 +925,7 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     // @ts-expect-error Raw OpenCode runtime directory strings must be validated with resolveDirectoryPath.
     openCodeRuntimeDirectory: directory,
     gitDirectories: null,
+    gitHubCliConfigurationDirectory: null,
     dockerProxySocketPath: null,
     buildxDirectory: null,
   });
@@ -843,6 +940,19 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
       // @ts-expect-error Raw git directory strings must be validated with resolveDirectoryPath.
       gitDirectory: directory,
     },
+    gitHubCliConfigurationDirectory: null,
+    dockerProxySocketPath: null,
+    buildxDirectory: null,
+  });
+}
+
+function assertUncheckedGitHubCliConfigurationStringIsRejected(directory: string): void {
+  void buildNonoLaunchCommand({
+    scope: directory as DirectoryPath,
+    openCodeRuntimeDirectory: directory as DirectoryPath,
+    gitDirectories: null,
+    // @ts-expect-error Raw GitHub CLI configuration directory strings must be validated with resolveDirectoryPath.
+    gitHubCliConfigurationDirectory: directory,
     dockerProxySocketPath: null,
     buildxDirectory: null,
   });
