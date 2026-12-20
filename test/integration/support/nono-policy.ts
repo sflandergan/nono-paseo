@@ -3,7 +3,11 @@ import { isAbsolute, relative, sep } from "node:path";
 import type { TestContext } from "node:test";
 import type { StartedTestContainer } from "testcontainers";
 import { asRecord, execInContainer } from "./commands.ts";
-import { GIT_COMMON_DIRECTORY, WORKTREE } from "./fixture-worktree.ts";
+import {
+  GITHUB_CLI_CONFIGURATION_DIRECTORY,
+  GIT_COMMON_DIRECTORY,
+  WORKTREE,
+} from "./fixture-worktree.ts";
 import { PASEO_HOME, USER_HOME } from "./paseo-daemon.ts";
 import { OPENCODE_RUNTIME_DIRECTORY, type PaseoPluginAssetProbe } from "./paseo-opencode-plugin.ts";
 
@@ -94,18 +98,19 @@ function expandHome(path: string): string {
 }
 
 /**
- * Asserts that the captured launch grants bound the linked worktree's git access: a read-only
- * grant for exactly the OpenCode runtime directory; write grants for exactly the workspace,
- * `/tmp`, the git common directory's single read-write grant (which contains the git directory
- * under `worktrees/`), and the agent's buildx directory beneath the Paseo home, in launch order;
- * and no write grant that contains a read-only directory.
+ * Asserts that the captured launch grants bound the linked worktree's git access: read-only
+ * grants for exactly the OpenCode runtime directory and the GitHub CLI configuration directory;
+ * write grants for exactly the workspace, `/tmp`, the git common directory's single read-write
+ * grant (which contains the git directory under `worktrees/`), and the agent's buildx directory
+ * beneath the Paseo home, in launch order; and no write grant that contains a read-only
+ * directory.
  */
 export function assertLaunchGrants(grants: LaunchGrants, probe: PaseoPluginAssetProbe): void {
-  const readOnlyDirectories = [probe.runtimeDirectory];
+  const readOnlyDirectories = [probe.runtimeDirectory, GITHUB_CLI_CONFIGURATION_DIRECTORY];
   assert.deepEqual(
     grants.readOnlyLaunchGrants,
     readOnlyDirectories,
-    `the launch must add a read-only grant for the OpenCode runtime directory: ${grants.command}`,
+    `the launch must add read-only grants for exactly the OpenCode runtime directory and the GitHub CLI configuration directory: ${grants.command}`,
   );
   const agentKey = /\/agents\/[0-9a-f]{16}\/buildx$/;
   assert.deepEqual(

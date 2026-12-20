@@ -12,6 +12,7 @@ import { scenarioDockerBuilds } from "./scenarios/docker-builds.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
+import { scenarioGitHubCliConfiguration } from "./scenarios/github-cli-configuration.ts";
 import { scenarioReopen } from "./scenarios/reopen.ts";
 import { scenarioMissingNonoPack } from "./scenarios/missing-nono-pack.ts";
 import { scenarioDisableEnable } from "./scenarios/disable-enable.ts";
@@ -55,6 +56,11 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   );
   await runStep(t, "the Paseo OpenCode plugin asset is readable but not writable", () =>
     scenarioPaseoOpenCodePluginReadOnly(t, environment, agent, marker),
+  );
+  await runStep(
+    t,
+    "a sandboxed agent reads the host GitHub CLI configuration and cannot change it",
+    () => scenarioGitHubCliConfiguration(t, environment, agent),
   );
   await runStep(t, "reopening an agent preserves filesystem restrictions", () =>
     scenarioReopen(t, environment, agent, marker),

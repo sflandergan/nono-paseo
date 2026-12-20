@@ -25,6 +25,12 @@ export interface BuildNonoLaunchCommandInput {
    */
   readonly gitDirectories: GitDirectories | null;
   /**
+   * The host's GitHub CLI configuration directory, which receives read access only so sandboxed
+   * `gh` can read its settings and account login; `null` when no usable directory was found,
+   * producing exactly the vector without it.
+   */
+  readonly gitHubCliConfigurationDirectory: DirectoryPath | null;
+  /**
    * The per-agent Docker daemon proxy socket path, or `null` when Docker access is not
    * listening for this agent. When present, the launch gains a connect-only
    * `--allow-unix-socket` grant for exactly this socket; `null` means the vector is exactly
@@ -64,9 +70,10 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * pull, or an unusable profile description refuses the launch with a corrective action. The
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
  * each as one literal argument, plus a launch grant for the git directories outside the scope (see
- * `gitDirectoryArguments`), a read-write grant for the agent's buildx directory when it is not
- * `null`, and, when not `null`, a connect-only grant for the agent's Docker daemon proxy socket,
- * and remains bounded by the Paseo hook budget.
+ * `gitDirectoryArguments`), a read-only grant for the GitHub CLI configuration directory outside
+ * the scope when it is not `null`, a read-write grant for the agent's buildx directory when it is
+ * not `null`, and, when not `null`, a connect-only grant for the agent's Docker daemon proxy
+ * socket, and remains bounded by the Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
@@ -97,6 +104,7 @@ function buildNonoArguments(
     scope,
     openCodeRuntimeDirectory,
     gitDirectories,
+    gitHubCliConfigurationDirectory,
     buildxDirectory,
     dockerProxySocketPath,
   }: BuildNonoLaunchCommandInput,
@@ -116,6 +124,9 @@ function buildNonoArguments(
     "--read",
     openCodeRuntimeDirectory,
     ...gitDirectoryArguments(scope, gitDirectories),
+    ...(gitHubCliConfigurationDirectory === null
+      ? []
+      : grantOutsideScope(scope, "--read", gitHubCliConfigurationDirectory)),
     ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
     ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",
