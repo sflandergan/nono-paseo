@@ -32,19 +32,21 @@ export async function provisionDockerBuilderOnInspectOrList(
   } catch (error) {
     const message = preparationFailureMessage(error);
     context.logger.warn(message);
-    return matched.policy.route.name === "container-inspect"
-      ? { kind: "error", status: 500, message }
-      : null;
+    return isContainerInspect(matched) ? { kind: "error", status: 500, message } : null;
   }
 }
 
 /** Whether the request is a container list, or an inspect naming the agent's Docker builder. */
 function isProvisioningTrigger(matched: DockerRouteMatch, context: DockerProxyContext): boolean {
-  const routeName = matched.policy.route.name;
-  if (routeName === "container-list") return true;
-  if (routeName !== "container-inspect") return false;
+  if (matched.policy.route.name === "container-list") return true;
+  if (!isContainerInspect(matched)) return false;
   const reference: string = targetContainerReference(matched);
   return reference === context.dockerBuilder.name;
+}
+
+/** Whether the request is a container inspect, which buildx makes before it connects. */
+function isContainerInspect(matched: DockerRouteMatch): boolean {
+  return matched.policy.route.name === "container-inspect";
 }
 
 /** The warning and 500-reply message when the agent's Docker builder cannot be prepared. */
