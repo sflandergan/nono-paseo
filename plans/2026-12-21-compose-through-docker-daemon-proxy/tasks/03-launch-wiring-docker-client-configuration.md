@@ -2,12 +2,12 @@
 
 ## Objective
 
-Carry the prepared Docker client configuration directory and its linked plugin paths through
-Docker access into the nono launch vector (`--allow` the directory, one `--read-file` per linked
-real path) and the launch environment (`DOCKER_CONFIG` whenever the directory was prepared,
-including the legacy-builder fallback; `BUILDX_CONFIG`/`BUILDX_BUILDER` only with a buildx
-builder definition), preparing it concurrently with the buildx builder definition and removing
-it on archive alongside the buildx directory.
+Carry the prepared Docker client configuration directory and its linked Docker CLI plugin paths
+through Docker access into the nono launch vector (`--allow` the directory, one `--read-file` per
+linked real path) and the launch environment (`DOCKER_CONFIG` whenever the directory was
+prepared, independent of the buildx builder definition; `BUILDX_CONFIG`/`BUILDX_BUILDER` only with
+a buildx builder definition), preparing it concurrently with the buildx builder definition and
+removing it on archive alongside the buildx directory.
 
 ## Files
 
@@ -23,9 +23,11 @@ it on archive alongside the buildx directory.
 
 ## Interfaces
 
-- Consumes: `DockerClientConfiguration { directory: DirectoryPath; pluginPaths: readonly DockerCliPluginPath[] }`
-  and `setupDockerClientConfiguration(agentId, deps)` from Task 02
-  (`docker-client-configuration.ts`); `dockerCliPluginPath` from `docker-cli-plugins.ts`.
+- Consumes: `DockerClientConfigurationDirectory { path: DirectoryPath; dockerCliPluginPaths: readonly DockerCliPluginPath[] }`,
+  `setupDockerClientConfiguration(agentId, deps)`, and
+  `removeDockerClientConfigurationDirectory(paseoHome, agentId)` from Task 02
+  (`docker-client-configuration.ts`); `dockerCliPluginPath` from `docker-cli-plugins.ts`. Task 02
+  exports no path builder, so tests read the directory from the returned result.
 - Produces:
 
 ```ts
@@ -33,7 +35,7 @@ it on archive alongside the buildx directory.
 export interface AgentLaunchDockerAccess {
   readonly socketPath: UnixSocketPath;
   readonly buildx: BuildxBuilderDefinition | null;
-  readonly dockerClientConfiguration: DockerClientConfiguration | null;
+  readonly dockerClientConfigurationDirectory: DockerClientConfigurationDirectory | null;
 }
 
 // nono.ts BuildNonoLaunchCommandInput additions
@@ -43,7 +45,7 @@ readonly dockerCliPluginPaths: readonly DockerCliPluginPath[];
 
 Environment produced by `dockerEnvironmentFor` (Task 04's scenario asserts this shape):
 `DOCKER_HOST` and `TESTCONTAINERS_RYUK_DISABLED` whenever Docker access exists;
-`DOCKER_CONFIG` iff `dockerClientConfiguration !== null`; `DOCKER_BUILDKIT=0` iff
+`DOCKER_CONFIG` iff `dockerClientConfigurationDirectory !== null`; `DOCKER_BUILDKIT=0` iff
 `buildx === null`, otherwise `BUILDX_CONFIG` + `BUILDX_BUILDER`.
 
 - [ ] **Step 1: Write the failing tests**
@@ -148,7 +150,7 @@ function readFileArguments(wrap: readonly string[]): string[] {
 (line 589), change the docker literal `{ socketPath, buildx: null }` (line 603) to:
 
 ```ts
-{ docker: { socketPath, buildx: null, dockerClientConfiguration: null }, deadline: hookDeadlineFrom() }
+{ docker: { socketPath, buildx: null, dockerClientConfigurationDirectory: null }, deadline: hookDeadlineFrom() }
 ```
 
 Its expected `result.env` (no `DOCKER_CONFIG`) stays unchanged.
@@ -157,7 +159,7 @@ Its expected `result.env` (no `DOCKER_CONFIG`) stays unchanged.
 test (lines 619-658) with:
 
 ```ts
-test("a supplied buildx builder definition and Docker client configuration add their grants and distinct variables", async () => {
+test("a Docker client configuration is granted read-write and its plugins read-only", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
@@ -186,9 +188,9 @@ test("a supplied buildx builder definition and Docker client configuration add t
           docker: {
             socketPath,
             buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
-            dockerClientConfiguration: {
-              directory: dockerClientConfigurationDirectory,
-              pluginPaths: [
+            dockerClientConfigurationDirectory: {
+              path: dockerClientConfigurationDirectory,
+              dockerCliPluginPaths: [
                 dockerCliPluginPath(composePluginPath),
                 dockerCliPluginPath(buildxPluginPath),
               ],
@@ -219,7 +221,7 @@ test("a supplied buildx builder definition and Docker client configuration add t
 4. Add these two tests right after it:
 
 ```ts
-test("a supplied Docker client configuration sets DOCKER_CONFIG when the launch keeps the legacy builder", async () => {
+test("a Docker client configuration directory sets DOCKER_CONFIG", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
@@ -243,7 +245,10 @@ test("a supplied Docker client configuration sets DOCKER_CONFIG when the launch 
           docker: {
             socketPath,
             buildx: null,
-            dockerClientConfiguration: { directory: dockerClientConfigurationDirectory, pluginPaths: [] },
+            dockerClientConfigurationDirectory: {
+              path: dockerClientConfigurationDirectory,
+              dockerCliPluginPaths: [],
+            },
           },
           deadline: hookDeadlineFrom(),
         },
@@ -285,7 +290,7 @@ test("a launch whose Docker client configuration directory could not be created 
           docker: {
             socketPath,
             buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
-            dockerClientConfiguration: null,
+            dockerClientConfigurationDirectory: null,
           },
           deadline: hookDeadlineFrom(),
         },
@@ -308,12 +313,20 @@ test("a launch whose Docker client configuration directory could not be created 
 
 ### `test/runtime-security/docker-access/docker-access.test.ts`
 
-1. Add `readlink` to the `node:fs/promises` import (line 3) and import
-`dockerClientConfigurationDirectoryFor` after the `buildxDirectoryFor` import (line 21):
+1. Add `readlink` to the `node:fs/promises` import (line 3) and `dirname` to the `node:path`
+import. The expected directory is the `docker-config` sibling of the agent's buildx directory
+(Task 02 exports no path builder):
 
 ```ts
-import { dockerClientConfigurationDirectoryFor } from "../../../src/runtime-security/docker-access/docker-client-configuration.ts";
+function dockerConfigDirectoryOf(fixture: Fixture): string {
+  return join(
+    dirname(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
+    "docker-config",
+  );
+}
 ```
+
+Add it next to `createFixture`.
 
 2. Replace `RECORDING_DOCKER` (lines 46-49) with a dispatching fake that also answers
 `docker info` (the info branch must exit before touching `$BUILDX_CONFIG`, which the info
@@ -321,6 +334,7 @@ invocation does not set):
 
 ```ts
 const RECORDING_DOCKER = `#!/bin/sh
+PATH=/usr/bin:/bin
 if [ "$1" = "info" ]; then
   dir=$(dirname "$0")
   printf '[{"Name":"compose","Path":"%s/docker-compose"},{"Name":"buildx","Path":"%s/docker-buildx"}]' "$dir" "$dir"
@@ -346,14 +360,11 @@ daemon socket` (ends line 361):
 test("opening an agent prepares its Docker client configuration directory with the host's compose and buildx plugin links", async (t) => {
   const fixture = await createFixture(t);
   const launchAccess = await openLaunchAccess(createAccess(t, fixture));
-  const directory = dockerClientConfigurationDirectoryFor(
-    fixture.canonicalHome,
-    agentIdFrom("agent-1"),
-  );
-  assert.equal(launchAccess?.dockerClientConfiguration?.directory, directory);
+  const directory = dockerConfigDirectoryOf(fixture);
+  assert.equal(launchAccess?.dockerClientConfigurationDirectory?.path, directory);
   const realCompose = await realpath(join(fixture.binDirectory, "docker-compose"));
   const realBuildx = await realpath(join(fixture.binDirectory, "docker-buildx"));
-  assert.deepEqual(launchAccess?.dockerClientConfiguration?.pluginPaths, [
+  assert.deepEqual(launchAccess?.dockerClientConfigurationDirectory?.dockerCliPluginPaths, [
     realCompose,
     realBuildx,
   ]);
@@ -369,11 +380,9 @@ and deletes its buildx directory` (ends line 443):
 test("archiving an agent deletes its Docker client configuration directory", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
-  await openLaunchAccess(access);
-  const directory = dockerClientConfigurationDirectoryFor(
-    fixture.canonicalHome,
-    agentIdFrom("agent-1"),
-  );
+  const launchAccess = await openLaunchAccess(access);
+  const directory = launchAccess?.dockerClientConfigurationDirectory?.path;
+  assert.ok(directory);
   await stat(directory);
   await archiveAgent(access, "agent-1");
   await assert.rejects(stat(directory), { code: "ENOENT" });
@@ -382,17 +391,24 @@ test("archiving an agent deletes its Docker client configuration directory", asy
 
 ### `test/runtime-security/plugin-entrypoint.test.ts`
 
-1. Add `realpath` to the `node:fs/promises` import (line 2) and import
-`dockerClientConfigurationDirectoryFor` after the `buildxDirectoryFor` import (line 14):
+1. Add `realpath` to the `node:fs/promises` import (line 2) and `dirname` to the `node:path`
+import. Add a helper next to `createFixture` that derives the expected directory as the
+`docker-config` sibling of the agent's buildx directory (Task 02 exports no path builder):
 
 ```ts
-import { dockerClientConfigurationDirectoryFor } from "../../src/runtime-security/docker-access/docker-client-configuration.ts";
+function dockerConfigDirectoryOf(fixture: Fixture): string {
+  return join(
+    dirname(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
+    "docker-config",
+  );
+}
 ```
 
 2. Replace `RECORDING_DOCKER` (lines 39-42) with:
 
 ```ts
 const RECORDING_DOCKER = `#!/bin/sh
+PATH=/usr/bin:/bin
 if [ "$1" = "info" ]; then
   dir=$(dirname "$0")
   printf '[{"Name":"compose","Path":"%s/docker-compose"},{"Name":"buildx","Path":"%s/docker-buildx"}]' "$dir" "$dir"
@@ -418,10 +434,7 @@ and replace its assertions (lines 224-245) with:
 ```ts
   const socketPath = socketArgument(result.wrap);
   const buildxDirectory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
-  const dockerClientConfigurationDirectory = dockerClientConfigurationDirectoryFor(
-    fixture.canonicalHome,
-    agentIdFrom("agent-1"),
-  );
+  const dockerClientConfigurationDirectory = dockerConfigDirectoryOf(fixture);
   assert.equal(
     socketPath,
     dockerDaemonProxySocketPath(fixture.canonicalHome, agentIdFrom("agent-1")),
@@ -465,26 +478,20 @@ with one that also carries `DOCKER_CONFIG` (the fake docker fails every invocati
   assert.deepEqual(result.env, {
     DOCKER_HOST: `unix://${socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
-    DOCKER_CONFIG: dockerClientConfigurationDirectoryFor(
-      fixture.canonicalHome,
-      agentIdFrom("agent-1"),
-    ),
+    DOCKER_CONFIG: dockerConfigDirectoryOf(fixture),
     DOCKER_BUILDKIT: "0",
   });
-  assert.ok(
-    result.wrap?.includes(
-      dockerClientConfigurationDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1")),
-    ),
-  );
+  assert.ok(result.wrap?.includes(dockerConfigDirectoryOf(fixture)));
   assert.equal(result.wrap?.includes("--read-file"), false);
 ```
 
 - [ ] **Step 2: Run the tests to verify they fail**
 
 Run: `node --test test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/apply-profile.test.ts test/runtime-security/docker-access/docker-access.test.ts test/runtime-security/plugin-entrypoint.test.ts`
-Expected: FAIL — type errors / assertion failures: `dockerClientConfiguration` is not a known
-field of `AgentLaunchDockerAccess`, `BuildNonoLaunchCommandInput` lacks the new fields, and
-`DOCKER_CONFIG` differs (or is absent) in the environment expectations.
+Expected: FAIL — assertion failures (`node --test` strips types and does not typecheck): the
+launch access carries no `dockerClientConfigurationDirectory`, the launch vector has no
+`--allow <docker-config>` or `--read-file`, and `DOCKER_CONFIG` differs (or is absent) in the
+environment expectations. `pnpm run typecheck` in Step 4 reports the type-level gaps.
 
 - [ ] **Step 3: Write the minimal implementation**
 
@@ -493,7 +500,7 @@ content with:
 
 ```ts
 import type { BuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
-import type { DockerClientConfiguration } from "./docker-client-configuration.ts";
+import type { DockerClientConfigurationDirectory } from "./docker-client-configuration.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 /**
@@ -511,7 +518,7 @@ export interface AgentLaunchDockerAccess {
    * The agent's Docker client configuration directory for this launch, with the real paths of
    * its linked Docker CLI plugins; `null` when the directory could not be created.
    */
-  readonly dockerClientConfiguration: DockerClientConfiguration | null;
+  readonly dockerClientConfigurationDirectory: DockerClientConfigurationDirectory | null;
 }
 ```
 
@@ -531,7 +538,7 @@ concurrent form:
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
-      const [buildx, dockerClientConfiguration] = await Promise.all([
+      const [buildx, dockerClientConfigurationDirectory] = await Promise.all([
         setupBuildxBuilderDefinition(agentId, {
           logger: deps.logger,
           env,
@@ -550,7 +557,7 @@ concurrent form:
           deadline,
         }),
       ]);
-      return { socketPath: proxy.socketPath, buildx, dockerClientConfiguration };
+      return { socketPath: proxy.socketPath, buildx, dockerClientConfigurationDirectory };
     },
 ```
 
@@ -558,7 +565,7 @@ concurrent form:
 add "and prepares its Docker client configuration directory concurrently with it," and replace
 "A failed buildx builder definition is reported and leaves `buildx` null." with "A failed
 buildx builder definition is reported and leaves `buildx` null; a Docker client configuration
-directory that could not be created leaves `dockerClientConfiguration` null."
+directory that could not be created leaves `dockerClientConfigurationDirectory` null."
 - Update the `createDockerAccess` JSDoc (lines 67-75): replace "Each opening writes the agent's
 buildx builder definition and starts pulling the Docker builder image." with "Each opening
 writes the agent's buildx builder definition, prepares its Docker client configuration
@@ -602,7 +609,7 @@ to the destructuring (lines 103-110) and replace the buildx line (line 130) with
     ...(dockerClientConfigurationDirectory === null
       ? []
       : ["--allow", dockerClientConfigurationDirectory]),
-    ...dockerCliPluginPaths.flatMap((pluginPath) => ["--read-file", pluginPath]),
+    ...dockerCliPluginPaths.flatMap((dockerCliPluginPath) => ["--read-file", dockerCliPluginPath]),
     ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
 ```
 
@@ -612,11 +619,13 @@ to the destructuring (lines 103-110) and replace the buildx line (line 130) with
 
 ```ts
       dockerClientConfigurationDirectory:
-        options.docker?.dockerClientConfiguration?.directory ?? null,
-      dockerCliPluginPaths: options.docker?.dockerClientConfiguration?.pluginPaths ?? [],
+        options.docker?.dockerClientConfigurationDirectory?.path ?? null,
+      dockerCliPluginPaths: options.docker?.dockerClientConfigurationDirectory?.dockerCliPluginPaths ?? [],
 ```
 
-- Replace the `ApplyProfileOptions.docker` JSDoc (lines 18-24) with:
+- Replace the JSDoc comment of the `docker` field of `ApplyProfileOptions` (the `/** … */` block
+  directly above `readonly docker: AgentLaunchDockerAccess | null;`; keep that field declaration)
+  with:
 
 ```ts
   /**
@@ -630,7 +639,8 @@ to the destructuring (lines 103-110) and replace the buildx line (line 130) with
    */
 ```
 
-- In the `applyProfile` JSDoc, replace the Docker sentences (lines 42-47) with:
+- In the `applyProfile` JSDoc, replace the Docker sentences — from "supplied for this agent" to
+  "pass through unchanged." — with:
 
 ```ts
  * supplied for this agent, the launch also gains a connect-only grant for its daemon proxy socket
@@ -643,7 +653,7 @@ to the destructuring (lines 103-110) and replace the buildx line (line 130) with
  * unchanged.
 ```
 
-(Keep the preceding sentences of that paragraph unchanged; only this segment is replaced.)
+(Keep the preceding sentence ("When Docker access is") unchanged; only that segment is replaced.)
 
 - Replace `dockerEnvironmentFor` (lines 132-153) with:
 
@@ -660,10 +670,10 @@ function dockerEnvironmentFor(
     // The sandbox has no writable `$HOME/.docker`, so the Docker CLI's client configuration —
     // including its `cli-plugins/` links — lives in the per-agent Docker client configuration
     // directory the launch already grants read-write. It is set whenever that directory was
-    // prepared, including the legacy-builder fallback below.
-    ...(docker.dockerClientConfiguration === null
+    // prepared, independent of the buildx builder definition below.
+    ...(docker.dockerClientConfigurationDirectory === null
       ? {}
-      : { DOCKER_CONFIG: docker.dockerClientConfiguration.directory }),
+      : { DOCKER_CONFIG: docker.dockerClientConfigurationDirectory.path }),
     // Without a buildx builder definition BuildKit has nowhere to run, so builds stay on the
     // legacy builder the Docker daemon proxy still supports.
     ...(docker.buildx === null
@@ -738,7 +748,7 @@ Expected: PASS (all tests in all four files).
 
 Run: `pnpm run typecheck`
 Expected: succeeds. If it reports remaining `AgentLaunchDockerAccess` literals without
-`dockerClientConfiguration` elsewhere, add `dockerClientConfiguration: null` to those test
+`dockerClientConfigurationDirectory` elsewhere, add `dockerClientConfigurationDirectory: null` to those test
 literals only; do not add production fallbacks.
 
 Run: `pnpm test`

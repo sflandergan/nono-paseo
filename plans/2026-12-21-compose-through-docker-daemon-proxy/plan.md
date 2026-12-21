@@ -13,7 +13,7 @@ system plugin directories), verified by the Docker integration suite.
 per-agent Docker client configuration directory beside `buildx/`, holding `cli-plugins/` symlinks
 to the real paths of exactly the host's `compose` and `buildx` Docker CLI plugins, discovered
 concurrently with the buildx builder definition through host `docker info`; the launch grants it
-read-write, grants each linked real path read-only, and always sets `DOCKER_CONFIG` to it.
+read-write, grants each linked real path read-only, and sets `DOCKER_CONFIG` to it.
 (2) The volume inspect/remove route policies answer a missing volume as not-found (404) so
 Compose can create named volumes. (3) The integration image stops installing plugins in a
 sandbox-readable directory and a new `docker-compose` scenario proves the supported lifecycle.
@@ -32,10 +32,11 @@ Copied from the approved spec (`spec.md`); every task implicitly includes this s
 - Docker client configuration directory: `<PASEO_HOME>/nono-paseo/docker/agents/<agent path key>/docker-config/`,
   beside `buildx/` and the agent's Docker objects file; deleted and recreated at each launch with
   mode `0700`; removed on archive alongside the buildx directory; granted read-write (`--allow`);
-  `DOCKER_CONFIG` always set to it when it was created.
-- `BUILDX_CONFIG` and `BUILDX_BUILDER` keep pointing at `buildx/` and are set only when the
-  buildx builder definition was written; the legacy-builder fallback (`DOCKER_BUILDKIT=0`) still
-  gets `DOCKER_CONFIG`.
+  `DOCKER_CONFIG` set to it whenever it was created.
+- `DOCKER_CONFIG` depends only on the directory having been created, independent of the buildx
+  builder definition. `BUILDX_CONFIG` and `BUILDX_BUILDER` keep pointing at `buildx/` and are set
+  only when the buildx builder definition was written; without it the launch keeps
+  `DOCKER_BUILDKIT=0`.
 - Links: exactly `compose` and `buildx` — `docker-config/cli-plugins/docker-<name>` → the real
   path reported by the host's Docker CLI (resolved with `realpath`); plugins reported with an
   error, missing plugins, and every other plugin are not linked; each linked real path gets one
@@ -76,7 +77,7 @@ with the spec and are committed. No glossary or ADR change is deferred by this p
 | Glossary term | Implementing module(s) | Types / value objects |
 |---|---|---|
 | Docker CLI plugin | `src/runtime-security/docker-access/docker-cli-plugins.ts` (new) | `DockerCliPlugin`, `DockerCliPluginName`, `DOCKER_CLI_PLUGIN_NAMES` (new); `DockerCliPluginPath` (new value object, created only by `dockerCliPluginPath`) |
-| Docker client configuration directory | `src/runtime-security/docker-access/docker-client-configuration.ts` (new) | `DockerClientConfiguration`, `DockerClientConfigurationDirectoryPath` (new value object, created only by `dockerClientConfigurationDirectoryFor`); `DirectoryPath` reused, new role `"Docker client configuration directory"` in `directory-path.ts` |
+| Docker client configuration directory | `src/runtime-security/docker-access/docker-client-configuration.ts` (new) | `DockerClientConfigurationDirectory` (new: the prepared `path` plus the linked `dockerCliPluginPaths`); `DirectoryPath` reused, new role `"Docker client configuration directory"` in `directory-path.ts` |
 | Docker daemon proxy | unchanged (`docker-daemon-proxy/`, `agent-launch-docker-access.ts` gains one field) | `UnixSocketPath` reused |
 | Agent Docker object (volume) | `request-policy/route-policies/volume-route-policies.ts` | `VolumeName` reused |
 | Docker request policy / Docker route policy | `volume-route-policies.ts` `decide` | `Deny`/`deny` reused; `ResolvedDockerObjects.volumeExists` reused |
@@ -101,6 +102,17 @@ Verified against the codebase and the host during planning; implementers do not 
 - **Selected-plugin order:** `compose` then `buildx` (`DOCKER_CLI_PLUGIN_NAMES` order),
   independent of listing order; first reported entry per name wins; identical real paths are
   granted once.
+- **Exported surface (PR #44 review):** `docker-client-configuration.ts` exports only
+  `setupDockerClientConfiguration` (checks the daemon socket, creates the directory, links the
+  Docker CLI plugins, returns `DockerClientConfigurationDirectory | null`),
+  `removeDockerClientConfigurationDirectory`, and the result type. `docker-cli-plugins.ts`
+  exports only what the other module needs: `discoverDockerCliPlugins` and the plugin name, path,
+  and plugin types. Listing parsing is private and tested through `discoverDockerCliPlugins`;
+  profile application turns the returned result into the `--allow` and `--read-file` grants and
+  `DOCKER_CONFIG`.
+- **Sandbox cannot read the integration image's plugin directory:** the nono profile comes from
+  the upstream pack `nolabs-ai/opencode`, which is not in the repository, so Task 04 asserts the
+  precondition inside a sandboxed turn instead of assuming it.
 - **Volume lookup already exists:** `dockerObjectReferencesInPath`
   (`docker-route-path.ts:141`) already adds a path volume name to `references.volumeNames`, and
   `resolveVolumes` (`docker-object-resolution.ts:123`) already answers existence through
@@ -142,9 +154,9 @@ start the rootless Docker builder (see `docs/TESTING.md`); report unavailability
 | # | Task | Objective | Primary files touched | Task-local verification | Link |
 |---|---|---|---|---|---|
 | 01 | Volume inspect/remove not-found | Answer a missing volume as 404 `no such volume: <name>` so Compose can create named volumes | `volume-route-policies.ts`, `volume-route-policies.test.ts` | `node --test …/volume-route-policies.test.ts` | [tasks/01-volume-inspect-remove-not-found.md](tasks/01-volume-inspect-remove-not-found.md) |
-| 02 | Docker client configuration directory | Parse the host plugin listing and prepare the per-agent directory with compose/buildx links | `docker-cli-plugins.ts`, `docker-client-configuration.ts`, `directory-path.ts` (new + 2 tests) | `node --test …/docker-cli-plugins.test.ts …/docker-client-configuration.test.ts` | [tasks/02-docker-client-configuration-directory.md](tasks/02-docker-client-configuration-directory.md) |
+| 02 | Docker client configuration directory | List the host's Docker CLI plugins and prepare the per-agent directory with compose/buildx links | `docker-cli-plugins.ts`, `docker-client-configuration.ts`, `directory-path.ts` (new + 2 tests) | `node --test …/docker-cli-plugins.test.ts …/docker-client-configuration.test.ts` | [tasks/02-docker-client-configuration-directory.md](tasks/02-docker-client-configuration-directory.md) |
 | 03 | Launch wiring | Carry the directory and plugin grants through Docker access, profile application, the nono launch vector, environment, and archive removal | `agent-launch-docker-access.ts`, `docker-access.ts`, `apply-profile.ts`, `nono.ts`, `agent-docker-objects-removal.ts` + 4 test files | `pnpm test` | [tasks/03-launch-wiring-docker-client-configuration.md](tasks/03-launch-wiring-docker-client-configuration.md) |
 | 04 | Integration compose scenario and docs | Move plugins out of sandbox reach in the image, update the environment/link checks, prove the compose lifecycle, document the boundary | `test/integration/Dockerfile`, `scenarios/docker-access.ts`, `scenarios/docker-compose.ts` (new), `profile-application.test.ts`, 3 docs | `pnpm test:integration` after the full gate | [tasks/04-integration-compose-scenario.md](tasks/04-integration-compose-scenario.md) |
 
 Dependencies: 01 is independent. 02 is independent of 01. 03 consumes 02's
-`DockerClientConfiguration`. 04 consumes 01 and 03.
+`DockerClientConfigurationDirectory`. 04 consumes 01 and 03.

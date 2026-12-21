@@ -31,8 +31,8 @@ documented in the Docker access feature map.
   `docker buildx` are "unknown command" inside the sandbox, so the BuildKit path of ADR 0004 is
   unreachable there too. The integration suite passes only because its image installs the plugins
   in `/usr/local/lib/docker/cli-plugins`, a Linux system directory the profile can read.
-- **Host discovery.** `docker info --format '{{range .ClientInfo.Plugins}}…{{.Path}}…{{end}}'`
-  reports each Docker CLI plugin's path exactly as the host CLI resolves it, including
+- **Host discovery.** `docker info --format '{{json .ClientInfo.Plugins}}'` reports each Docker
+  CLI plugin's name, path, and any error exactly as the host CLI resolves it, including
   `cliPluginsExtraDirs` from the host's own configuration (measured ≈0.5 s on a Docker Desktop
   host). nono offers `--read-file <FILE>` for a read-only single-file grant.
 - **Compose endpoints (#40).** Reading the Docker request policy against what compose sends:
@@ -77,16 +77,17 @@ Three changes inside the Docker access area, following the existing structure un
 - The launch deletes and recreates it (mode `0700`), so anything the agent wrote there in an
   earlier opening (for example a sandboxed `docker login`) is discarded. Archiving the agent
   removes it, alongside the buildx directory.
-- The launch grants it read-write (`--allow`) and always sets `DOCKER_CONFIG` to it.
+- The launch grants it read-write (`--allow`) and sets `DOCKER_CONFIG` to it whenever it was
+  created, independent of the buildx builder definition.
 - `BUILDX_CONFIG` and `BUILDX_BUILDER` keep pointing at `buildx/` and are set only when the buildx
-  builder definition was written; the legacy-builder fallback (`DOCKER_BUILDKIT=0`) still gets
-  `DOCKER_CONFIG`.
+  builder definition was written; without it the launch keeps `DOCKER_BUILDKIT=0`.
 
 ### 2. Docker CLI plugin links (#36, #37)
 
-- While preparing the directory, the plugin runs the host's `docker` (found on the Paseo daemon's
-  `PATH`, with the daemon's environment as-is and only `DOCKER_HOST` pinned to the real daemon
-  socket, as `docker buildx create` already does) to list the host CLI's Docker CLI plugins.
+- While preparing the directory, the plugin runs the host's `docker info` (found on the Paseo
+  daemon's `PATH`, with the daemon's environment as-is and only `DOCKER_HOST` pinned to the real
+  daemon socket, as `docker buildx create` already does) to list the host CLI's Docker CLI plugins
+  as JSON (`--format '{{json .ClientInfo.Plugins}}'`).
 - For exactly `compose` and `buildx`, it resolves each reported path to its real path and creates
   the symlink `docker-config/cli-plugins/docker-<name>` → that real path. Plugins reported with an
   error, missing plugins, and every other plugin are not linked.
@@ -140,7 +141,7 @@ No failure refuses a launch (existing rule). Every warning is prefixed `nono-pas
 | Failure | Result |
 |---|---|
 | `docker info` fails or times out; compose/buildx missing or reported with an error | Directory still created, `DOCKER_CONFIG` still set; the affected link(s) are skipped and a warning names them. On Linux the CLI may still find plugins in readable system directories. |
-| Creating the Docker client configuration directory fails | No `DOCKER_CONFIG`, no grant for it, no plugin grants; warning logged; behavior as the legacy fallback today. |
+| Creating the Docker client configuration directory fails | No `DOCKER_CONFIG`, no grant for it, no plugin grants; warning logged; the launch proceeds as it did before this change. |
 | A linked real path disappears between launch and use (e.g. Docker Desktop update) | The sandboxed CLI reports the plugin as unavailable; the next opening relinks. |
 
 ## Domain language
@@ -161,13 +162,15 @@ TDD for behavior changes; test at the lowest layer that observes the behavior.
 
 ### Unit tests (`test/runtime-security/`)
 
-- Parsing the host CLI's plugin listing: selects compose and buildx, ignores other plugins and
-  entries reported with an error, tolerates empty output.
+- Listing the host CLI's Docker CLI plugins (through a fake `docker`): selects compose and buildx,
+  ignores other plugins and entries reported with an error, tolerates empty output, rejects output
+  that is not JSON.
 - Preparing the directory against a fake host plugin directory whose entries are themselves
   symlinks: links point at the real paths; a missing plugin produces no link and a warning; the
-  directory is recreated on every launch and removed on archive.
+  directory is recreated on every launch and removed on archive; a directory that cannot be
+  created yields no Docker client configuration and a warning.
 - Launch arguments and environment: `DOCKER_CONFIG` differs from `BUILDX_CONFIG`; `DOCKER_CONFIG`
-  is present in the legacy-builder fallback; one `--read-file` per linked real path; no
+  is present without a buildx builder definition; one `--read-file` per linked real path; no
   `DOCKER_CONFIG` when the directory could not be created.
 - Volume inspect and remove: own volume allowed; missing volume 404 `no such volume`; another
   owner's existing volume 403.
@@ -177,7 +180,10 @@ TDD for behavior changes; test at the lowest layer that observes the behavior.
 - **Image change:** the integration image installs the Docker CLI plugins only in a host plugin
   directory the sandbox cannot read (the Linux default `/usr/local/libexec/docker/cli-plugins`)
   instead of `/usr/local/lib/docker/cli-plugins`, so sandboxed compose and buildx work only through
-  the links. The existing `docker compose build` and buildx scenarios then prove the links.
+  the links. A sandboxed turn first asserts that the sandbox cannot read that directory, so the
+  scenarios cannot pass without the links; if the sandbox can read it, implementation stops and
+  the choice returns to the user. The existing `docker compose build` and buildx scenarios then
+  prove the links.
 - **`docker-access` scenario:** the environment check expects `DOCKER_CONFIG` to be the Docker
   client configuration directory, distinct from `BUILDX_CONFIG`.
 - **Link integrity:** a sandboxed turn tries to write through `$DOCKER_CONFIG/cli-plugins/docker-compose`
@@ -214,7 +220,7 @@ covers whether nono's `--read-file` grant lets a plugin under `/Applications/Doc
 - Rollback: revert the change. Leftover `docker-config/` directories are then unused and are not
   removed on archive; they hold only links and agent-written client state.
 
-## Risks and open questions
+## Risks
 
 - **Executing a read-only file grant.** Whether nono's `--read-file` permits executing the linked
   binary (Landlock `EXECUTE` on Linux, Seatbelt `process-exec` on macOS) is unverified. The

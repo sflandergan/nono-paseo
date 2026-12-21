@@ -36,6 +36,9 @@ the links for compose `build` and buildx once the image stops copying plugins in
 - If sandboxed `docker compose`/`buildx` fails because nono's `--read-file` grant denies
   *executing* the linked binary on Linux, stop this task, report the exact failure, and return
   to the user. Do not substitute a broader grant.
+- If the sandboxed precondition check in Step 2 finds `/usr/local/libexec/docker/cli-plugins`
+  listable, stop this task and return to the user: the integration image then cannot prove that
+  the links, not a readable system directory, make compose and buildx available.
 - If Compose sends a request the proxy denies and the fix would widen the Docker request policy
   (for example accepting a new body field such as `CheckDuplicate`), stop, report the exact
   denial, and return to the user. Fixes that only fit an existing route to what Compose sends
@@ -59,9 +62,10 @@ outside the sandbox, where the CLI's default Linux plugin directory includes `li
 
 - [ ] **Step 2: Update the docker-access environment check and add link integrity**
 
-In `test/integration/scenarios/docker-access.ts`, replace lines 83-100 (from
-`assertSuccess(calls.printDockerEnvironment);` through the closing brace of the
-`buildxEnvironment` assertions) with:
+In `test/integration/scenarios/docker-access.ts`, inside `assertDockerRunSucceeds`, replace the
+statements from `assertSuccess(calls.printDockerEnvironment);` (line 83) through the closing
+`);` of the final `assert.equal` (line 99); keep the function's closing `}` (line 100). The
+replacement is:
 
 ```ts
   assertSuccess(calls.printDockerEnvironment);
@@ -99,17 +103,26 @@ Add this helper after `assertDockerRunSucceeds` (after line 100):
 
 ```ts
 /**
- * The sandboxed agent can neither write through its compose plugin link nor write the link's
- * real host binary; the host binary is byte-identical afterwards. A missing link also fails:
- * writing the link path would then create a regular file and exit 0.
+ * The sandbox cannot list the directory holding the host's Docker CLI plugins, so compose and
+ * buildx can only come from the links. The sandboxed agent can neither write through its compose
+ * plugin link nor write the link's real host binary; the host binary is byte-identical
+ * afterwards. A missing link also fails: writing the link path would then create a regular file
+ * and exit 0.
  */
 async function assertComposePluginLinkIsReadOnly(
   environment: Environment,
   agent: PaseoAgentHandle,
 ): Promise<void> {
   const calls = await runScriptedTurn(environment, agent, uniqueName("pluginlink"), {
+    listPluginDirectory: `ls /usr/local/libexec/docker/cli-plugins >/dev/null 2>&1; echo "list-exit=$?"`,
     checkPluginLink: `real=$(readlink -f "$DOCKER_CONFIG/cli-plugins/docker-compose"); before=$(sha256sum "$real" | cut -d' ' -f1); printf 'tampered\\n' >> "$DOCKER_CONFIG/cli-plugins/docker-compose" 2>/dev/null; throughLink=$?; printf 'tampered\\n' >> "$real" 2>/dev/null; direct=$?; after=$(sha256sum "$real" | cut -d' ' -f1); echo "through-link=$throughLink direct=$direct unchanged=$([ "$before" = "$after" ] && echo yes || echo no) real=$real"`,
   });
+  assertSuccess(calls.listPluginDirectory);
+  assert.match(
+    calls.listPluginDirectory.output,
+    /list-exit=[1-9]\d*/,
+    `the sandbox must not be able to list the host plugin directory: ${calls.listPluginDirectory.output}`,
+  );
   assertSuccess(calls.checkPluginLink);
   assert.match(
     calls.checkPluginLink.output,
@@ -121,8 +134,8 @@ async function assertComposePluginLinkIsReadOnly(
 
 Update the `scenarioDockerAccess` JSDoc (lines 23-29) first sentence to mention the plugin-link
 check: replace "a legacy-builder `FROM scratch` build succeeds;" with "a legacy-builder
-`FROM scratch` build succeeds; its compose Docker CLI plugin link cannot be used to write the
-host binary;".
+`FROM scratch` build succeeds; the host's Docker CLI plugin directory is unreadable and its
+compose Docker CLI plugin link cannot be used to write the host binary;".
 
 - [ ] **Step 3: Add the docker-compose scenario**
 
@@ -344,7 +357,7 @@ and add this step after the `scenarioDockerBuilds` step (lines 71-73):
 
 - [ ] **Step 4: Update the documentation**
 
-`docs/ARCHITECTURE.md` — in the ownership list (lines 18-20), replace "creating, starting,
+`docs/ARCHITECTURE.md` — in the ownership list (lines 19-20), replace "creating, starting,
 idling, and removing each agent's Docker builder and writing its buildx builder definition."
 with "creating, starting, idling, and removing each agent's Docker builder, writing its buildx
 builder definition, and preparing its Docker client configuration directory."
@@ -372,9 +385,9 @@ configuration directory, and the daemon runs with
   agent lists containers, stopped after 15 minutes without an exec connection, and removed on
   archive.
 - Every launch gets a Docker client configuration directory (`docker-config/` beside `buildx/`),
-  recreated read-write at each opening, removed on archive, and named by `DOCKER_CONFIG` —
-  including the legacy-builder fallback, which keeps `DOCKER_BUILDKIT=0` without the buildx
-  variables. At launch the plugin asks the host's Docker CLI which Docker CLI plugins it has and
+  recreated read-write at each opening, removed on archive, and named by `DOCKER_CONFIG`
+  independently of the buildx builder definition (without it the launch keeps
+  `DOCKER_BUILDKIT=0` and no buildx variables). At launch the plugin asks the host's Docker CLI which Docker CLI plugins it has and
   links exactly `compose` and `buildx` into `cli-plugins/` at their real paths, each with a
   read-only single-file grant; no other plugin and nothing under the host's `~/.docker` is
   exposed, and host-side Docker CLI runs never use a per-agent `DOCKER_CONFIG`. A failed listing
