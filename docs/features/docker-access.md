@@ -23,7 +23,8 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
   directory because the sandbox has no writable `~/.docker`, so host `~/.docker/config.json`
   registry credentials and plugin locations are unavailable inside the sandbox. The daemon's own
   BuildKit (`/grpc`, `/session`) stays refused. The Docker builder is created and started when
-  buildx inspects it, stopped after 15 minutes without an exec connection, and removed on archive.
+  buildx inspects it or when the agent lists containers, stopped after 15 minutes without an
+  exec connection, and removed on archive.
 - When no usable daemon socket exists the launch proceeds without Docker access.
 
 Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
@@ -49,8 +50,9 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 - `src/runtime-security/docker-access/docker-builder/` — the Docker builder: its name and pinned
   image, container configuration and daemon calls, provisioning it, the idle watchdog, the
   plugin-wide `DockerBuilders`, and the per-agent buildx builder definition written at launch.
-- `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-inspect.ts` —
-  the proxy step that provisions the Docker builder when buildx inspects it.
+- `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` —
+  the proxy step that provisions the Docker builder when buildx inspects it or the agent lists
+  containers.
 
 ## Non-obvious Decisions
 
@@ -65,13 +67,17 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   options, and agents still cannot request them. The legacy `POST /build` route is unchanged.
   There is no per-project enablement
   switch (#19).
+- [ADR 0006](../adr/0006-provision-docker-builder-on-container-list.md) — provision the Docker
+  builder on the first container list as well as the first inspect, so `docker ps` shows it (and
+  reduced listing rows carry `Created`).
 - A failed `docker buildx create` at launch is logged and the launch keeps `DOCKER_BUILDKIT=0`
   without the buildx grant, so builds fall back to the legacy builder.
-- Provisioning happens on the container inspect that buildx always makes before it connects; a
-  failure answers that inspect with a 500 starting
+- Provisioning happens on the container inspect that buildx always makes before it connects and
+  on a container list (`docker ps`): a failure on the inspect answers it with a 500 starting
   `nono-paseo: could not prepare the agent's Docker builder:` (visible on a direct inspect and in
   the plugin log), while buildx itself retries the failed inspect and then fails with a deadline
-  error.
+  error; a failure on a list is only logged with the same message, and the list still shows the
+  daemon's containers without the Docker builder until a later provision succeeds.
 - The Docker builder's idle time is 15 minutes; `NONO_PASEO_DOCKER_BUILDER_IDLE_MS` can override it.
   Clean Paseo shutdown does not stop Docker builders; at the next plugin start the idle watchdog of
   each running one of a live agent is started.

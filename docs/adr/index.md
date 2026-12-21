@@ -9,3 +9,4 @@ Architecture decisions are recorded as ADRs under `docs/adr/`.
 | 0003 | Mediate Docker access through a per-agent filtering proxy | Accepted | [0003-docker-access-through-filtering-proxy.md](0003-docker-access-through-filtering-proxy.md) |
 | 0004 | Support BuildKit through per-agent rootless Docker builders | Accepted | [0004-buildkit-through-per-agent-docker-builders.md](0004-buildkit-through-per-agent-docker-builders.md) |
 | 0005 | Grant read-only access to the host's GitHub CLI configuration | Accepted | [0005-read-only-github-cli-configuration.md](0005-read-only-github-cli-configuration.md) |
+| 0006 | Provision the Docker builder on the first container list as well as the first inspect | Accepted | [0006-provision-docker-builder-on-container-list.md](0006-provision-docker-builder-on-container-list.md) |
