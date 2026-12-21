@@ -1,0 +1,150 @@
+# Docker Compose through the Docker daemon proxy Implementation Plan
+
+> **For implementation agents:** Execute this plan task-by-task from the files under `tasks/`.
+
+**Goal:** A sandboxed agent of a supported provider can run `docker compose up -d --wait`, `ps`,
+`port`, `logs`, `build`, and `down --volumes --remove-orphans` for a compose project built only
+from its own Agent Docker objects, on any host where the host's Docker CLI finds the compose and
+buildx Docker CLI plugins (Docker Desktop on macOS, Homebrew with `cliPluginsExtraDirs`, Linux
+system plugin directories), verified by the Docker integration suite.
+
+**Architecture:** Three changes inside the existing Docker access area
+(`src/runtime-security/docker-access/`); no new bounded context. (1) Each launch prepares a
+per-agent Docker client configuration directory beside `buildx/`, holding `cli-plugins/` symlinks
+to the real paths of exactly the host's `compose` and `buildx` Docker CLI plugins, discovered
+concurrently with the buildx builder definition through host `docker info`; the launch grants it
+read-write, grants each linked real path read-only, and always sets `DOCKER_CONFIG` to it.
+(2) The volume inspect/remove route policies answer a missing volume as not-found (404) so
+Compose can create named volumes. (3) The integration image stops installing plugins in a
+sandbox-readable directory and a new `docker-compose` scenario proves the supported lifecycle.
+
+**Tech Stack:** TypeScript (ESM, Node.js built-in test runner with type stripping), Paseo plugin
+SDK (`@getpaseo/plugin/server`), nono 0.83 launch arguments (`--allow`, `--read-file`,
+`--allow-unix-socket`), Docker CLI 29 (`docker info`, compose and buildx Docker CLI plugins).
+
+## Global Constraints
+
+Copied from the approved spec (`spec.md`); every task implicitly includes this section.
+
+- Supported compose lifecycle: `docker compose up -d --wait`, `ps`, `port`, `logs`, `build`, and
+  `down --volumes --remove-orphans`, for a compose project built only from the agent's own
+  Agent Docker objects.
+- Docker client configuration directory: `<PASEO_HOME>/nono-paseo/docker/agents/<agent path key>/docker-config/`,
+  beside `buildx/` and the agent's Docker objects file; deleted and recreated at each launch with
+  mode `0700`; removed on archive alongside the buildx directory; granted read-write (`--allow`);
+  `DOCKER_CONFIG` always set to it when it was created.
+- `BUILDX_CONFIG` and `BUILDX_BUILDER` keep pointing at `buildx/` and are set only when the
+  buildx builder definition was written; the legacy-builder fallback (`DOCKER_BUILDKIT=0`) still
+  gets `DOCKER_CONFIG`.
+- Links: exactly `compose` and `buildx` — `docker-config/cli-plugins/docker-<name>` → the real
+  path reported by the host's Docker CLI (resolved with `realpath`); plugins reported with an
+  error, missing plugins, and every other plugin are not linked; each linked real path gets one
+  read-only `--read-file` grant.
+- Invariant: host-side code never runs the Docker CLI with a per-agent `DOCKER_CONFIG`; host-side
+  `docker info` and `docker buildx create` use the host's own configuration (daemon environment
+  as-is, only `DOCKER_HOST` pinned to the real daemon socket).
+- Discovery runs concurrently with writing the buildx builder definition, within the existing
+  hook deadline.
+- Volume answers: the agent's volume → allow; no volume of that name exists → deny not-found
+  (404) `no such volume: <name>`; the volume exists but is not the agent's → deny forbidden (403)
+  `volume "<name>" does not belong to this agent` (unchanged).
+- No failure refuses a launch. Every warning is prefixed `nono-paseo:`.
+- Non-goals: no host bind mounts of any kind, including compose file-backed `secrets:`/`configs:`
+  (#24); no Docker CLI plugins other than compose and buildx; no read access under the host's
+  `~/.docker`; no widening of the Docker request policy beyond fitting an existing route to what
+  compose actually sends — any widening found during implementation (for example a new accepted
+  body field such as `CheckDuplicate`) is brought back to the user before it is added; no TCP
+  `DOCKER_HOST` (#23); no per-project Docker access configuration (#19).
+- If the read-only single-file grant cannot execute the linked binary (Landlock `EXECUTE` on
+  Linux, Seatbelt `process-exec` on macOS), implementation stops and the grant choice returns to
+  the user; no broader grant is substituted silently.
+- No state migration: existing agents get `docker-config/` at their next opening; `buildx/` and
+  the Agent Docker objects file are unchanged; archive removes both directories.
+- Rollback: revert the change. Leftover `docker-config/` directories are then unused and are not
+  removed on archive; they hold only links and agent-written client state.
+- UI design: the spec declares `ui-design: not-required` (runtime/plugin change, no presentation
+  surface); this plan follows the standard path with no UI-design artifacts.
+- Gate (from `docs/TESTING.md`): `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`,
+  `pnpm build`, `pnpm test:integration`. A gate passes only when its commands run and pass; an
+  unavailable command is reported with the exact command and exit code, never silently skipped.
+
+## Domain model
+
+One glossary term per row (`docs/contexts/runtime-security/CONTEXT.md`); new terms were added
+with the spec and are committed. No glossary or ADR change is deferred by this plan.
+
+| Glossary term | Implementing module(s) | Types / value objects |
+|---|---|---|
+| Docker CLI plugin | `src/runtime-security/docker-access/docker-cli-plugins.ts` (new) | `DockerCliPlugin`, `DockerCliPluginName`, `DOCKER_CLI_PLUGIN_NAMES` (new); `DockerCliPluginPath` (new value object, created only by `dockerCliPluginPath`) |
+| Docker client configuration directory | `src/runtime-security/docker-access/docker-client-configuration.ts` (new) | `DockerClientConfiguration`, `DockerClientConfigurationDirectoryPath` (new value object, created only by `dockerClientConfigurationDirectoryFor`); `DirectoryPath` reused, new role `"Docker client configuration directory"` in `directory-path.ts` |
+| Docker daemon proxy | unchanged (`docker-daemon-proxy/`, `agent-launch-docker-access.ts` gains one field) | `UnixSocketPath` reused |
+| Agent Docker object (volume) | `request-policy/route-policies/volume-route-policies.ts` | `VolumeName` reused |
+| Docker request policy / Docker route policy | `volume-route-policies.ts` `decide` | `Deny`/`deny` reused; `ResolvedDockerObjects.volumeExists` reused |
+
+Value-object rule (`docs/CODING_GUIDELINES.md`): exported signatures never pass a validated path
+as a plain `string`; `DockerCliPluginPath` follows the `UnixSocketPath`/`VolumeName` pattern
+(branded type, single validating constructor at the boundary that owns the input).
+
+## Resolved decisions (no open questions)
+
+Verified against the codebase and the host during planning; implementers do not re-decide these.
+
+- **Plugin listing format:** `docker info --format '{{json .ClientInfo.Plugins}}'`. Verified on
+  the planning host (Docker 29.10.2): stdout is a JSON array of objects with `Name` and absolute
+  `Path`; an errored plugin carries a non-empty `Err`. JSON keeps paths with spaces and error
+  text unambiguous, unlike a range template. The spec's architecture requires listing the host
+  CLI's plugins and ignoring errored entries; it does not mandate the range template it cites as
+  measurement evidence.
+- **`docker info` timeout:** 15,000 ms, capped by the remaining hook deadline — the same constant
+  pattern as `BUILDX_CREATE_TIMEOUT_MS` in `buildx-builder-definition.ts` (measured host listing
+  is ≈0.5 s; the deadline cap is the real bound).
+- **Selected-plugin order:** `compose` then `buildx` (`DOCKER_CLI_PLUGIN_NAMES` order),
+  independent of listing order; first reported entry per name wins; identical real paths are
+  granted once.
+- **Volume lookup already exists:** `dockerObjectReferencesInPath`
+  (`docker-route-path.ts:141`) already adds a path volume name to `references.volumeNames`, and
+  `resolveVolumes` (`docker-object-resolution.ts:123`) already answers existence through
+  `ResolvedDockerObjects.volumeExists`. Task 01 changes only the route policy's `decide` step;
+  no route-path or resolver change is needed.
+- **Manual macOS acceptance** (spec: not covered by CI) is a conditional step in Task 04: run it
+  on a Docker Desktop host when available and report the outcome; never claim it passed unrun.
+- **Stop conditions** (spec Risks): if `--read-file` execution is denied on Linux (integration)
+  or macOS (manual), or if Compose sends a request whose fix would widen the policy, stop that
+  task, report the exact denial, and return to the user. Fitting an existing route is in scope.
+
+## Docs used
+
+- Approved spec: `plans/2026-12-21-compose-through-docker-daemon-proxy/spec.md`
+- Role and repo rules: `docs/agents/planner.md`, `docs/CODING_GUIDELINES.md`, `docs/LOGGING.md`
+  (file is a stub heading only), `docs/TESTING.md`, `AGENTS.md`
+- Architecture and capability maps: `docs/ARCHITECTURE.md`, `docs/features/index.md`,
+  `docs/features/docker-access.md`, `docs/features/profile-application.md`
+- Domain language: `CONTEXT-MAP.md`, `docs/contexts/README.md`,
+  `docs/contexts/runtime-security/CONTEXT.md`
+- Decisions: `docs/adr/index.md`, `docs/adr/0007-docker-cli-plugins-through-per-agent-client-configuration.md`
+  (plus 0003/0004 as cited by the spec)
+- Not loaded: `docs/CI.md` (no `.github/` workflow change), `docs/agents/agent-workflow-extension.md`
+  (no workflow/agent/skill adaptation)
+
+## Verification baseline
+
+| When | Commands |
+|---|---|
+| Every task | focused `node --test <file>` per the task steps, then `pnpm run format` and `pnpm run typecheck` |
+| Tasks 01–03 | `pnpm test` (full unit suite) |
+| Task 04 (final gate, in order) | `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`, `pnpm test:integration` |
+
+`pnpm test:integration` runs the built `dist/`, so build first. It needs a Docker host able to
+start the rootless Docker builder (see `docs/TESTING.md`); report unavailability exactly.
+
+## Task overview
+
+| # | Task | Objective | Primary files touched | Task-local verification | Link |
+|---|---|---|---|---|---|
+| 01 | Volume inspect/remove not-found | Answer a missing volume as 404 `no such volume: <name>` so Compose can create named volumes | `volume-route-policies.ts`, `volume-route-policies.test.ts` | `node --test …/volume-route-policies.test.ts` | [tasks/01-volume-inspect-remove-not-found.md](tasks/01-volume-inspect-remove-not-found.md) |
+| 02 | Docker client configuration directory | Parse the host plugin listing and prepare the per-agent directory with compose/buildx links | `docker-cli-plugins.ts`, `docker-client-configuration.ts`, `directory-path.ts` (new + 2 tests) | `node --test …/docker-cli-plugins.test.ts …/docker-client-configuration.test.ts` | [tasks/02-docker-client-configuration-directory.md](tasks/02-docker-client-configuration-directory.md) |
+| 03 | Launch wiring | Carry the directory and plugin grants through Docker access, profile application, the nono launch vector, environment, and archive removal | `agent-launch-docker-access.ts`, `docker-access.ts`, `apply-profile.ts`, `nono.ts`, `agent-docker-objects-removal.ts` + 4 test files | `pnpm test` | [tasks/03-launch-wiring-docker-client-configuration.md](tasks/03-launch-wiring-docker-client-configuration.md) |
+| 04 | Integration compose scenario and docs | Move plugins out of sandbox reach in the image, update the environment/link checks, prove the compose lifecycle, document the boundary | `test/integration/Dockerfile`, `scenarios/docker-access.ts`, `scenarios/docker-compose.ts` (new), `profile-application.test.ts`, 3 docs | `pnpm test:integration` after the full gate | [tasks/04-integration-compose-scenario.md](tasks/04-integration-compose-scenario.md) |
+
+Dependencies: 01 is independent. 02 is independent of 01. 03 consumes 02's
+`DockerClientConfiguration`. 04 consumes 01 and 03.
