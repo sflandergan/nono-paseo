@@ -44,14 +44,14 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 - Each opening of an agent with Docker access gets a Docker client configuration directory
   (`docker-config/` beside `buildx/`), recreated read-write and named by `DOCKER_CONFIG`
   independently of the buildx builder definition.
-- The host Docker CLI's compose and buildx plugins are linked at their real files with read-only
-  file grants; no other plugin and nothing under the host's `~/.docker` is exposed, and host-side
-  Docker CLI runs never use a per-agent `DOCKER_CONFIG`. A plugin that cannot be linked is logged
-  with its cause (not reported, reported by the host CLI with its own error, reported without a
-  path, or unresolvable) and never refuses the launch; a failed listing logs a warning and leaves
-  no links.
-- Each opening saves the agent's file first, and archive removes the directory, keeping the agent's
-  file when removal fails so the next plugin start retries.
+- The host Docker CLI's compose and buildx Docker CLI plugins are linked at their real files with
+  read-only file grants; no other Docker CLI plugin and nothing under the host's `~/.docker` is
+  exposed, and host-side Docker CLI runs never use a per-agent `DOCKER_CONFIG`. A Docker CLI plugin
+  that cannot be linked is logged with its cause (not reported, reported by the host CLI with its
+  own error, reported without a path, or unresolvable) and never refuses the launch; a failed
+  listing logs a warning and leaves no links.
+- Each opening saves the agent's Docker objects file first, and archive removes the directory,
+  keeping that file when removal fails so the next plugin start retries.
 
 ## Main Packages and Entry Points
 
@@ -60,6 +60,9 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   daemon proxy listener.
 - `src/runtime-security/docker-access/docker-access.ts` — the Docker access lifecycle: opens an
   agent's Docker daemon proxy on launch and removes its Docker objects on archive.
+- `src/runtime-security/docker-access/agent-launch-docker-access.ts` — what Docker access gives
+  one launch: the proxy socket, the buildx builder definition, and the Docker client configuration
+  directory with its linked Docker CLI plugin files.
 - `src/runtime-security/docker-access/docker-daemon-proxy/` — the per-agent Docker daemon proxy and
   its request and upgrade relays.
 - `src/runtime-security/docker-access/request-policy/` — the default-deny Docker request policy and

@@ -68,7 +68,7 @@ directory:
 
 ```text
 <nono> run --silent --profile nolabs-ai/opencode
-  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_COMMON_DIRECTORY] [--read GITHUB_CLI_CONFIGURATION_DIRECTORY] [--allow BUILDX_DIRECTORY] [--allow-unix-socket DOCKER_PROXY_SOCKET] --
+  --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_COMMON_DIRECTORY] [--read GITHUB_CLI_CONFIGURATION_DIRECTORY] [--allow DOCKER_CLIENT_CONFIGURATION_DIRECTORY] [--read-file DOCKER_CLI_PLUGIN_FILE] [--allow BUILDX_DIRECTORY] [--allow-unix-socket DOCKER_DAEMON_PROXY_SOCKET] --
 ```
 
 Effective filesystem access is the union of:
@@ -87,8 +87,10 @@ Effective filesystem access is the union of:
   directory without a `commondir` file gains the single read-only `GIT_DIRECTORY` grant; a
   directory already inside `ROOT` gains none.
 - When Docker access is available for the agent (see below), a connect-only grant for that agent's
-  Docker daemon proxy socket. Without a usable daemon socket the prefix is exactly as shown without
-  the bracketed grant.
+  Docker daemon proxy socket, read-write access to its Docker client configuration directory and,
+  when the buildx builder definition was written, its buildx directory, and read-only access to
+  each linked Docker CLI plugin file. Without a usable daemon socket the prefix is exactly as shown
+  without the bracketed grants.
 
 The launch grants are additive: they never remove write access already granted by the
 workspace, `/tmp`, or the pack. The `--read` grants add no write access, so write denial inside
@@ -165,18 +167,22 @@ process environment remain readable by the sandboxed server.
 Openings of supported providers always have Docker access through a per-agent Docker daemon proxy
 that runs inside the Paseo daemon process. The sandboxed agent never receives the real daemon
 socket: it gets a connect-only grant for the proxy socket under `<PASEO_HOME>/nono-paseo/docker/`,
-plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, a read-write grant
-for the agent's buildx directory, and `DOCKER_CONFIG` / `BUILDX_CONFIG` /
-`BUILDX_BUILDER=nono-paseo` (`DOCKER_CONFIG` is the buildx directory because the sandbox has no
-writable `~/.docker`, so host `~/.docker/config.json` registry credentials and plugin locations are
-unavailable inside the sandbox; without the buildx pieces, `DOCKER_BUILDKIT=0` keeps builds on the
-legacy builder).
+plus `DOCKER_HOST=unix://<proxy socket>`, `TESTCONTAINERS_RYUK_DISABLED=true`, and a read-write
+grant for the agent's Docker client configuration directory, named by `DOCKER_CONFIG`, holding
+links to the host's compose and buildx Docker CLI plugins at their real files with a read-only grant
+for each linked file. When the buildx builder definition was written, the launch also grants the
+buildx directory read-write and sets `BUILDX_CONFIG` and `BUILDX_BUILDER=nono-paseo`; without it,
+`DOCKER_BUILDKIT=0` keeps builds on the legacy builder. The host's `~/.docker/config.json` registry
+credentials remain unavailable inside the sandbox: the sandbox has no writable `~/.docker`, and
+nothing under the host's `~/.docker` is granted.
 The Docker daemon proxy is default-deny and checks every request body, so Docker cannot widen the
 file access nono enforces:
 
 - Works: image pull/list/inspect/tag/remove/load/save, `docker buildx build --load`, `docker build`,
   and `docker compose build` through the agent's Docker builder (including `# syntax=` Dockerfiles;
-  needs the `docker buildx` plugin on the host and in the sandbox), the legacy `POST /build` route
+  the host's compose and buildx Docker CLI plugins are linked into the sandbox), a Compose project
+  lifecycle (`up -d --wait`, `ps`, `port`, `logs`, and `down --volumes --remove-orphans`) for
+  projects built only from the agent's Docker objects, the legacy `POST /build` route
   with a client-sent context, creating and operating containers the agent itself created,
   `docker exec` into those containers, copying files into and out of the agent's containers
   (`docker cp`), and networks and named volumes the agent created. Anonymous volumes become
