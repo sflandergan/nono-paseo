@@ -59,5 +59,6 @@ This adds a provisioning trigger to the per-agent Docker builder introduced by A
 - Reduced listing rows disclose other containers' creation timestamps. Their `Status`
   already discloses relative age and `Names`/`Image`/`Ports` are already visible, so this
   adds no new category of information.
-- Rollback is reverting the relay list trigger and the `Created` field. Builders already
-  created are ordinary Agent Docker objects and are removed on archive as today.
+- Rollback is reverting the container-list branch of the provisioning step and the `Created`
+  field. Builders already created are ordinary Agent Docker objects and are removed on archive as
+  today.

@@ -11,7 +11,7 @@ import {
   textUntil,
 } from "./proxy-test-support.ts";
 
-/** The Docker daemon proxy's handling of an agent's Docker builder: provisioning on inspect and exec activity. */
+/** The Docker daemon proxy's handling of an agent's Docker builder: provisioning on inspect and container list, and exec activity. */
 
 function creations(daemon: { readonly received: readonly { method: string; path: string }[] }) {
   return daemon.received.filter(
