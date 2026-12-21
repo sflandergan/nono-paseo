@@ -4,11 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
-import { dockerCliPluginPath } from "../../../src/runtime-security/docker-access/docker-cli-plugins.ts";
 import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import { resolveFilePath } from "../../../src/runtime-security/profile-application/file-path.ts";
 import { noGitHubCliConfiguration, withPluginEnvironment } from "./plugin-environment.ts";
 
 /** Applies the nono OpenCode profile to opening requests with scope, git, and Docker grants. */
@@ -638,8 +638,12 @@ test("a Docker client configuration is granted read-write and its plugins read-o
       configurationPath,
       "Docker client configuration directory",
     );
-    const composePluginPath = join(fixture.root, "docker-compose");
-    const buildxPluginPath = join(fixture.root, "docker-buildx");
+    const composePluginFile = join(fixture.root, "docker-compose");
+    const buildxPluginFile = join(fixture.root, "docker-buildx");
+    await writeFile(composePluginFile, "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(buildxPluginFile, "#!/bin/sh\n", { mode: 0o755 });
+    const composePluginPath = await resolveFilePath(composePluginFile, "Docker CLI plugin");
+    const buildxPluginPath = await resolveFilePath(buildxPluginFile, "Docker CLI plugin");
     const socketPath = unixSocketPath(
       join("/tmp", "nono-paseo", "agent.sock"),
       "Docker daemon proxy socket",
@@ -655,10 +659,7 @@ test("a Docker client configuration is granted read-write and its plugins read-o
             buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
             dockerClientConfigurationDirectory: {
               path: dockerClientConfigurationDirectory,
-              dockerCliPluginPaths: [
-                dockerCliPluginPath(composePluginPath),
-                dockerCliPluginPath(buildxPluginPath),
-              ],
+              dockerCliPluginFiles: [composePluginPath, buildxPluginPath],
             },
           },
           deadline: hookDeadlineFrom(),
@@ -708,7 +709,7 @@ test("a Docker client configuration directory sets DOCKER_CONFIG", async () => {
             buildx: null,
             dockerClientConfigurationDirectory: {
               path: dockerClientConfigurationDirectory,
-              dockerCliPluginPaths: [],
+              dockerCliPluginFiles: [],
             },
           },
           deadline: hookDeadlineFrom(),

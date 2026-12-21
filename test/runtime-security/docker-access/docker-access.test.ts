@@ -391,7 +391,7 @@ test("opening an agent prepares its Docker client configuration directory with t
   assert.equal(launchAccess?.dockerClientConfigurationDirectory?.path, directory);
   const realCompose = await realpath(join(fixture.binDirectory, "docker-compose"));
   const realBuildx = await realpath(join(fixture.binDirectory, "docker-buildx"));
-  assert.deepEqual(launchAccess?.dockerClientConfigurationDirectory?.dockerCliPluginPaths, [
+  assert.deepEqual(launchAccess?.dockerClientConfigurationDirectory?.dockerCliPluginFiles, [
     realCompose,
     realBuildx,
   ]);

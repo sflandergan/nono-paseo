@@ -12,11 +12,11 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { dockerCliPluginPath } from "../../../src/runtime-security/docker-access/docker-cli-plugins.ts";
 import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import { resolveFilePath } from "../../../src/runtime-security/profile-application/file-path.ts";
 import type { GitDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
@@ -135,7 +135,7 @@ function launchWithGitDirectories(
       dockerProxySocketPath: null,
       buildxDirectory: null,
       dockerClientConfigurationDirectory: null,
-      dockerCliPluginPaths: [],
+      dockerCliPluginFiles: [],
     }),
   );
 }
@@ -318,7 +318,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -343,7 +343,7 @@ test("checking the official OpenCode profile runs nono profile show", async () =
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -373,7 +373,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
     const executable = await realpath(fixture.executable);
@@ -398,6 +398,14 @@ test("a Docker client configuration directory gains a read-write grant and each 
       configurationDirectory,
       "Docker client configuration directory",
     );
+    const composeFile = join(fixture.root, "docker-compose");
+    const buildxFile = join(fixture.root, "docker-buildx");
+    await writeFile(composeFile, "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(buildxFile, "#!/bin/sh\n", { mode: 0o755 });
+    const dockerCliPluginFiles = [
+      await resolveFilePath(composeFile, "Docker CLI plugin"),
+      await resolveFilePath(buildxFile, "Docker CLI plugin"),
+    ];
 
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
@@ -408,10 +416,7 @@ test("a Docker client configuration directory gains a read-write grant and each 
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory,
-        dockerCliPluginPaths: [
-          dockerCliPluginPath("/usr/local/libexec/docker/cli-plugins/docker-compose"),
-          dockerCliPluginPath("/usr/local/libexec/docker/cli-plugins/docker-buildx"),
-        ],
+        dockerCliPluginFiles,
       }),
     );
 
@@ -421,10 +426,7 @@ test("a Docker client configuration directory gains a read-write grant and each 
       fixture.openCodeRuntimeDirectory,
       dockerClientConfigurationDirectory,
     ]);
-    assert.deepEqual(grantedFiles(launch), [
-      "/usr/local/libexec/docker/cli-plugins/docker-compose",
-      "/usr/local/libexec/docker/cli-plugins/docker-buildx",
-    ]);
+    assert.deepEqual(grantedFiles(launch), dockerCliPluginFiles);
   } finally {
     await fixture.cleanup();
   }
@@ -541,7 +543,7 @@ test("a workspace without git directories keeps the launch vector unchanged", as
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -583,7 +585,7 @@ test("a launch with a GitHub CLI configuration directory grants read access to i
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -621,7 +623,7 @@ test("a GitHub CLI configuration directory inside the workspace launches without
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -653,7 +655,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ),
       (error: unknown) => {
@@ -686,7 +688,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ),
       (error: unknown) => {
@@ -716,7 +718,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ),
       (error: unknown) => {
@@ -748,7 +750,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ),
       (error: unknown) => {
@@ -780,7 +782,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         },
         { signal: controller.signal },
       ),
@@ -811,7 +813,7 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -847,7 +849,7 @@ test("an installed official pack is not pulled", async () => {
         dockerProxySocketPath: null,
         buildxDirectory: null,
         dockerClientConfigurationDirectory: null,
-        dockerCliPluginPaths: [],
+        dockerCliPluginFiles: [],
       }),
     );
 
@@ -874,7 +876,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ),
       (error: unknown) => {
@@ -909,7 +911,7 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
         buildNonoLaunchCommand({
           scope,
@@ -919,7 +921,7 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ]),
     );
@@ -947,7 +949,7 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         },
         { signal: controller.signal },
       ),
@@ -982,7 +984,7 @@ test("an installed but unusable profile is not pulled", async () => {
           dockerProxySocketPath: null,
           buildxDirectory: null,
           dockerClientConfigurationDirectory: null,
-          dockerCliPluginPaths: [],
+          dockerCliPluginFiles: [],
         }),
       ),
       /unusable description/i,
@@ -1008,7 +1010,7 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
     dockerProxySocketPath: null,
     buildxDirectory: null,
     dockerClientConfigurationDirectory: null,
-    dockerCliPluginPaths: [],
+    dockerCliPluginFiles: [],
   });
 }
 
@@ -1022,7 +1024,7 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     dockerProxySocketPath: null,
     buildxDirectory: null,
     dockerClientConfigurationDirectory: null,
-    dockerCliPluginPaths: [],
+    dockerCliPluginFiles: [],
   });
 }
 
@@ -1039,7 +1041,7 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
     dockerProxySocketPath: null,
     buildxDirectory: null,
     dockerClientConfigurationDirectory: null,
-    dockerCliPluginPaths: [],
+    dockerCliPluginFiles: [],
   });
 }
 
@@ -1053,6 +1055,6 @@ function assertUncheckedGitHubCliConfigurationStringIsRejected(directory: string
     dockerProxySocketPath: null,
     buildxDirectory: null,
     dockerClientConfigurationDirectory: null,
-    dockerCliPluginPaths: [],
+    dockerCliPluginFiles: [],
   });
 }

@@ -1,24 +1,13 @@
 import { execFile } from "node:child_process";
-import { isAbsolute } from "node:path";
+import { describeError } from "../error-description.ts";
+import { type FilePath, resolveFilePath } from "../profile-application/file-path.ts";
 import { isJsonObject } from "./strict-json.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 /**
- * The host Docker CLI's Docker CLI plugins: listing them through `docker info`, selecting the
- * compose and buildx plugins, and validating their paths.
+ * The host Docker CLI's Docker CLI plugins: listing them through `docker info` and reporting for
+ * each one its resolved file or why it is unusable.
  */
-
-declare const dockerCliPluginPathBrand: unique symbol;
-
-/**
- * A Docker CLI plugin binary path as the host Docker CLI reported it.
- *
- * Only `dockerCliPluginPath` creates this value, from a host plugin listing or a resolved real
- * path.
- */
-export type DockerCliPluginPath = string & {
-  readonly [dockerCliPluginPathBrand]: "DockerCliPluginPath";
-};
 
 /** The Docker CLI plugins a launch exposes inside the sandbox, by the name the Docker CLI calls them. */
 export const DOCKER_CLI_PLUGIN_NAMES = ["compose", "buildx"] as const;
@@ -26,12 +15,10 @@ export const DOCKER_CLI_PLUGIN_NAMES = ["compose", "buildx"] as const;
 /** One of the Docker CLI plugins a launch exposes inside the sandbox. */
 export type DockerCliPluginName = (typeof DOCKER_CLI_PLUGIN_NAMES)[number];
 
-/** A selected host Docker CLI plugin: its Docker CLI name and its reported path. */
-export interface DockerCliPlugin {
-  readonly name: DockerCliPluginName;
-  /** The path the host Docker CLI reported; preparation resolves it to its real path before linking. */
-  readonly path: DockerCliPluginPath;
-}
+/** What discovery found for one Docker CLI plugin. */
+export type DockerCliPluginDiscovery =
+  | { readonly name: DockerCliPluginName; readonly file: FilePath }
+  | { readonly name: DockerCliPluginName; readonly unusableBecause: string };
 
 /** What listing the host's Docker CLI plugins needs. */
 interface DockerCliPluginDiscoveryRequest {
@@ -45,16 +32,17 @@ interface DockerCliPluginDiscoveryRequest {
   readonly deadline: number;
 }
 
+/** One host Docker CLI plugin listing entry: its name, reported path, and reported error. */
+interface ReportedDockerCliPlugin {
+  readonly name: string;
+  /** The path the host Docker CLI reported, or `null` when it reported no string path. */
+  readonly path: string | null;
+  /** The error the host Docker CLI reported, or `null` when it reported no string error. */
+  readonly error: string | null;
+}
+
 const DOCKER_INFO_TIMEOUT_MS = 15_000;
 const OUTPUT_LIMIT_BYTES = 1024 * 1024;
-
-/** Validates an absolute Docker CLI plugin path from a host plugin listing or a resolved real path. */
-export function dockerCliPluginPath(value: string): DockerCliPluginPath {
-  if (!isAbsolute(value)) {
-    throw new Error(`The Docker CLI plugin path "${value}" is not an absolute path.`);
-  }
-  return value as DockerCliPluginPath;
-}
 
 /**
  * Lists the host Docker CLI's Docker CLI plugins by running the host's `docker` with the
@@ -62,19 +50,25 @@ export function dockerCliPluginPath(value: string): DockerCliPluginPath {
  * `docker buildx create` already does. No per-agent `DOCKER_CONFIG` is ever added, so a
  * tampered plugin link in a Docker client configuration directory never executes here.
  *
- * Selects exactly the compose and buildx plugins in `DOCKER_CLI_PLUGIN_NAMES` order; entries for
- * other plugins, entries reported with an error, entries without an absolute path, and later
- * duplicates of a name are ignored, and an empty listing selects nothing. Rejects with docker's
- * own message when the listing fails, when the listing is not a JSON array, when the opening is
- * aborted, or when the deadline passes before it finishes.
+ * Reports exactly one entry per name in `DOCKER_CLI_PLUGIN_NAMES` order: either the plugin's
+ * resolved file or why it is unusable. Only the first listing entry for a name is used; entries
+ * for other plugins and non-object entries are ignored, and an empty listing marks every name
+ * unusable. Rejects with docker's own message when the listing fails, when the opening is
+ * aborted, or when the deadline passes before it finishes, and rejects when the listing is not
+ * JSON or not a JSON array.
  */
 export async function discoverDockerCliPlugins(
   request: DockerCliPluginDiscoveryRequest,
-): Promise<readonly DockerCliPlugin[]> {
-  return parseDockerCliPluginListing(await runDockerInfo(request));
+): Promise<readonly DockerCliPluginDiscovery[]> {
+  const reported = parseDockerCliPluginListing(await runDockerInfo(request));
+  return Promise.all(
+    DOCKER_CLI_PLUGIN_NAMES.map((name) =>
+      discoveryFor(name, reportedDockerCliPluginNamed(reported, name)),
+    ),
+  );
 }
 
-function parseDockerCliPluginListing(listing: string): readonly DockerCliPlugin[] {
+function parseDockerCliPluginListing(listing: string): readonly ReportedDockerCliPlugin[] {
   const trimmed = listing.trim();
   if (trimmed === "") return [];
   let parsed: unknown;
@@ -86,32 +80,51 @@ function parseDockerCliPluginListing(listing: string): readonly DockerCliPlugin[
   if (!Array.isArray(parsed)) {
     throw new Error("the Docker CLI plugin listing is not a JSON array");
   }
-  const selected = new Map<DockerCliPluginName, DockerCliPlugin>();
+  const reported: ReportedDockerCliPlugin[] = [];
   for (const entry of parsed) {
-    const dockerCliPlugin = selectedDockerCliPluginFrom(entry);
-    if (dockerCliPlugin !== null && !selected.has(dockerCliPlugin.name)) {
-      selected.set(dockerCliPlugin.name, dockerCliPlugin);
-    }
+    if (!isJsonObject(entry)) continue;
+    const name = entry["Name"];
+    if (typeof name !== "string") continue;
+    const path = entry["Path"];
+    const error = entry["Err"];
+    reported.push({
+      name,
+      path: typeof path === "string" ? path : null,
+      error: typeof error === "string" ? error : null,
+    });
   }
-  return DOCKER_CLI_PLUGIN_NAMES.flatMap((name) => {
-    const dockerCliPlugin = selected.get(name);
-    return dockerCliPlugin === undefined ? [] : [dockerCliPlugin];
-  });
+  return reported;
 }
 
-/** The selected Docker CLI plugin one listing entry names, or `null` when the entry is not usable. */
-function selectedDockerCliPluginFrom(entry: unknown): DockerCliPlugin | null {
-  if (!isJsonObject(entry)) return null;
-  const name = entry["Name"];
-  if (name !== "compose" && name !== "buildx") return null;
-  const reportedError = entry["Err"];
-  if (typeof reportedError === "string" && reportedError !== "") return null;
-  const path = entry["Path"];
-  if (typeof path !== "string" || path === "") return null;
+/** The first reported entry whose name is `name`, or `null` when the listing has none. */
+function reportedDockerCliPluginNamed(
+  reported: readonly ReportedDockerCliPlugin[],
+  name: DockerCliPluginName,
+): ReportedDockerCliPlugin | null {
+  return reported.find((entry) => entry.name === name) ?? null;
+}
+
+/** Reports one named Docker CLI plugin as either its resolved file or why it is unusable. */
+async function discoveryFor(
+  name: DockerCliPluginName,
+  reported: ReportedDockerCliPlugin | null,
+): Promise<DockerCliPluginDiscovery> {
+  if (reported === null) {
+    return { name, unusableBecause: "the host Docker CLI did not report it" };
+  }
+  if (reported.error !== null && reported.error !== "") {
+    return {
+      name,
+      unusableBecause: `the host Docker CLI reported it with an error: ${reported.error}`,
+    };
+  }
+  if (reported.path === null) {
+    return { name, unusableBecause: "the host Docker CLI reported it without a path" };
+  }
   try {
-    return { name, path: dockerCliPluginPath(path) };
-  } catch {
-    return null;
+    return { name, file: await resolveFilePath(reported.path, "Docker CLI plugin") };
+  } catch (error) {
+    return { name, unusableBecause: describeError(error) };
   }
 }
 

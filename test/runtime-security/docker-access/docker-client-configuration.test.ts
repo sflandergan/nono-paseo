@@ -140,7 +140,7 @@ test("preparing the directory links compose and buildx to the real paths behind 
     await readlink(join(configuration.path, "cli-plugins", "docker-buildx")),
     realBuildx,
   );
-  assert.deepEqual(configuration.dockerCliPluginPaths, [realCompose, realBuildx]);
+  assert.deepEqual(configuration.dockerCliPluginFiles, [realCompose, realBuildx]);
 });
 
 test("listing the host's Docker CLI plugins uses the host's own DOCKER_CONFIG and the real daemon socket", async (t) => {
@@ -173,7 +173,7 @@ test("a host listing without buildx creates no buildx link and warns naming buil
   await assert.rejects(stat(join(configuration.path, "cli-plugins", "docker-buildx")), {
     code: "ENOENT",
   });
-  assert.deepEqual(configuration.dockerCliPluginPaths, [
+  assert.deepEqual(configuration.dockerCliPluginFiles, [
     await realpath(join(fixture.realPlugins, "docker-compose")),
   ]);
   assert.ok(
@@ -184,13 +184,39 @@ test("a host listing without buildx creates no buildx link and warns naming buil
   );
 });
 
+test("a reported plugin whose file is missing is not linked and the warning names the resolution error", async (t) => {
+  const fixture = await createFixture(t);
+  const composeFile = join(fixture.hostPlugins, "docker-compose");
+  const missingBuildxFile = join(fixture.hostPlugins, "missing-docker-buildx");
+  const listing = JSON.stringify([
+    { Name: "compose", Path: composeFile },
+    { Name: "buildx", Path: missingBuildxFile },
+  ]);
+  await installDocker(fixture, `#!/bin/sh\nprintf '%s' '${listing}'\n`);
+  const configuration = await setup(fixture);
+  assert.ok(configuration);
+  await assert.rejects(stat(join(configuration.path, "cli-plugins", "docker-buildx")), {
+    code: "ENOENT",
+  });
+  assert.equal(
+    await readlink(join(configuration.path, "cli-plugins", "docker-compose")),
+    await realpath(join(fixture.realPlugins, "docker-compose")),
+  );
+  assert.ok(
+    fixture.warnings.some(
+      (message) => message.includes("buildx") && message.includes("does not exist"),
+    ),
+    `expected a buildx resolution warning: ${fixture.warnings.join("\n")}`,
+  );
+});
+
 test("a host listing that fails still creates the directory with no plugin links and warns naming compose and buildx", async (t) => {
   const fixture = await createFixture(t);
   await installDocker(fixture, "#!/bin/sh\necho 'docker info unavailable' >&2\nexit 1\n");
   const configuration = await setup(fixture);
   assert.ok(configuration);
   await stat(configuration.path);
-  assert.deepEqual(configuration.dockerCliPluginPaths, []);
+  assert.deepEqual(configuration.dockerCliPluginFiles, []);
   assert.ok(
     fixture.warnings.some(
       (message) =>
@@ -208,7 +234,7 @@ test("a host listing that is not JSON leaves no plugin links", async (t) => {
   const configuration = await setup(fixture);
   assert.ok(configuration);
   await stat(configuration.path);
-  assert.deepEqual(configuration.dockerCliPluginPaths, []);
+  assert.deepEqual(configuration.dockerCliPluginFiles, []);
   assert.ok(
     fixture.warnings.some((message) => message.startsWith("nono-paseo:")),
     `expected a warning: ${fixture.warnings.join("\n")}`,
@@ -223,7 +249,7 @@ test("a host listing that outlasts the remaining time budget stops and leaves th
   assert.ok(Date.now() - started < 2000, "the timed-out listing should stop within about 2 s");
   assert.ok(configuration);
   await stat(configuration.path);
-  assert.deepEqual(configuration.dockerCliPluginPaths, []);
+  assert.deepEqual(configuration.dockerCliPluginFiles, []);
 });
 
 test("no Docker client configuration is prepared when no Docker daemon socket is available", async (t) => {

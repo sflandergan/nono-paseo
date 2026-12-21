@@ -3,16 +3,14 @@ import { join } from "node:path";
 import type { AgentId } from "../agent-id.ts";
 import { describeError } from "../error-description.ts";
 import { resolveDirectoryPath, type DirectoryPath } from "../profile-application/directory-path.ts";
+import type { FilePath } from "../profile-application/file-path.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import type { DockerDaemonSocket } from "./docker-daemon-socket.ts";
 import {
   discoverDockerCliPlugins,
-  dockerCliPluginPath,
-  DOCKER_CLI_PLUGIN_NAMES,
-  type DockerCliPlugin,
+  type DockerCliPluginDiscovery,
   type DockerCliPluginName,
-  type DockerCliPluginPath,
 } from "./docker-cli-plugins.ts";
 import { unixSocketPath, type UnixSocketPath } from "./unix-socket-path.ts";
 
@@ -26,10 +24,10 @@ export interface DockerClientConfigurationDirectory {
   /** The directory, which the launch grants read-write and names as `DOCKER_CONFIG`. */
   readonly path: DirectoryPath;
   /**
-   * The real paths of the Docker CLI plugins linked into the directory, in
+   * The resolved files of the Docker CLI plugins linked into the directory, in
    * `DOCKER_CLI_PLUGIN_NAMES` order with duplicates removed; the launch grants each read-only.
    */
-  readonly dockerCliPluginPaths: readonly DockerCliPluginPath[];
+  readonly dockerCliPluginFiles: readonly FilePath[];
 }
 
 /** What setting up an agent's Docker client configuration directory needs from the plugin process. */
@@ -57,11 +55,12 @@ const DIRECTORY_MODE = 0o700;
  * Sets up the agent's Docker client configuration directory against the real Docker daemon
  * socket. The directory is deleted first, which also discards anything the sandboxed agent wrote
  * there (for example a sandboxed `docker login`), and recreated with mode `0700`. Each Docker CLI
- * plugin the host CLI reports for compose and buildx is resolved to its real path and linked as
- * `cli-plugins/docker-<name>`; one that is missing, reported with an error, or cannot be linked
- * is skipped with a warning naming it, and a failed listing leaves the directory with no links.
- * A failure to create the directory is reported and returns `null`. It never rejects, so a
- * failed setup never refuses a launch.
+ * plugin the host CLI reports for compose and buildx is resolved to its real file and linked as
+ * `cli-plugins/docker-<name>`; one that is not reported, reported with an error, reported without
+ * a path, not resolvable to a regular file, or unable to be linked is skipped with a warning
+ * naming it, and a failed listing leaves the directory with no links. A failure to create the
+ * directory is reported and returns `null`. It never rejects, so a failed setup never refuses a
+ * launch.
  */
 export async function setupDockerClientConfiguration(
   agentId: AgentId,
@@ -72,8 +71,8 @@ export async function setupDockerClientConfiguration(
     if (availableSocket === null) return null;
     const daemonSocket = unixSocketPath(await realpath(availableSocket), "Docker daemon socket");
     const path = await recreateDirectory(await deps.resolvePaseoHome(), agentId);
-    const dockerCliPluginPaths = await linkDockerCliPlugins(path, agentId, daemonSocket, deps);
-    return { path, dockerCliPluginPaths };
+    const dockerCliPluginFiles = await linkDockerCliPlugins(path, agentId, daemonSocket, deps);
+    return { path, dockerCliPluginFiles };
   } catch (error) {
     deps.logger.warn(
       `nono-paseo: the Docker client configuration directory for agent "${agentId}" could not be prepared (${describeError(error)}); opening without DOCKER_CONFIG`,
@@ -120,8 +119,8 @@ async function linkDockerCliPlugins(
   agentId: AgentId,
   daemonSocket: UnixSocketPath,
   deps: DockerClientConfigurationDependencies,
-): Promise<readonly DockerCliPluginPath[]> {
-  let discovered: readonly DockerCliPlugin[];
+): Promise<readonly FilePath[]> {
+  let discovered: readonly DockerCliPluginDiscovery[];
   try {
     discovered = await discoverDockerCliPlugins({
       env: deps.env,
@@ -135,28 +134,20 @@ async function linkDockerCliPlugins(
     );
     return [];
   }
-  const linkedPaths: DockerCliPluginPath[] = [];
-  for (const name of DOCKER_CLI_PLUGIN_NAMES) {
-    const dockerCliPlugin = discovered.find((candidate) => candidate.name === name);
-    if (dockerCliPlugin === undefined) {
-      warnDockerCliPluginNotLinked(
-        deps.logger,
-        agentId,
-        name,
-        "the host Docker CLI did not report it",
-      );
+  const linkedFiles: FilePath[] = [];
+  for (const discovery of discovered) {
+    if ("unusableBecause" in discovery) {
+      warnDockerCliPluginNotLinked(deps.logger, agentId, discovery.name, discovery.unusableBecause);
       continue;
     }
     try {
-      const realPath = dockerCliPluginPath(await realpath(dockerCliPlugin.path));
-      await mkdir(join(directory, "cli-plugins"), { recursive: true, mode: DIRECTORY_MODE });
-      await symlink(realPath, join(directory, "cli-plugins", `docker-${name}`));
-      if (!linkedPaths.includes(realPath)) linkedPaths.push(realPath);
+      await linkDockerCliPlugin(directory, discovery.name, discovery.file);
+      if (!linkedFiles.includes(discovery.file)) linkedFiles.push(discovery.file);
     } catch (error) {
-      warnDockerCliPluginNotLinked(deps.logger, agentId, name, describeError(error));
+      warnDockerCliPluginNotLinked(deps.logger, agentId, discovery.name, describeError(error));
     }
   }
-  return linkedPaths;
+  return linkedFiles;
 }
 
 function warnDockerCliPluginNotLinked(
@@ -168,4 +159,13 @@ function warnDockerCliPluginNotLinked(
   logger.warn(
     `nono-paseo: the host's ${name} Docker CLI plugin could not be linked for agent "${agentId}" (${cause}); docker ${name} stays unavailable in this opening`,
   );
+}
+
+async function linkDockerCliPlugin(
+  directory: DirectoryPath,
+  name: DockerCliPluginName,
+  file: FilePath,
+): Promise<void> {
+  await mkdir(join(directory, "cli-plugins"), { recursive: true, mode: DIRECTORY_MODE });
+  await symlink(file, join(directory, "cli-plugins", `docker-${name}`));
 }

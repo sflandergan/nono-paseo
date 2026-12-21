@@ -19,7 +19,7 @@ export interface ApplyProfileOptions {
    * The agent's Docker access for this launch; `null` means no Docker access. Its socket adds a
    * connect-only grant and `DOCKER_HOST`. Its Docker client configuration directory, when
    * prepared, adds a read-write grant and `DOCKER_CONFIG`, independently of the buildx builder
-   * definition, and each of its linked Docker CLI plugin paths adds a read-only file grant. A
+   * definition, and each of its linked Docker CLI plugin files adds a read-only file grant. A
    * buildx builder definition adds a read-write grant for its directory plus `BUILDX_CONFIG`
    * and `BUILDX_BUILDER`; without one the launch keeps `DOCKER_BUILDKIT=0`, so builds use the
    * legacy builder.
@@ -45,7 +45,7 @@ export interface ApplyProfileOptions {
  * directory, or an unavailable nono prerequisite rejects the opening. When Docker access is
  * supplied for this agent, the launch also gains a connect-only grant for its daemon proxy socket
  * and the matching `DOCKER_HOST` environment; a prepared Docker client configuration directory
- * adds a read-write grant, one read-only file grant per linked Docker CLI plugin, and
+ * adds a read-write grant, one read-only file grant per linked Docker CLI plugin file, and
  * `DOCKER_CONFIG`; its buildx builder definition adds a read-write grant for its directory plus
  * `BUILDX_CONFIG` and `BUILDX_BUILDER`, while without one the launch keeps `DOCKER_BUILDKIT=0`
  * so builds use the legacy builder. Without Docker access, the launch is the same as a
@@ -77,8 +77,8 @@ export async function applyProfile(
       buildxDirectory: options.docker?.buildx?.directory ?? null,
       dockerClientConfigurationDirectory:
         options.docker?.dockerClientConfigurationDirectory?.path ?? null,
-      dockerCliPluginPaths:
-        options.docker?.dockerClientConfigurationDirectory?.dockerCliPluginPaths ?? [],
+      dockerCliPluginFiles:
+        options.docker?.dockerClientConfigurationDirectory?.dockerCliPluginFiles ?? [],
     },
     { signal: context.signal, deadline: options.deadline },
   );
