@@ -18,13 +18,24 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
   across openings and are removed on archive.
 - Image builds use BuildKit through the agent's own Docker builder: a rootless `moby/buildkit`
   container the plugin creates on the agent's behalf, which is one of the agent's Docker objects.
-  buildx reaches it with a per-agent buildx configuration (`DOCKER_CONFIG`, `BUILDX_CONFIG`,
-  `BUILDX_BUILDER=nono-paseo`) and an exec into that container; `DOCKER_CONFIG` is the buildx
-  directory because the sandbox has no writable `~/.docker`, so host `~/.docker/config.json`
-  registry credentials and plugin locations are unavailable inside the sandbox. The daemon's own
-  BuildKit (`/grpc`, `/session`) stays refused. The Docker builder is created and started when
-  buildx inspects it or when the agent lists containers, stopped after 15 minutes without an
-  exec connection, and removed on archive.
+  buildx reaches it with a per-agent buildx configuration (`BUILDX_CONFIG`, `BUILDX_BUILDER=
+  nono-paseo`) and an exec into that container. The daemon's own BuildKit (`/grpc`, `/session`)
+  stays refused. The Docker builder is created and started when buildx inspects it or when the
+  agent lists containers, stopped after 15 minutes without an exec connection, and removed on
+  archive.
+- Every launch gets a Docker client configuration directory (`docker-config/` beside `buildx/`),
+  recreated read-write at each opening, removed on archive, and named by `DOCKER_CONFIG`
+  independently of the buildx builder definition (without it the launch keeps
+  `DOCKER_BUILDKIT=0` and no buildx variables). At launch the plugin asks the host's Docker CLI which Docker CLI plugins it has and
+  links exactly `compose` and `buildx` into `cli-plugins/` at their real paths, each with a
+  read-only single-file grant; no other plugin and nothing under the host's `~/.docker` is
+  exposed, and host-side Docker CLI runs never use a per-agent `DOCKER_CONFIG`. A failed listing
+  skips the affected links with a warning and never refuses the launch. Inspecting or removing a
+  volume that does not exist answers 404 `no such volume`, so Compose can create named volumes.
+- Supported Compose lifecycle for projects built only from the agent's Docker objects:
+  `up -d --wait`, `ps`, `port`, `logs`, `build`, and `down --volumes --remove-orphans`. Host bind
+  mounts (including file-backed `secrets:` and `configs:`), privileged containers, and the other
+  refusals above still apply.
 - When no usable daemon socket exists the launch proceeds without Docker access.
 
 Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
@@ -50,6 +61,10 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 - `src/runtime-security/docker-access/docker-builder/` — the Docker builder: its name and pinned
   image, container configuration and daemon calls, provisioning it, the idle watchdog, the
   plugin-wide `DockerBuilders`, and the per-agent buildx builder definition written at launch.
+- `src/runtime-security/docker-access/docker-client-configuration.ts` — prepares each agent's
+  Docker client configuration directory and its compose/buildx Docker CLI plugin links.
+- `src/runtime-security/docker-access/docker-cli-plugins.ts` — lists the host CLI's Docker CLI
+  plugins through `docker info` and selects compose and buildx.
 - `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` —
   the proxy step that provisions the Docker builder when buildx inspects it or the agent lists
   containers.
@@ -67,6 +82,11 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   options, and agents still cannot request them. The legacy `POST /build` route is unchanged.
   There is no per-project enablement
   switch (#19).
+- [ADR 0007](../adr/0007-docker-cli-plugins-through-per-agent-client-configuration.md) — expose
+  the host's compose and buildx Docker CLI plugins through per-agent Docker client configuration
+  directories instead of granting `~/.docker/cli-plugins` or plugin directories, so plugin
+  discovery follows the host CLI's own resolution on every layout (Docker Desktop, Homebrew,
+  Linux system directories).
 - [ADR 0006](../adr/0006-provision-docker-builder-on-container-list.md) — provision the Docker
   builder on the first container list as well as the first inspect, so `docker ps` shows it (and
   reduced listing rows carry `Created`).

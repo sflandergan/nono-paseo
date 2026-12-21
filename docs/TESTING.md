@@ -18,8 +18,11 @@ the artifact into a disposable daemon, requires the exact plugin to reach `runni
 in the listing, and drives a real sandboxed OpenCode turn against that daemon. Keep plugin
 reload/status, real turns, and daemon cleanup on that disposable daemon.
 
-The integration image carries the Docker CLI with its buildx and compose plugins, and the daemon
-runs with `NONO_PASEO_DOCKER_BUILDER_IDLE_MS=5000` (a test-only override of the Docker builder's
+The integration image carries the Docker CLI with its buildx and compose plugins only in
+`/usr/local/libexec/docker/cli-plugins`, which the sandbox cannot read, so sandboxed
+`docker compose` and `docker buildx` work only through the links in each agent's Docker client
+configuration directory, and the daemon runs with
+`NONO_PASEO_DOCKER_BUILDER_IDLE_MS=5000` (a test-only override of the Docker builder's
 15-minute idle time), so the suite can watch an idle Docker builder stop and start again. The same
 value is used on CI. The value exceeds the longest measured gap between builds in the Docker builds
 scenario (87 ms), keeping the builder running between builds. The BuildKit scenario pulls

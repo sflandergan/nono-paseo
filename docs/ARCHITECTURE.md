@@ -17,7 +17,8 @@ context](contexts/runtime-security/CONTEXT.md).
   and read-only access to the GitHub CLI configuration directory; checking prerequisites;
   pulling the missing official pack once; running the
   per-agent Docker daemon proxy and its Docker request policy; creating, starting, idling, and
-  removing each agent's Docker builder and writing its buildx builder definition.
+  removing each agent's Docker builder, writing its buildx builder definition, and preparing its
+  Docker client configuration directory.
 
 ## Hook boundary
 
