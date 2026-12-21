@@ -16,6 +16,19 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
 - Operations are restricted to the agent's Docker objects (containers, networks, and volumes
   created through its proxy; an exec instance belongs to whoever owns its container), which persist
   across openings and are removed on archive.
+- Supported Compose lifecycle for projects built only from the agent's Docker objects:
+  `up -d --wait`, `ps`, `port`, `logs`, `build`, and `down --volumes --remove-orphans`. Host bind
+  mounts (including file-backed `secrets:` and `configs:`), privileged containers, and the other
+  refusals above still apply. Inspecting or removing a volume that does not exist answers 404
+  `no such volume`, so Compose can create named volumes.
+- When no usable daemon socket exists the launch proceeds without Docker access.
+
+Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
+proxy, the Docker request policy, and the agent's Docker objects. The Linux raw-socket bypass gap is
+documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
+
+## Docker builder (buildx)
+
 - Image builds use BuildKit through the agent's own Docker builder: a rootless `moby/buildkit`
   container the plugin creates on the agent's behalf, which is one of the agent's Docker objects.
   buildx reaches it with a per-agent buildx configuration (`BUILDX_CONFIG`, `BUILDX_BUILDER=
@@ -23,24 +36,22 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
   stays refused. The Docker builder is created and started when buildx inspects it or when the
   agent lists containers, stopped after 15 minutes without an exec connection, and removed on
   archive.
-- Every launch gets a Docker client configuration directory (`docker-config/` beside `buildx/`),
-  recreated read-write at each opening, removed on archive, and named by `DOCKER_CONFIG`
-  independently of the buildx builder definition (without it the launch keeps
-  `DOCKER_BUILDKIT=0` and no buildx variables). At launch the plugin asks the host's Docker CLI which Docker CLI plugins it has and
-  links exactly `compose` and `buildx` into `cli-plugins/` at their real paths, each with a
-  read-only single-file grant; no other plugin and nothing under the host's `~/.docker` is
-  exposed, and host-side Docker CLI runs never use a per-agent `DOCKER_CONFIG`. A failed listing
-  skips the affected links with a warning and never refuses the launch. Inspecting or removing a
-  volume that does not exist answers 404 `no such volume`, so Compose can create named volumes.
-- Supported Compose lifecycle for projects built only from the agent's Docker objects:
-  `up -d --wait`, `ps`, `port`, `logs`, `build`, and `down --volumes --remove-orphans`. Host bind
-  mounts (including file-backed `secrets:` and `configs:`), privileged containers, and the other
-  refusals above still apply.
-- When no usable daemon socket exists the launch proceeds without Docker access.
+- When `docker buildx create` fails at launch, the launch keeps `DOCKER_BUILDKIT=0` and gets no
+  buildx variables, so builds use the legacy builder.
 
-Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
-proxy, the Docker request policy, and the agent's Docker objects. The Linux raw-socket bypass gap is
-documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
+## Docker client configuration
+
+- Each opening of an agent with Docker access gets a Docker client configuration directory
+  (`docker-config/` beside `buildx/`), recreated read-write and named by `DOCKER_CONFIG`
+  independently of the buildx builder definition.
+- The host Docker CLI's compose and buildx plugins are linked at their real files with read-only
+  file grants; no other plugin and nothing under the host's `~/.docker` is exposed, and host-side
+  Docker CLI runs never use a per-agent `DOCKER_CONFIG`. A plugin that cannot be linked is logged
+  with its cause (not reported, reported by the host CLI with its own error, reported without a
+  path, or unresolvable) and never refuses the launch; a failed listing logs a warning and leaves
+  no links.
+- Each opening saves the agent's file first, and archive removes the directory, keeping the agent's
+  file when removal fails so the next plugin start retries.
 
 ## Main Packages and Entry Points
 
@@ -65,6 +76,8 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   Docker client configuration directory and its compose/buildx Docker CLI plugin links.
 - `src/runtime-security/docker-access/docker-cli-plugins.ts` — lists the host CLI's Docker CLI
   plugins through `docker info` and selects compose and buildx.
+- `src/runtime-security/profile-application/file-path.ts` — the `FilePath` value object for
+  Docker CLI plugin files.
 - `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` —
   the proxy step that provisions the Docker builder when buildx inspects it or the agent lists
   containers.
