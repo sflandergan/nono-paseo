@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readlink,
+  realpath,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { request } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type { PluginHookContext } from "@getpaseo/plugin/server";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
@@ -44,6 +53,12 @@ import { eventually } from "./docker-daemon-proxy/proxy-test-support.ts";
 type AgentState = "live" | "archived" | "missing" | "unreachable";
 
 const RECORDING_DOCKER = `#!/bin/sh
+PATH=/usr/bin:/bin
+if [ "$1" = "info" ]; then
+  dir=$(dirname "$0")
+  printf '[{"Name":"compose","Path":"%s/docker-compose"},{"Name":"buildx","Path":"%s/docker-buildx"}]' "$dir" "$dir"
+  exit 0
+fi
 printf '%s\\n' "$@" > "$BUILDX_CONFIG/arguments"
 printf '%s' "$DOCKER_HOST" > "$BUILDX_CONFIG/docker-host"
 `;
@@ -78,6 +93,8 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   const binDirectory = join(root, "bin");
   await mkdir(binDirectory);
   await installDocker(binDirectory, RECORDING_DOCKER);
+  await writeFile(join(binDirectory, "docker-compose"), "#!/bin/sh\n", { mode: 0o755 });
+  await writeFile(join(binDirectory, "docker-buildx"), "#!/bin/sh\n", { mode: 0o755 });
   const daemon = await startFakeDockerDaemon(root);
   t.after(() => daemon.close());
   return {
@@ -88,6 +105,13 @@ async function createFixture(t: TestContext): Promise<Fixture> {
     daemon,
     warnings: [],
   };
+}
+
+function dockerConfigDirectoryOf(fixture: Fixture): string {
+  return join(
+    dirname(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
+    "docker-config",
+  );
 }
 
 function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv): DockerAccess {
@@ -360,6 +384,21 @@ test("opening an agent writes its buildx builder definition against the real dae
   );
 });
 
+test("opening an agent prepares its Docker client configuration directory with the host's compose and buildx plugin links", async (t) => {
+  const fixture = await createFixture(t);
+  const launchAccess = await openLaunchAccess(createAccess(t, fixture));
+  const directory = dockerConfigDirectoryOf(fixture);
+  assert.equal(launchAccess?.dockerClientConfigurationDirectory?.path, directory);
+  const realCompose = await realpath(join(fixture.binDirectory, "docker-compose"));
+  const realBuildx = await realpath(join(fixture.binDirectory, "docker-buildx"));
+  assert.deepEqual(launchAccess?.dockerClientConfigurationDirectory?.dockerCliPluginPaths, [
+    realCompose,
+    realBuildx,
+  ]);
+  assert.equal(await readlink(join(directory, "cli-plugins", "docker-compose")), realCompose);
+  assert.equal(await readlink(join(directory, "cli-plugins", "docker-buildx")), realBuildx);
+});
+
 test("opening an agent starts pulling the Docker builder image in the background", async (t) => {
   const fixture = await createFixture(t);
   await openLaunchAccess(createAccess(t, fixture));
@@ -439,6 +478,17 @@ test("archiving an agent removes its Docker builder with its other containers an
   await stat(directory);
   await archiveAgent(access, "agent-1");
   assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
+  await assert.rejects(stat(directory), { code: "ENOENT" });
+});
+
+test("archiving an agent deletes its Docker client configuration directory", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  const launchAccess = await openLaunchAccess(access);
+  const directory = launchAccess?.dockerClientConfigurationDirectory?.path;
+  assert.ok(directory);
+  await stat(directory);
+  await archiveAgent(access, "agent-1");
   await assert.rejects(stat(directory), { code: "ENOENT" });
 });
 

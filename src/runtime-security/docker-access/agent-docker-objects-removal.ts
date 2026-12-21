@@ -4,6 +4,7 @@ import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import { removeBuildxDirectory } from "./docker-builder/buildx-builder-definition.ts";
 import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
+import { removeDockerClientConfigurationDirectory } from "./docker-client-configuration.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { createDockerDaemonClient, type DockerDaemonClient } from "./docker-daemon-client.ts";
 import type { DockerDaemonSocket } from "./docker-daemon-socket.ts";
@@ -13,7 +14,7 @@ import type { VolumeName } from "./volume-name.ts";
 /**
  * Forgets an archived agent's Docker builder, waiting for any provisioning in progress, then
  * removes its Docker objects from the daemon, containers first, then networks, then volumes, and
- * deletes its buildx directory.
+ * deletes its buildx and Docker client configuration directories.
  */
 
 /** Removes an archived agent's Docker objects from the daemon. */
@@ -21,7 +22,7 @@ export interface AgentDockerObjectsRemoval {
   /**
    * Forgets the agent's Docker builder, waiting for its provisioning, then removes the objects
    * containers first, then networks, then volumes, and once nothing is left deletes its buildx
-   * directory before its file.
+   * and Docker client configuration directories before its file.
    */
   remove(agentId: AgentId): Promise<void>;
 }
@@ -43,8 +44,9 @@ export interface AgentDockerObjectsRemovalDependencies {
 /**
  * Creates the removal of an archived agent's Docker objects for one plugin process.
  *
- * The agent's buildx directory and file are deleted once the daemon confirms or reports missing
- * every object; a buildx directory that cannot be removed is reported and left on disk.
+ * The agent's buildx and Docker client configuration directories and file are deleted once the
+ * daemon confirms or reports missing every object; a directory that cannot be removed is
+ * reported and left on disk.
  */
 export function createAgentDockerObjectsRemoval(
   deps: AgentDockerObjectsRemovalDependencies,
@@ -67,6 +69,7 @@ export function createAgentDockerObjectsRemoval(
     );
     if (objects.containers().length + objects.networks().length + objects.volumes().length === 0) {
       await removeBuildxDirectoryOf(agentId);
+      await removeDockerClientConfigurationDirectoryOf(agentId);
       await files.delete(agentId);
     }
   }
@@ -77,6 +80,16 @@ export function createAgentDockerObjectsRemoval(
     } catch (error) {
       deps.logger.warn(
         `nono-paseo: removing the buildx directory of agent "${agentId}" failed (${describeError(error)}); it stays on disk`,
+      );
+    }
+  }
+  /** The Docker client configuration directory goes before the file, so a failure leaves the file to retry from. */
+  async function removeDockerClientConfigurationDirectoryOf(agentId: AgentId): Promise<void> {
+    try {
+      await removeDockerClientConfigurationDirectory(await deps.resolvePaseoHome(), agentId);
+    } catch (error) {
+      deps.logger.warn(
+        `nono-paseo: removing the Docker client configuration directory of agent "${agentId}" failed (${describeError(error)}); it stays on disk`,
       );
     }
   }

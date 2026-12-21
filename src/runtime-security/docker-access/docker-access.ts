@@ -12,6 +12,7 @@ import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
 import { setupBuildxBuilderDefinition } from "./docker-builder/buildx-builder-definition.ts";
 import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
 import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
+import { setupDockerClientConfiguration } from "./docker-client-configuration.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import type { AgentLaunchDockerAccess } from "./agent-launch-docker-access.ts";
 import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
@@ -40,10 +41,13 @@ export interface DockerAccessDependencies {
 export interface DockerAccess {
   /**
    * Starts or reuses the agent's Docker daemon proxy, writes its buildx builder definition, and
-   * starts pulling the Docker builder image; `null` when Docker access is unavailable, with the
-   * reason reported once per process. Writing the definition is aborted by the opening's signal
-   * and stopped at `deadline`, the time by which the launch must be ready, in epoch milliseconds.
-   * A failed buildx builder definition is reported and leaves `buildx` null. Never throws.
+   * prepares its Docker client configuration directory concurrently with it, and starts pulling
+   * the Docker builder image; `null` when Docker access is unavailable, with the reason reported
+   * once per process. Writing the definition is aborted by the opening's signal and stopped at
+   * `deadline`, the time by which the launch must be ready, in epoch milliseconds. A failed
+   * buildx builder definition is reported and leaves `buildx` null; a Docker client configuration
+   * directory that could not be created leaves `dockerClientConfigurationDirectory` null. Never
+   * throws.
    */
   openAgent(
     agentId: AgentId,
@@ -68,7 +72,8 @@ export interface DockerAccess {
  *
  * The first hook starts the clean-up of archived and missing agents' Docker objects and the idle
  * watchdogs of live agents' running Docker builders in the background. Each opening writes the
- * agent's buildx builder definition and starts pulling the Docker builder image. Archiving stops
+ * agent's buildx builder definition, prepares its Docker client configuration directory
+ * concurrently, and starts pulling the Docker builder image. Archiving stops
  * an agent's proxy and forgets its Docker builder, waiting for its provisioning, before removing
  * its Docker objects. Shutdown stops every proxy without deleting any agent's Docker objects; only
  * archiving removes them.
@@ -108,16 +113,26 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
-      const buildx = await setupBuildxBuilderDefinition(agentId, {
-        logger: deps.logger,
-        env,
-        daemonSocket,
-        resolvePaseoHome,
-        pullImageInBackground: () => dockerBuilders.pullImageInBackground(),
-        signal: context.signal,
-        deadline,
-      });
-      return { socketPath: proxy.socketPath, buildx };
+      const [buildx, dockerClientConfigurationDirectory] = await Promise.all([
+        setupBuildxBuilderDefinition(agentId, {
+          logger: deps.logger,
+          env,
+          daemonSocket,
+          resolvePaseoHome,
+          pullImageInBackground: () => dockerBuilders.pullImageInBackground(),
+          signal: context.signal,
+          deadline,
+        }),
+        setupDockerClientConfiguration(agentId, {
+          logger: deps.logger,
+          env,
+          daemonSocket,
+          resolvePaseoHome,
+          signal: context.signal,
+          deadline,
+        }),
+      ]);
+      return { socketPath: proxy.socketPath, buildx, dockerClientConfigurationDirectory };
     },
     async archiveAgent(agentId, context) {
       cleanUp.start(context);

@@ -17,9 +17,12 @@ import { resolveWorkspaceScope } from "./scope.ts";
 export interface ApplyProfileOptions {
   /**
    * The agent's Docker access for this launch; `null` means no Docker access. Its socket adds a
-   * connect-only grant and `DOCKER_HOST`. Its buildx builder definition adds a read-write grant for
-   * its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`; without one the
-   * launch keeps `DOCKER_BUILDKIT=0`, so builds use the legacy builder.
+   * connect-only grant and `DOCKER_HOST`. Its Docker client configuration directory, when
+   * prepared, adds a read-write grant and `DOCKER_CONFIG`, independently of the buildx builder
+   * definition, and each of its linked Docker CLI plugin paths adds a read-only file grant. A
+   * buildx builder definition adds a read-write grant for its directory plus `BUILDX_CONFIG`
+   * and `BUILDX_BUILDER`; without one the launch keeps `DOCKER_BUILDKIT=0`, so builds use the
+   * legacy builder.
    */
   readonly docker: AgentLaunchDockerAccess | null;
   /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
@@ -41,11 +44,13 @@ export interface ApplyProfileOptions {
  * workspace, an inconsistent Paseo home path, a Paseo home without an OpenCode runtime
  * directory, or an unavailable nono prerequisite rejects the opening. When Docker access is
  * supplied for this agent, the launch also gains a connect-only grant for its daemon proxy socket
- * and the matching `DOCKER_HOST` environment; its buildx builder definition adds a read-write
- * grant for its directory plus `DOCKER_CONFIG`, `BUILDX_CONFIG`, and `BUILDX_BUILDER`, while
- * without one the launch keeps `DOCKER_BUILDKIT=0` so builds use the legacy builder. Without
- * Docker access, the launch is the same as a profile-only opening. Other providers, and every
- * unrelated request field, pass through unchanged.
+ * and the matching `DOCKER_HOST` environment; a prepared Docker client configuration directory
+ * adds a read-write grant, one read-only file grant per linked Docker CLI plugin, and
+ * `DOCKER_CONFIG`; its buildx builder definition adds a read-write grant for its directory plus
+ * `BUILDX_CONFIG` and `BUILDX_BUILDER`, while without one the launch keeps `DOCKER_BUILDKIT=0`
+ * so builds use the legacy builder. Without Docker access, the launch is the same as a
+ * profile-only opening. Other providers, and every unrelated request field, pass through
+ * unchanged.
  */
 export async function applyProfile(
   request: PluginSessionOpenRequest,
@@ -70,6 +75,10 @@ export async function applyProfile(
       gitHubCliConfigurationDirectory,
       dockerProxySocketPath: options.docker?.socketPath ?? null,
       buildxDirectory: options.docker?.buildx?.directory ?? null,
+      dockerClientConfigurationDirectory:
+        options.docker?.dockerClientConfigurationDirectory?.path ?? null,
+      dockerCliPluginPaths:
+        options.docker?.dockerClientConfigurationDirectory?.dockerCliPluginPaths ?? [],
     },
     { signal: context.signal, deadline: options.deadline },
   );
@@ -138,14 +147,18 @@ function dockerEnvironmentFor(
   return {
     DOCKER_HOST: `unix://${docker.socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
+    // The sandbox has no writable `$HOME/.docker`, so the Docker CLI's client configuration —
+    // including its `cli-plugins/` links — lives in the per-agent Docker client configuration
+    // directory the launch already grants read-write. It is set whenever that directory was
+    // prepared, independent of the buildx builder definition below.
+    ...(docker.dockerClientConfigurationDirectory === null
+      ? {}
+      : { DOCKER_CONFIG: docker.dockerClientConfigurationDirectory.path }),
     // Without a buildx builder definition BuildKit has nowhere to run, so builds stay on the
-    // legacy builder the Docker daemon proxy still supports. The sandbox has no writable
-    // `$HOME/.docker`, so Docker's client configuration lives in the per-agent buildx directory
-    // the launch already grants read-write.
+    // legacy builder the Docker daemon proxy still supports.
     ...(docker.buildx === null
       ? { DOCKER_BUILDKIT: "0" }
       : {
-          DOCKER_CONFIG: docker.buildx.directory,
           BUILDX_CONFIG: docker.buildx.directory,
           BUILDX_BUILDER: docker.buildx.builderName,
         }),

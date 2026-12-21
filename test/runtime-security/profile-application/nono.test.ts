@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { dockerCliPluginPath } from "../../../src/runtime-security/docker-access/docker-cli-plugins.ts";
 import {
   type DirectoryPath,
   resolveDirectoryPath,
@@ -133,6 +134,8 @@ function launchWithGitDirectories(
       gitHubCliConfigurationDirectory: null,
       dockerProxySocketPath: null,
       buildxDirectory: null,
+      dockerClientConfigurationDirectory: null,
+      dockerCliPluginPaths: [],
     }),
   );
 }
@@ -264,6 +267,16 @@ function grantedDirectories(launch: readonly string[]): string[] {
   return directories;
 }
 
+function grantedFiles(launch: readonly string[]): string[] {
+  const files: string[] = [];
+  for (let index = 0; index < launch.length - 1; index += 1) {
+    if (launch[index] === "--read-file") {
+      files.push(launch[index + 1]);
+    }
+  }
+  return files;
+}
+
 function buildExpectedLaunchVector(
   executable: string,
   scope: DirectoryPath,
@@ -304,6 +317,8 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
         gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -327,6 +342,8 @@ test("checking the official OpenCode profile runs nono profile show", async () =
         gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -355,6 +372,8 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
         gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
     const executable = await realpath(fixture.executable);
@@ -364,6 +383,48 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
       buildExpectedLaunchVector(executable, scope, fixture.openCodeRuntimeDirectory),
     );
     assert.deepEqual(grantedDirectories(launch), [scope, "/tmp", fixture.openCodeRuntimeDirectory]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a Docker client configuration directory gains a read-write grant and each Docker CLI plugin a read-only file grant", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+    const configurationDirectory = join(fixture.root, "docker-config");
+    await mkdir(configurationDirectory, { recursive: true });
+    const dockerClientConfigurationDirectory = await resolveDirectoryPath(
+      configurationDirectory,
+      "Docker client configuration directory",
+    );
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
+        dockerProxySocketPath: null,
+        buildxDirectory: null,
+        dockerClientConfigurationDirectory,
+        dockerCliPluginPaths: [
+          dockerCliPluginPath("/usr/local/libexec/docker/cli-plugins/docker-compose"),
+          dockerCliPluginPath("/usr/local/libexec/docker/cli-plugins/docker-buildx"),
+        ],
+      }),
+    );
+
+    assert.deepEqual(grantedDirectories(launch), [
+      scope,
+      "/tmp",
+      fixture.openCodeRuntimeDirectory,
+      dockerClientConfigurationDirectory,
+    ]);
+    assert.deepEqual(grantedFiles(launch), [
+      "/usr/local/libexec/docker/cli-plugins/docker-compose",
+      "/usr/local/libexec/docker/cli-plugins/docker-buildx",
+    ]);
   } finally {
     await fixture.cleanup();
   }
@@ -479,6 +540,8 @@ test("a workspace without git directories keeps the launch vector unchanged", as
         gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -519,6 +582,8 @@ test("a launch with a GitHub CLI configuration directory grants read access to i
         gitHubCliConfigurationDirectory,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -555,6 +620,8 @@ test("a GitHub CLI configuration directory inside the workspace launches without
         gitHubCliConfigurationDirectory,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -585,6 +652,8 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ),
       (error: unknown) => {
@@ -616,6 +685,8 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ),
       (error: unknown) => {
@@ -644,6 +715,8 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ),
       (error: unknown) => {
@@ -674,6 +747,8 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ),
       (error: unknown) => {
@@ -704,6 +779,8 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         },
         { signal: controller.signal },
       ),
@@ -733,6 +810,8 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
         gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -767,6 +846,8 @@ test("an installed official pack is not pulled", async () => {
         gitHubCliConfigurationDirectory: null,
         dockerProxySocketPath: null,
         buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginPaths: [],
       }),
     );
 
@@ -792,6 +873,8 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ),
       (error: unknown) => {
@@ -825,6 +908,8 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
         buildNonoLaunchCommand({
           scope,
@@ -833,6 +918,8 @@ test("concurrent openings of a supported provider share one automatic pack pull"
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ]),
     );
@@ -859,6 +946,8 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         },
         { signal: controller.signal },
       ),
@@ -892,6 +981,8 @@ test("an installed but unusable profile is not pulled", async () => {
           gitHubCliConfigurationDirectory: null,
           dockerProxySocketPath: null,
           buildxDirectory: null,
+          dockerClientConfigurationDirectory: null,
+          dockerCliPluginPaths: [],
         }),
       ),
       /unusable description/i,
@@ -916,6 +1007,8 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
     gitHubCliConfigurationDirectory: null,
     dockerProxySocketPath: null,
     buildxDirectory: null,
+    dockerClientConfigurationDirectory: null,
+    dockerCliPluginPaths: [],
   });
 }
 
@@ -928,6 +1021,8 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
     gitHubCliConfigurationDirectory: null,
     dockerProxySocketPath: null,
     buildxDirectory: null,
+    dockerClientConfigurationDirectory: null,
+    dockerCliPluginPaths: [],
   });
 }
 
@@ -943,6 +1038,8 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
     gitHubCliConfigurationDirectory: null,
     dockerProxySocketPath: null,
     buildxDirectory: null,
+    dockerClientConfigurationDirectory: null,
+    dockerCliPluginPaths: [],
   });
 }
 
@@ -955,5 +1052,7 @@ function assertUncheckedGitHubCliConfigurationStringIsRejected(directory: string
     gitHubCliConfigurationDirectory: directory,
     dockerProxySocketPath: null,
     buildxDirectory: null,
+    dockerClientConfigurationDirectory: null,
+    dockerCliPluginPaths: [],
   });
 }

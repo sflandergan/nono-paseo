@@ -5,6 +5,7 @@ import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { hookDeadlineFrom } from "../hook-budget.ts";
 import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
+import type { DockerCliPluginPath } from "../docker-access/docker-cli-plugins.ts";
 import type { GitDirectories } from "./git-directory.ts";
 
 /**
@@ -42,6 +43,18 @@ export interface BuildNonoLaunchCommandInput {
    * `null` means no buildx builder definition.
    */
   readonly buildxDirectory: DirectoryPath | null;
+  /**
+   * The agent's Docker client configuration directory, which receives read-write access so the
+   * Docker CLI can use its client configuration and Docker CLI plugin links; `null` means no
+   * Docker client configuration directory was prepared.
+   */
+  readonly dockerClientConfigurationDirectory: DirectoryPath | null;
+  /**
+   * The real paths of the Docker CLI plugins linked into that directory; each receives
+   * read-only single-file access so the sandboxed Docker CLI can execute it through its link.
+   * Empty when no Docker CLI plugin was linked.
+   */
+  readonly dockerCliPluginPaths: readonly DockerCliPluginPath[];
 }
 
 /** Inputs for building a nono launch command. */
@@ -71,9 +84,11 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
  * each as one literal argument, plus a launch grant for the git directories outside the scope (see
  * `gitDirectoryArguments`), a read-only grant for the GitHub CLI configuration directory outside
- * the scope when it is not `null`, a read-write grant for the agent's buildx directory when it is
- * not `null`, and, when not `null`, a connect-only grant for the agent's Docker daemon proxy
- * socket, and remains bounded by the Paseo hook budget.
+ * the scope when it is not `null`, a read-write grant for the agent's Docker client configuration
+ * directory when it is not `null` plus one read-only file grant per Docker CLI plugin path, a
+ * read-write grant for the agent's buildx directory when it is not `null`, and, when not `null`,
+ * a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded by the
+ * Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
@@ -106,6 +121,8 @@ function buildNonoArguments(
     gitDirectories,
     gitHubCliConfigurationDirectory,
     buildxDirectory,
+    dockerClientConfigurationDirectory,
+    dockerCliPluginPaths,
     dockerProxySocketPath,
   }: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
@@ -127,6 +144,10 @@ function buildNonoArguments(
     ...(gitHubCliConfigurationDirectory === null
       ? []
       : grantOutsideScope(scope, "--read", gitHubCliConfigurationDirectory)),
+    ...(dockerClientConfigurationDirectory === null
+      ? []
+      : ["--allow", dockerClientConfigurationDirectory]),
+    ...dockerCliPluginPaths.flatMap((dockerCliPluginPath) => ["--read-file", dockerCliPluginPath]),
     ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
     ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
     "--",

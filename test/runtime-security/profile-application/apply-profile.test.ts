@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import { dockerCliPluginPath } from "../../../src/runtime-security/docker-access/docker-cli-plugins.ts";
 import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
@@ -162,6 +163,10 @@ function allowedDirectories(wrap: readonly string[]): string[] {
 
 function readDirectories(wrap: readonly string[]): string[] {
   return directoriesAfterFlag(wrap, "--read");
+}
+
+function readFileArguments(wrap: readonly string[]): string[] {
+  return directoriesAfterFlag(wrap, "--read-file");
 }
 
 function directoriesAfterFlag(wrap: readonly string[], flag: string): string[] {
@@ -600,7 +605,10 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
       applyProfile(
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: { socketPath, buildx: null }, deadline: hookDeadlineFrom() },
+        {
+          docker: { socketPath, buildx: null, dockerClientConfigurationDirectory: null },
+          deadline: hookDeadlineFrom(),
+        },
       ),
     );
 
@@ -616,7 +624,113 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
   }
 });
 
-test("a supplied buildx builder definition adds its read-write grant and variables", async () => {
+test("a Docker client configuration is granted read-write and its plugins read-only", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    await mkdir(requested, { recursive: true });
+    const buildxPath = join(fixture.root, "buildx");
+    await mkdir(buildxPath);
+    const buildxDirectory = await resolveDirectoryPath(buildxPath, "buildx directory");
+    const configurationPath = join(fixture.root, "docker-config");
+    await mkdir(configurationPath);
+    const dockerClientConfigurationDirectory = await resolveDirectoryPath(
+      configurationPath,
+      "Docker client configuration directory",
+    );
+    const composePluginPath = join(fixture.root, "docker-compose");
+    const buildxPluginPath = join(fixture.root, "docker-buildx");
+    const socketPath = unixSocketPath(
+      join("/tmp", "nono-paseo", "agent.sock"),
+      "Docker daemon proxy socket",
+    );
+
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(
+        createRequest({ cwd: requested }),
+        createContext({ failOnWorkspaceAccess: true }),
+        {
+          docker: {
+            socketPath,
+            buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
+            dockerClientConfigurationDirectory: {
+              path: dockerClientConfigurationDirectory,
+              dockerCliPluginPaths: [
+                dockerCliPluginPath(composePluginPath),
+                dockerCliPluginPath(buildxPluginPath),
+              ],
+            },
+          },
+          deadline: hookDeadlineFrom(),
+        },
+      ),
+    );
+
+    assert.ok(result.wrap);
+    assert.ok(allowedDirectories(result.wrap).includes(buildxDirectory));
+    assert.ok(allowedDirectories(result.wrap).includes(dockerClientConfigurationDirectory));
+    assert.deepEqual(readFileArguments(result.wrap), [composePluginPath, buildxPluginPath]);
+    assert.deepEqual(result.env, {
+      DOCKER_HOST: `unix://${socketPath}`,
+      TESTCONTAINERS_RYUK_DISABLED: "true",
+      DOCKER_CONFIG: dockerClientConfigurationDirectory,
+      BUILDX_CONFIG: buildxDirectory,
+      BUILDX_BUILDER: "nono-paseo",
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a Docker client configuration directory sets DOCKER_CONFIG", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const requested = join(fixture.root, "standalone");
+    await mkdir(requested, { recursive: true });
+    const configurationPath = join(fixture.root, "docker-config");
+    await mkdir(configurationPath);
+    const dockerClientConfigurationDirectory = await resolveDirectoryPath(
+      configurationPath,
+      "Docker client configuration directory",
+    );
+    const socketPath = unixSocketPath(
+      join("/tmp", "nono-paseo", "agent.sock"),
+      "Docker daemon proxy socket",
+    );
+
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(
+        createRequest({ cwd: requested }),
+        createContext({ failOnWorkspaceAccess: true }),
+        {
+          docker: {
+            socketPath,
+            buildx: null,
+            dockerClientConfigurationDirectory: {
+              path: dockerClientConfigurationDirectory,
+              dockerCliPluginPaths: [],
+            },
+          },
+          deadline: hookDeadlineFrom(),
+        },
+      ),
+    );
+
+    assert.ok(result.wrap);
+    assert.ok(allowedDirectories(result.wrap).includes(dockerClientConfigurationDirectory));
+    assert.deepEqual(readFileArguments(result.wrap), []);
+    assert.deepEqual(result.env, {
+      DOCKER_HOST: `unix://${socketPath}`,
+      TESTCONTAINERS_RYUK_DISABLED: "true",
+      DOCKER_CONFIG: dockerClientConfigurationDirectory,
+      DOCKER_BUILDKIT: "0",
+    });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("a launch whose Docker client configuration directory could not be created sets no DOCKER_CONFIG", async () => {
   const fixture = await createLaunchFixture();
   try {
     const requested = join(fixture.root, "standalone");
@@ -637,6 +751,7 @@ test("a supplied buildx builder definition adds its read-write grant and variabl
           docker: {
             socketPath,
             buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
+            dockerClientConfigurationDirectory: null,
           },
           deadline: hookDeadlineFrom(),
         },
@@ -648,7 +763,6 @@ test("a supplied buildx builder definition adds its read-write grant and variabl
     assert.deepEqual(result.env, {
       DOCKER_HOST: `unix://${socketPath}`,
       TESTCONTAINERS_RYUK_DISABLED: "true",
-      DOCKER_CONFIG: buildxDirectory,
       BUILDX_CONFIG: buildxDirectory,
       BUILDX_BUILDER: "nono-paseo",
     });
