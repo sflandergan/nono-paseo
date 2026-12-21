@@ -543,6 +543,7 @@ function listRow(container: FakeContainer): Record<string, unknown> {
     Id: container.id,
     Names: [`/${container.name}`],
     Image: "alpine",
+    Created: 1700000000,
     State: "running",
     Status: "Up",
     Ports: [],

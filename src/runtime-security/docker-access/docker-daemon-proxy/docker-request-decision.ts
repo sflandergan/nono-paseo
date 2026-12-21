@@ -30,7 +30,7 @@ import {
 export interface DockerProxyContext {
   readonly daemon: DockerDaemonClient;
   readonly objects: AgentDockerObjects;
-  /** The agent's Docker builder: provisioned on its inspect, and busy while an exec stream into it is open. */
+  /** The agent's Docker builder: provisioned on its inspect or on a container list, and busy while an exec stream into it is open. */
   readonly dockerBuilder: AgentDockerBuilder;
   readonly logger: DockerAccessLogger;
   /** The daemon's API version once a lookup succeeds; `null` retries it on the next request. */
