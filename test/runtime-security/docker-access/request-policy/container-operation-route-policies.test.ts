@@ -268,6 +268,7 @@ const OTHER_ROW = {
   Id: OTHER_CONTAINER_ID,
   Names: ["/other-db"],
   Image: "postgres",
+  Created: 1700000000,
   State: "running",
   Status: "Up 2 minutes",
   Ports: [],
@@ -276,7 +277,7 @@ const OTHER_ROW = {
   Command: "postgres --password=x",
 };
 
-test("[container-list] the agent's containers are listed in full and others only by Id, Names, Image, State, Status, and Ports", () => {
+test("[container-list] the agent's containers are listed in full and others only by Id, Names, Image, Created, State, Status, and Ports", () => {
   const request = read({
     path: "/containers/json",
     query: "all=1&limit=10&size=1&filters=%7B%7D",
@@ -289,6 +290,7 @@ test("[container-list] the agent's containers are listed in full and others only
     Id: OTHER_CONTAINER_ID,
     Names: ["/other-db"],
     Image: "postgres",
+    Created: 1700000000,
     State: "running",
     Status: "Up 2 minutes",
     Ports: [],
@@ -297,6 +299,7 @@ test("[container-list] the agent's containers are listed in full and others only
     "Id",
     "Names",
     "Image",
+    "Created",
     "State",
     "Status",
     "Ports",

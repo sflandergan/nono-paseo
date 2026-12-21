@@ -30,6 +30,7 @@ const VISIBLE_FIELDS_OF_OTHER_CONTAINERS = [
   "Id",
   "Names",
   "Image",
+  "Created",
   "State",
   "Status",
   "Ports",
