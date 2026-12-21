@@ -4,6 +4,7 @@ import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { hookDeadlineFrom } from "../hook-budget.ts";
+import { HOST_COMMAND_OUTPUT_LIMIT_BYTES } from "../host-command-limits.ts";
 import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
 import type { FilePath } from "./file-path.ts";
 import type { GitDirectories } from "./git-directory.ts";
@@ -72,7 +73,6 @@ const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PACK_PULL_TIMEOUT_MS = 20_000;
-const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
@@ -397,7 +397,7 @@ function runNono(
       {
         encoding: "utf8",
         timeout,
-        maxBuffer: NONO_OUTPUT_LIMIT_BYTES,
+        maxBuffer: HOST_COMMAND_OUTPUT_LIMIT_BYTES,
         signal,
       },
       (error, stdout, stderr) => {

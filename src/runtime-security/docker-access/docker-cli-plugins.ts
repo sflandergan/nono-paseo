@@ -1,5 +1,10 @@
 import { execFile } from "node:child_process";
 import { describeError } from "../error-description.ts";
+import {
+  DOCKER_CLI_TIMEOUT_MS,
+  HOST_COMMAND_OUTPUT_LIMIT_BYTES,
+  hostCommandTimeoutMs,
+} from "../host-command-limits.ts";
 import { type FilePath, resolveFilePath } from "../profile-application/file-path.ts";
 import { isJsonObject } from "./strict-json.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
@@ -40,9 +45,6 @@ interface ReportedDockerCliPlugin {
   /** The error the host Docker CLI reported, or `null` when it reported no string error. */
   readonly error: string | null;
 }
-
-const DOCKER_INFO_TIMEOUT_MS = 15_000;
-const OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Lists the host Docker CLI's Docker CLI plugins by running the host's `docker` with the
@@ -136,8 +138,8 @@ function runDockerInfo(request: DockerCliPluginDiscoveryRequest): Promise<string
       {
         env: { ...request.env, DOCKER_HOST: `unix://${request.daemonSocket}` },
         encoding: "utf8",
-        timeout: Math.max(1, Math.min(DOCKER_INFO_TIMEOUT_MS, request.deadline - Date.now())),
-        maxBuffer: OUTPUT_LIMIT_BYTES,
+        timeout: hostCommandTimeoutMs(DOCKER_CLI_TIMEOUT_MS, request.deadline),
+        maxBuffer: HOST_COMMAND_OUTPUT_LIMIT_BYTES,
         signal: request.signal,
       },
       (error, stdout, stderr) => {
