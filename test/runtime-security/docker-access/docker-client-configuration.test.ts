@@ -34,7 +34,10 @@ const HOST_DOCKER_CONFIG = "/host/docker-config";
 interface Fixture {
   readonly paseoHome: DirectoryPath;
   readonly bin: string;
-  /** The plugin links the fake host Docker CLI reports; each links into `realPlugins`. */
+  /**
+   * Holds the one host link (compose) the fake host Docker CLI reports, standing in for Docker
+   * Desktop's `~/.docker/cli-plugins` links.
+   */
   readonly hostPlugins: string;
   readonly realPlugins: string;
   /** A regular file standing in for the Docker daemon socket; kept short for the socket path limit. */
@@ -57,7 +60,6 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   const hostPlugins = join(root, "host-plugins");
   await mkdir(hostPlugins);
   await symlink(join(realPlugins, "docker-compose"), join(hostPlugins, "docker-compose"));
-  await symlink(join(realPlugins, "docker-buildx"), join(hostPlugins, "docker-buildx"));
   const home = join(root, "home");
   await mkdir(home);
   const socketFile = join(root, "s");
@@ -76,9 +78,13 @@ async function createFixture(t: TestContext): Promise<Fixture> {
 }
 
 function listingScript(fixture: Fixture, names: readonly ("compose" | "buildx")[]): string {
-  const entries = names.map(
-    (name) => `{"Name":"${name}","Path":"${join(fixture.hostPlugins, `docker-${name}`)}"}`,
-  );
+  const entries = names.map((name) => {
+    const path =
+      name === "compose"
+        ? join(fixture.hostPlugins, "docker-compose")
+        : join(fixture.realPlugins, "docker-buildx");
+    return `{"Name":"${name}","Path":"${path}"}`;
+  });
   return [
     "#!/bin/sh",
     `printf 'DOCKER_HOST=%s\\nDOCKER_CONFIG=%s\\n' "$DOCKER_HOST" "$DOCKER_CONFIG" > "${fixture.dockerLog}"`,
@@ -125,22 +131,23 @@ test("the prepared directory lies beside the agent's buildx directory under the 
   assert.equal(configuration?.path, expectedDirectory(fixture));
 });
 
-test("preparing the directory links compose and buildx to the real paths behind the host's plugin links", async (t) => {
+test("a plugin the host Docker CLI reports through a link is linked and granted at its real file", async (t) => {
   const fixture = await createFixture(t);
   const configuration = await setup(fixture);
   assert.ok(configuration);
   assert.equal((await stat(configuration.path)).mode & 0o777, 0o700);
   const realCompose = await realpath(join(fixture.realPlugins, "docker-compose"));
   const realBuildx = await realpath(join(fixture.realPlugins, "docker-buildx"));
-  assert.equal(
-    await readlink(join(configuration.path, "cli-plugins", "docker-compose")),
-    realCompose,
-  );
+  const hostCompose = join(fixture.hostPlugins, "docker-compose");
+  const composeLink = await readlink(join(configuration.path, "cli-plugins", "docker-compose"));
+  assert.equal(composeLink, realCompose);
+  assert.notEqual(composeLink, hostCompose);
   assert.equal(
     await readlink(join(configuration.path, "cli-plugins", "docker-buildx")),
     realBuildx,
   );
   assert.deepEqual(configuration.dockerCliPluginFiles, [realCompose, realBuildx]);
+  assert.notEqual(configuration.dockerCliPluginFiles[0], hostCompose);
 });
 
 test("listing the host's Docker CLI plugins uses the host's own DOCKER_CONFIG and the real daemon socket", async (t) => {
@@ -165,7 +172,7 @@ test("preparing the directory again discards whatever the agent left in it", asy
   );
 });
 
-test("a host listing without buildx creates no buildx link and warns naming buildx", async (t) => {
+test("when the host Docker CLI reports no buildx plugin, only compose is linked and a buildx warning is logged", async (t) => {
   const fixture = await createFixture(t);
   await installDocker(fixture, listingScript(fixture, ["compose"]));
   const configuration = await setup(fixture);
@@ -210,7 +217,7 @@ test("a reported plugin whose file is missing is not linked and the warning name
   );
 });
 
-test("a host listing that fails still creates the directory with no plugin links and warns naming compose and buildx", async (t) => {
+test("when the host Docker CLI plugin listing fails, the directory is created without links and a warning names compose and buildx", async (t) => {
   const fixture = await createFixture(t);
   await installDocker(fixture, "#!/bin/sh\necho 'docker info unavailable' >&2\nexit 1\n");
   const configuration = await setup(fixture);
@@ -228,7 +235,7 @@ test("a host listing that fails still creates the directory with no plugin links
   );
 });
 
-test("a host listing that is not JSON leaves no plugin links", async (t) => {
+test("a host Docker CLI plugin listing that is not JSON leaves the directory without links", async (t) => {
   const fixture = await createFixture(t);
   await installDocker(fixture, "#!/bin/sh\nprintf 'compose /plugins/docker-compose'\n");
   const configuration = await setup(fixture);
@@ -241,7 +248,7 @@ test("a host listing that is not JSON leaves no plugin links", async (t) => {
   );
 });
 
-test("a host listing that outlasts the remaining time budget stops and leaves the directory created with no links", async (t) => {
+test("a host Docker CLI plugin listing that outlasts the hook deadline is stopped and leaves the directory without links", async (t) => {
   const fixture = await createFixture(t);
   await installDocker(fixture, "#!/bin/sh\nPATH=/usr/bin:/bin\nexec sleep 10\n");
   const started = Date.now();
