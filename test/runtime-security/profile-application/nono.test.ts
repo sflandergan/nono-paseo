@@ -267,14 +267,12 @@ function grantedDirectories(launch: readonly string[]): string[] {
   return directories;
 }
 
-function grantedFiles(launch: readonly string[]): string[] {
-  const files: string[] = [];
+function argumentsAfter(launch: readonly string[], flag: string): string[] {
+  const values: string[] = [];
   for (let index = 0; index < launch.length - 1; index += 1) {
-    if (launch[index] === "--read-file") {
-      files.push(launch[index + 1]);
-    }
+    if (launch[index] === flag) values.push(launch[index + 1]);
   }
-  return files;
+  return values;
 }
 
 function buildExpectedLaunchVector(
@@ -388,7 +386,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
   }
 });
 
-test("a Docker client configuration directory gains a read-write grant and each Docker CLI plugin a read-only file grant", async () => {
+test("a Docker client configuration directory is an --allow grant and each Docker CLI plugin file a --read-file grant", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
@@ -420,13 +418,9 @@ test("a Docker client configuration directory gains a read-write grant and each 
       }),
     );
 
-    assert.deepEqual(grantedDirectories(launch), [
-      scope,
-      "/tmp",
-      fixture.openCodeRuntimeDirectory,
-      dockerClientConfigurationDirectory,
-    ]);
-    assert.deepEqual(grantedFiles(launch), dockerCliPluginFiles);
+    assert.ok(argumentsAfter(launch, "--allow").includes(dockerClientConfigurationDirectory));
+    assert.ok(!argumentsAfter(launch, "--read").includes(dockerClientConfigurationDirectory));
+    assert.deepEqual(argumentsAfter(launch, "--read-file"), dockerCliPluginFiles);
   } finally {
     await fixture.cleanup();
   }

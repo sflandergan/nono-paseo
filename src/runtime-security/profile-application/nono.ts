@@ -115,17 +115,10 @@ let packPull: Promise<void> | undefined;
 
 function buildNonoArguments(
   executable: string,
-  {
-    scope,
-    openCodeRuntimeDirectory,
-    gitDirectories,
-    gitHubCliConfigurationDirectory,
-    buildxDirectory,
-    dockerClientConfigurationDirectory,
-    dockerCliPluginFiles,
-    dockerProxySocketPath,
-  }: BuildNonoLaunchCommandInput,
+  input: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
+  const { scope, openCodeRuntimeDirectory, gitDirectories, gitHubCliConfigurationDirectory } =
+    input;
   return [
     executable,
     "run",
@@ -144,13 +137,35 @@ function buildNonoArguments(
     ...(gitHubCliConfigurationDirectory === null
       ? []
       : grantOutsideScope(scope, "--read", gitHubCliConfigurationDirectory)),
-    ...(dockerClientConfigurationDirectory === null
-      ? []
-      : ["--allow", dockerClientConfigurationDirectory]),
-    ...dockerCliPluginFiles.flatMap((dockerCliPluginFile) => ["--read-file", dockerCliPluginFile]),
-    ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
-    ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
+    ...dockerGrantArguments(input),
     "--",
+  ];
+}
+
+/**
+ * The Docker grants of one launch: read-write for the Docker client configuration directory,
+ * read-only per Docker CLI plugin file, read-write for the buildx directory, and connect-only
+ * for the Docker daemon proxy socket, each only when present.
+ */
+function dockerGrantArguments(
+  input: Pick<
+    BuildNonoLaunchCommandInput,
+    | "dockerClientConfigurationDirectory"
+    | "dockerCliPluginFiles"
+    | "buildxDirectory"
+    | "dockerProxySocketPath"
+  >,
+): string[] {
+  return [
+    ...(input.dockerClientConfigurationDirectory === null
+      ? []
+      : ["--allow", input.dockerClientConfigurationDirectory]),
+    ...input.dockerCliPluginFiles.flatMap((dockerCliPluginFile) => [
+      "--read-file",
+      dockerCliPluginFile,
+    ]),
+    ...(input.buildxDirectory === null ? [] : ["--allow", input.buildxDirectory]),
+    ...(input.dockerProxySocketPath ? ["--allow-unix-socket", input.dockerProxySocketPath] : []),
   ];
 }
 
