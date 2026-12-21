@@ -118,8 +118,11 @@ Verified against the codebase and the host during planning; implementers do not 
   `resolveVolumes` (`docker-object-resolution.ts:123`) already answers existence through
   `ResolvedDockerObjects.volumeExists`. Task 01 changes only the route policy's `decide` step;
   no route-path or resolver change is needed.
-- **Manual macOS acceptance** (spec: not covered by CI) is a conditional step in Task 04: run it
-  on a Docker Desktop host when available and report the outcome; never claim it passed unrun.
+- **Manual macOS acceptance** (spec: not covered by CI) is controller-owned (see
+  § Controller-owned manual macOS acceptance below), never a worker step: run it in an
+  already-running user-provided session on a Docker Desktop host when available and report
+  the outcome; never claim it passed unrun, and never fabricate a `HOME` or start servers to
+  simulate it.
 - **Stop conditions** (spec Risks): if `--read-file` execution is denied on Linux (integration)
   or macOS (manual), or if Compose sends a request whose fix would widen the policy, stop that
   task, report the exact denial, and return to the user. Fitting an existing route is in scope.
@@ -144,7 +147,9 @@ Verified against the codebase and the host during planning; implementers do not 
 |---|---|
 | Every task | focused `node --test <file>` per the task steps, then `pnpm run format` and `pnpm run typecheck` |
 | Tasks 01–03 | `pnpm test` (full unit suite) |
-| Task 04 (final gate, in order) | `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`, `pnpm test:integration` |
+| Tasks 04–05 (each, in order) | `pnpm run format`, `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`, `pnpm test:integration` |
+| Task 06 | `pnpm run format:check`, `pnpm run typecheck` (docs-only) |
+| Final gate (controller, after Task 06) | `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`, `pnpm test:integration` |
 
 `pnpm test:integration` runs the built `dist/`, so build first. It needs a Docker host able to
 start the rootless Docker builder (see `docs/TESTING.md`); report unavailability exactly.
@@ -156,7 +161,27 @@ start the rootless Docker builder (see `docs/TESTING.md`); report unavailability
 | 01 | Volume inspect/remove not-found | Answer a missing volume as 404 `no such volume: <name>` so Compose can create named volumes | `volume-route-policies.ts`, `volume-route-policies.test.ts` | `node --test …/volume-route-policies.test.ts` | [tasks/01-volume-inspect-remove-not-found.md](tasks/01-volume-inspect-remove-not-found.md) |
 | 02 | Docker client configuration directory | List the host's Docker CLI plugins and prepare the per-agent directory with compose/buildx links | `docker-cli-plugins.ts`, `docker-client-configuration.ts`, `directory-path.ts` (new + 2 tests) | `node --test …/docker-cli-plugins.test.ts …/docker-client-configuration.test.ts` | [tasks/02-docker-client-configuration-directory.md](tasks/02-docker-client-configuration-directory.md) |
 | 03 | Launch wiring | Carry the directory and plugin grants through Docker access, profile application, the nono launch vector, environment, and archive removal | `agent-launch-docker-access.ts`, `docker-access.ts`, `apply-profile.ts`, `nono.ts`, `agent-docker-objects-removal.ts` + 4 test files | `pnpm test` | [tasks/03-launch-wiring-docker-client-configuration.md](tasks/03-launch-wiring-docker-client-configuration.md) |
-| 04 | Integration compose scenario and docs | Move plugins out of sandbox reach in the image, update the environment/link checks, prove the compose lifecycle, document the boundary | `test/integration/Dockerfile`, `scenarios/docker-access.ts`, `scenarios/docker-compose.ts` (new), `profile-application.test.ts`, 3 docs | `pnpm test:integration` after the full gate | [tasks/04-integration-compose-scenario.md](tasks/04-integration-compose-scenario.md) |
+| 04 | Integration image and plugin-link integrity | Plugins only in a sandbox-unreadable directory; `docker-access` proves `DOCKER_CONFIG` ≠ `BUILDX_CONFIG`, link read-only integrity, and the new write-grant expectation | `test/integration/Dockerfile`, `scenarios/docker-access.ts`, `support/nono-policy.ts` | `pnpm test:integration` after build (full gate) | [tasks/04-integration-image-link-integrity.md](tasks/04-integration-image-link-integrity.md) |
+| 05 | Integration Compose scenario | New `docker-compose` scenario proves the supported lifecycle and the file-backed-secret refusal | `scenarios/docker-compose.ts` (new), `profile-application.test.ts` | `pnpm test:integration` after build (full gate) | [tasks/05-integration-compose-scenario.md](tasks/05-integration-compose-scenario.md) |
+| 06 | Documentation | Document the client configuration directory, plugin links, supported Compose boundary, and ADR 0007 in the feature map, architecture, and testing docs | `docs/features/docker-access.md`, `docs/ARCHITECTURE.md`, `docs/TESTING.md` | `pnpm run format:check`, `pnpm run typecheck` | [tasks/06-integration-docs.md](tasks/06-integration-docs.md) |
 
 Dependencies: 01 is independent. 02 is independent of 01. 03 consumes 02's
-`DockerClientConfigurationDirectory`. 04 consumes 01 and 03.
+`DockerClientConfigurationDirectory`. 04 consumes 01 and 03. 05 consumes 04. 06 consumes 05.
+(The original single Task 04 was split after a BLOCKED attempt drifted: its gate blocker sat
+in `support/nono-policy.ts`, which the original file list omitted; its prescribed scenario
+snippets mismatched the reserved-name rule, the actual refusal text, and a leftover network;
+and its manual-acceptance step invited unbounded environment fabrication. The manual step is
+now controller-owned, below.)
+
+## Controller-owned manual macOS acceptance (not a worker task)
+
+Spec: on macOS with Docker Desktop, in a sandboxed supported-provider turn, `docker compose
+version` and `docker buildx version` succeed and the Task 05 project comes up and down; this
+settles whether nono's `--read-file` grant lets a plugin under `/Applications/Docker.app`
+execute. This is **never** dispatched to an `implement-task` worker and must not be
+simulated by fabricating a `HOME`, copying `~/.docker`, or starting a Paseo daemon, model
+server, or `opencode serve`. The controller runs it only in an already-running,
+user-provided Paseo session on a Docker Desktop host, or records it as not run with the
+reason. A prior attempt's partial evidence (links formed to `/Applications/Docker.app`
+plugins; no execution denial observed; agent creation failed on a fabricated temp `HOME`) is
+not acceptance and must not be reported as a pass.
