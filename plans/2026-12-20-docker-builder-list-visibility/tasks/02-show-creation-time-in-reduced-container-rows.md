@@ -264,7 +264,7 @@ test("a container listing shows other containers only by name, image, and state"
 with:
 
 ```ts
-test("a container listing shows other containers reduced to their visible fields, creation time included", async (t) => {
+test("a container listing shows other containers reduced to their visible fields", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");
   const rows = (await send(fixture, "GET", "/v1.56/containers/json?all=1")).json as Array<

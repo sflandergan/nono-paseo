@@ -38,14 +38,14 @@ None. This is the first task. Tasks 03 and 04 depend on it.
 - Produces:
   - `provisionDockerBuilderOnInspectOrList(matched: DockerRouteMatch, context: DockerProxyContext): Promise<ProxyErrorReply | null>`
     in `provision-docker-builder-on-request.ts`:
-    - `container-list`: awaits `context.dockerBuilder.provision()`; on rejection logs
-      `nono-paseo: could not prepare the agent's Docker builder: <reason>` via
-      `context.logger.warn` and returns `null` (the list is decided and forwarded as today).
-    - `container-inspect` naming the Docker builder (`targetContainerReference(matched)` equals
-      `context.dockerBuilder.name`): on rejection logs the same message and returns
-      `{ kind: "error", status: 500, message }`; on success returns `null`.
-    - Every other route, and an inspect not naming the Docker builder: returns `null` without
-      provisioning.
+    - Trigger: the route is `container-list`, or `container-inspect` naming the Docker builder
+      (`targetContainerReference(matched)` equals `context.dockerBuilder.name`). Every other
+      route, and an inspect not naming the Docker builder, returns `null` without provisioning.
+    - On a trigger it awaits `context.dockerBuilder.provision()` and returns `null` on success.
+    - On rejection it logs `nono-paseo: could not prepare the agent's Docker builder: <reason>`
+      via `context.logger.warn`, then returns `{ kind: "error", status: 500, message }` for
+      `container-inspect` and `null` for `container-list` (the list is decided and forwarded as
+      today).
   - The relay in `http-request-relay.ts` keeps its current shape; only the import and call name
     change (`provisionDockerBuilderOnInspectOrList` at line 48, imported from
     `./provision-docker-builder-on-request.ts` at line 28).
@@ -93,7 +93,7 @@ immediately after the existing test "an inspect finds a stopped Docker builder a
 again" (ends at line 47). No new imports are needed.
 
 ```ts
-test("listing containers before any inspect creates, records, and starts the Docker builder and shows its row in full", async (t) => {
+test("listing containers starts a missing Docker builder and shows its row in full", async (t) => {
   const fixture = await startFixture(t);
   const reply = await send(fixture, "GET", "/v1.56/containers/json?all=1");
   assert.equal(reply.status, 200, reply.text);
@@ -107,7 +107,7 @@ test("listing containers before any inspect creates, records, and starts the Doc
   assert.ok("Mounts" in builderRow);
 });
 
-test("a container list whose Docker builder cannot be prepared still shows the daemon's containers without the Docker builder", async (t) => {
+test("a container list that failed to start a Docker builder still shows the daemon's other containers", async (t) => {
   const fixture = await startFixture(t);
   fixture.daemon.createStatus = 500;
   const reply = await send(fixture, "GET", "/v1.56/containers/json?all=1");
@@ -182,26 +182,26 @@ export async function provisionDockerBuilderOnInspectOrList(
   matched: DockerRouteMatch,
   context: DockerProxyContext,
 ): Promise<ProxyErrorReply | null> {
-  const routeName = matched.policy.route.name;
-  if (routeName === "container-list") {
-    try {
-      await context.dockerBuilder.provision();
-    } catch (error) {
-      context.logger.warn(preparationFailureMessage(error));
-    }
-    return null;
-  }
-  if (routeName !== "container-inspect") return null;
-  const reference: string = targetContainerReference(matched);
-  if (reference !== context.dockerBuilder.name) return null;
+  if (!isProvisioningTrigger(matched, context)) return null;
   try {
     await context.dockerBuilder.provision();
     return null;
   } catch (error) {
     const message = preparationFailureMessage(error);
     context.logger.warn(message);
-    return { kind: "error", status: 500, message };
+    return matched.policy.route.name === "container-inspect"
+      ? { kind: "error", status: 500, message }
+      : null;
   }
+}
+
+/** Whether the request is a container list, or an inspect naming the agent's Docker builder. */
+function isProvisioningTrigger(matched: DockerRouteMatch, context: DockerProxyContext): boolean {
+  const routeName = matched.policy.route.name;
+  if (routeName === "container-list") return true;
+  if (routeName !== "container-inspect") return false;
+  const reference: string = targetContainerReference(matched);
+  return reference === context.dockerBuilder.name;
 }
 
 /** The warning and 500-reply message when the agent's Docker builder cannot be prepared. */
@@ -212,13 +212,16 @@ function preparationFailureMessage(error: unknown): string {
 
 Why this shape:
 
-- The `container-list` branch comes first and never touches `targetContainerReference`, which
-  would throw for the list route (its target is `null`).
-- Both branches share `preparationFailureMessage`, so the inspect 500 reply text is byte-for-byte
-  what it was before (existing test at `docker-builder-proxy.test.ts:56` asserts it).
-- The function is under the 40-line review threshold in CODING_GUIDELINES; do not merge the
-  two `try` blocks, because the inspect path must return the reply while the list path must
-  return `null`.
+- One trigger condition and one `try`/`catch` serve both routes: the failure is logged the same
+  way, and only the returned value differs (the 500 reply for an inspect, `null` for a list).
+- `isProvisioningTrigger` returns for `container-list` before calling `targetContainerReference`,
+  which would throw for the list route (its target is `null`). Keep the `const reference: string`
+  annotation: `ContainerReference` and `DockerBuilderName` are distinct branded types and
+  comparing them directly does not typecheck.
+- `preparationFailureMessage` is shared, so the inspect 500 reply text is byte-for-byte what it
+  was before (the existing "an inspect that cannot prepare the Docker builder is answered 500"
+  test asserts it).
+- Both functions are under the 40-line review threshold in CODING_GUIDELINES.
 
 - [ ] **Step 4: Point the relay at the new module and delete the old one**
 
@@ -316,7 +319,7 @@ Step 4; verify with `git status` that exactly these five paths are staged before
 
 ## Acceptance checks
 
-- A list issued before any inspect creates, records, and starts the Docker builder, and its
+- A container list creates, records, and starts a missing Docker builder, and its
   whole row (including `Mounts`) is in the reply.
 - A failed provisioning on list still returns 200 with the daemon's rows and no builder row.
 - Inspect behavior is byte-for-byte unchanged, including the 500 message; all pre-existing

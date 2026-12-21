@@ -22,8 +22,8 @@ Docker Engine API (reviewed version 1.56), fake-daemon proxy fixtures, Docker in
 
 - Provisioning triggers are exactly: `container-inspect` naming the Docker builder (existing
   behavior, unchanged) and `container-list` (`GET /containers/json`) regardless of query
-  parameters. No `buildx ls`-specific trigger unless Task 03's integration finding proves the
-  exec-create fallback necessary.
+  parameters. `docker buildx ls` inspects the Docker builder, so the inspect trigger covers it;
+  there is no exec-create or `buildx ls`-specific trigger.
 - Provisioning failure on `container-inspect`: unchanged 500 reply starting
   `nono-paseo: could not prepare the agent's Docker builder:`.
 - Provisioning failure on `container-list`: the list is still decided and forwarded; the failure
@@ -37,7 +37,8 @@ Docker Engine API (reviewed version 1.56), fake-daemon proxy fixtures, Docker in
 - The agent's own rows stay whole; other containers' rows stay reduced, gaining only `Created`.
   Cross-agent list visibility beyond that is unchanged (deferred policy question in the spec).
 - The per-agent Agent Docker objects file format is unchanged; no state migration.
-- ADR 0004's text is not rewritten; the broadened trigger is recorded as ADR 0006 extending it.
+- ADR 0004's text is not rewritten; the broadened trigger is recorded as ADR 0006, which adds a
+  trigger to the Docker builder ADR 0004 introduced.
 - Glossary (`docs/contexts/runtime-security/CONTEXT.md`): no new terms, no changes.
 - Verification gate (in order): `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`,
   `pnpm build`, `pnpm test:integration`.
@@ -84,17 +85,13 @@ Docker builder they provision (file `provision-docker-builder-on-request.ts`, fu
 
 - **Module/function name:** file `provision-docker-builder-on-request.ts`, function
   `provisionDockerBuilderOnInspectOrList` (user-selected mix: short file name, function naming
-  both triggers). The shorter file name also survives Task 03's conditional rename of the
-  function if the exec-create fallback fires.
+  both triggers).
 - **List-failure warning:** reuse the existing message
   `nono-paseo: could not prepare the agent's Docker builder: <reason>`, logged via
   `context.logger.warn` only on the list path; inspect keeps returning it as the 500 reply.
-- **`docker buildx ls` traversal:** Task 03 runs `docker buildx ls` first on a fresh agent as
-  the decisive check. If it passes with only the inspect+list triggers, the recorded finding
-  is that the inspect trigger covers `buildx ls`. If it fails because the builder was never
-  provisioned, Task 03's fallback steps (exact code and tests written there) add exec-create
-  provisioning by builder name with inspect-identical 500-on-failure semantics. Either way
-  the finding is recorded in ADR 0006 (Task 04 gives the exact sentence for each outcome).
+- **`docker buildx ls` traversal:** established: `buildx ls` inspects the Docker builder, so
+  the existing inspect trigger covers it. Task 03 keeps a fresh-agent `docker buildx ls` check
+  as the regression proof, and ADR 0006 records the finding (Task 04).
 
 ## Task Overview
 
@@ -102,8 +99,8 @@ Docker builder they provision (file `provision-docker-builder-on-request.ts`, fu
 |---|---|---|---|---|---|
 | 01 | Provision the Docker builder on container lists | Generalize and rename the relay provisioning step so a container list provisions the Docker builder (log-only on failure) while the inspect path is unchanged | `provision-docker-builder-on-request.ts` (create), `provision-docker-builder-on-inspect.ts` (delete), `http-request-relay.ts`, `docker-request-decision.ts`, `docker-builder-proxy.test.ts` | `node --test test/runtime-security/docker-access/docker-daemon-proxy/docker-builder-proxy.test.ts`, `pnpm run typecheck`, `pnpm run format:check` | [tasks/01-provision-docker-builder-on-container-list.md](tasks/01-provision-docker-builder-on-container-list.md) |
 | 02 | Show creation time in reduced container rows | Add `Created` to `VISIBLE_FIELDS_OF_OTHER_CONTAINERS`; update route-policy expectations and the fake daemon's list rows | `container-operation-route-policies.ts`, `container-operation-route-policies.test.ts`, `fake-docker-daemon.ts`, `http-request-relay.test.ts` | `node --test` on the route-policy and HTTP-relay test files, `pnpm run typecheck`, `pnpm run format:check` | [tasks/02-show-creation-time-in-reduced-container-rows.md](tasks/02-show-creation-time-in-reduced-container-rows.md) |
-| 03 | Prove the builder is visible before the first build | Integration: on fresh agents, `docker ps -a` and `docker buildx ls` each surface the Docker builder before any build; execute the written exec-create fallback only if the buildx-first check proves it necessary | `test/integration/scenarios/docker-builds.ts`; conditionally `provision-docker-builder-on-request.ts`, `http-request-relay.ts`, `docker-builder-proxy.test.ts` | `pnpm run typecheck`, `pnpm build`, `pnpm test:integration` | [tasks/03-prove-builder-visible-before-first-build.md](tasks/03-prove-builder-visible-before-first-build.md) |
-| 04 | Record the decision and update docs | ADR 0006 extending ADR 0004, ADR index, `docs/features/docker-access.md`, and README lifecycle wording | `docs/adr/0006-provision-docker-builder-on-container-list.md` (create), `docs/adr/index.md`, `docs/features/docker-access.md`, `README.md` | `grep` for the retired module name; documentation-only change, no application checks | [tasks/04-record-decision-and-update-docs.md](tasks/04-record-decision-and-update-docs.md) |
+| 03 | Prove the builder is visible before the first build | Integration: on fresh agents, `docker ps -a` and `docker buildx ls` each surface the Docker builder before any build | `test/integration/scenarios/docker-builds.ts` | `pnpm run typecheck`, `pnpm build`, `pnpm test:integration` | [tasks/03-prove-builder-visible-before-first-build.md](tasks/03-prove-builder-visible-before-first-build.md) |
+| 04 | Record the decision and update docs | ADR 0006 adding a trigger to ADR 0004's Docker builder, ADR index, `docs/features/docker-access.md`, and README lifecycle wording | `docs/adr/0006-provision-docker-builder-on-container-list.md` (create), `docs/adr/index.md`, `docs/features/docker-access.md`, `README.md` | `grep` for the retired module name; documentation-only change, no application checks | [tasks/04-record-decision-and-update-docs.md](tasks/04-record-decision-and-update-docs.md) |
 
 ## Verification Baseline
 
@@ -125,8 +122,8 @@ Focused per-task commands are in each task file. `pnpm test:integration` runs th
 ## Assumptions
 
 - The user-selected names above (file `provision-docker-builder-on-request.ts`, function
-  `provisionDockerBuilderOnInspectOrList`, reused log-only warning message, and the
-  inspect+list-with-fallback handling of `docker buildx ls`) were confirmed interactively
-  during planning; they are decisions, not assumptions. No other fork remains.
+  `provisionDockerBuilderOnInspectOrList`, reused log-only warning message) and the finding that
+  `docker buildx ls` is covered by the inspect trigger were confirmed by the user; they are
+  decisions, not assumptions. No other fork remains.
 - ADR 0006's date is the implementation date (`date +%F` at Task 04 execution time), matching
   ADR 0005's convention of dating acceptance on the day of recording.

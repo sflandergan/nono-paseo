@@ -2,37 +2,32 @@
 
 ## Objective
 
-Record the broadened Docker builder provisioning trigger as ADR 0006 extending ADR 0004, and
-update the Docker access feature map and README lifecycle wording to match the implemented
-behavior (including Task 03's recorded `docker buildx ls` finding).
+Record the broadened Docker builder provisioning trigger as ADR 0006, which adds a trigger to
+ADR 0004's Docker builder, and update the Docker access feature map and README lifecycle
+wording to match the implemented behavior.
 
 ## Files
 
 - Create: `docs/adr/0006-provision-docker-builder-on-container-list.md`
-- Modify: `docs/adr/index.md:10` (append row 0006 after row 0005)
+- Modify: `docs/adr/index.md:11` (append row 0006 after row 0005)
 - Modify: `docs/features/docker-access.md` (builder bullet lines 25-26, Main Packages entry
   lines 52-53, ADR 0004 bullet lines 61-67 area, provisioning bullet lines 70-74)
-- Modify: `README.md:195-199`
+- Modify: `README.md:195-198`
 - No change: `docs/contexts/runtime-security/CONTEXT.md` (glossary — no new terms),
   `docs/adr/0004-buildkit-through-per-agent-docker-builders.md` (text not rewritten)
 
 ## Dependencies
 
-Tasks 01-03. In particular, read Task 03's recorded finding (integration commit message
-body, per Task 03 Step 5) before writing Step 1: it selects between the two marked
-sentences in the ADR and the two marked variants in Steps 3-4. If Task 03 executed its
-Step 6 fallback (Outcome B), use every "(Outcome B)" variant; otherwise (Outcome A) use
-the base text.
+Tasks 01-03.
 
 ## Interfaces
 
 - Consumes: the implemented trigger set from Task 01 (`container-inspect` naming the Docker
-  builder; `container-list` regardless of query) and, in Outcome B, Task 03 Step 6.1
-  (`exec-create` naming the Docker builder); the log-only list-failure contract and the
+  builder; `container-list` regardless of query); the log-only list-failure contract and the
   reused message `nono-paseo: could not prepare the agent's Docker builder:`; the `Created`
   field addition from Task 02.
 - Produces: ADR 0006 as the durable record that provisioning happens on first inspect **or**
-  first container list (extending ADR 0004), the indexed ADR list entry, and feature-map /
+  first container list (adding a trigger to the Docker builder ADR 0004 introduced), the indexed ADR list entry, and feature-map /
   README wording that states the built behavior.
 
 ## Steps
@@ -43,7 +38,7 @@ Run `date +%F` and use its output wherever `<DATE>` appears below (expected `202
 implemented the same day this plan was written).
 
 Create `docs/adr/0006-provision-docker-builder-on-container-list.md` with exactly this
-content (Outcome A shown; for Outcome B replace the one marked paragraph):
+content:
 
 ```markdown
 # ADR 0006 — Provision the Docker builder on the first container list as well as the first inspect
@@ -83,9 +78,13 @@ synthesized: every list row originates from the daemon and the proxy only trims 
 the builder row matches what a following inspect sees. Reduced rows for other containers
 gain `Created`; their other fields stay reduced and the agent's own rows stay whole.
 
-<BUILDX_SENTENCE>
+`docker buildx ls` on a fresh agent reaches the Docker builder by inspecting it by name — the
+same traversal `docker buildx build` makes — so the existing inspect trigger covers it. The
+Docker integration scenario proves it by running `docker buildx ls` as a fresh agent's first
+Docker operation and finding the builder provisioned. No other trigger is added.
 
-This extends ADR 0004 (provisioning on first inspect); ADR 0004's text is not rewritten.
+This adds a provisioning trigger to the per-agent Docker builder introduced by ADR 0004; ADR
+0004's text is not rewritten.
 
 ## Consequences
 
@@ -93,6 +92,11 @@ This extends ADR 0004 (provisioning on first inspect); ADR 0004's text is not re
   wait for that creation/start), so the builder is verifiable before the first build. The
   builder then idles out after the existing idle timeout and restarts on the next list or
   inspect.
+- Every container list re-arms the Docker builder's idle timer, so a client that lists
+  containers regularly (for example a `docker ps` loop) keeps the builder running.
+- Provisioning has no overall deadline. When the daemon socket accepts connections but never
+  answers, a list waits for the 15 s timeout of each sequential provisioning request before it
+  is decided.
 - Builders of agents that never list containers or build are unaffected. No state migration:
   the per-agent Agent Docker objects file format is unchanged.
 - Reduced listing rows disclose other containers' creation timestamps. Their `Status`
@@ -102,29 +106,9 @@ This extends ADR 0004 (provisioning on first inspect); ADR 0004's text is not re
   created are ordinary Agent Docker objects and are removed on archive as today.
 ```
 
-`<BUILDX_SENTENCE>` (Outcome A — inspect covers buildx ls):
-
-```markdown
-`docker buildx ls` on a fresh agent reaches the Docker builder by inspecting it by name —
-the same traversal `docker buildx build` makes — so the existing inspect trigger covers it.
-This is proven by the Docker integration scenario, which runs `docker buildx ls` as a fresh
-agent's first Docker operation and finds the builder provisioned; no exec-create trigger
-was needed.
-```
-
-`<BUILDX_SENTENCE>` (Outcome B — fallback was required; replace the paragraph above with):
-
-```markdown
-`docker buildx ls` on a fresh agent reaches the Docker builder only by creating an exec in
-it by name, so provisioning also triggers on an exec-create naming the Docker builder, with
-the same 500-on-failure reply as the inspect. This is proven by the Docker integration
-scenario, which runs `docker buildx ls` as a fresh agent's first Docker operation and finds
-the builder provisioned.
-```
-
 - [ ] **Step 2: Index ADR 0006**
 
-In `docs/adr/index.md`, after the 0005 row (line 10), append:
+In `docs/adr/index.md`, after the 0005 row (line 11), append:
 
 ```markdown
 | 0006 | Provision the Docker builder on the first container list as well as the first inspect | Accepted | [0006-provision-docker-builder-on-container-list.md](0006-provision-docker-builder-on-container-list.md) |
@@ -141,20 +125,12 @@ In `docs/features/docker-access.md`:
   buildx inspects it, stopped after 15 minutes without an exec connection, and removed on archive.
 ```
 
-with (Outcome A):
+with:
 
 ```markdown
   BuildKit (`/grpc`, `/session`) stays refused. The Docker builder is created and started when
   buildx inspects it or when the agent lists containers, stopped after 15 minutes without an
   exec connection, and removed on archive.
-```
-
-Outcome B variant of the replacement:
-
-```markdown
-  BuildKit (`/grpc`, `/session`) stays refused. The Docker builder is created and started when
-  buildx inspects it, when the agent lists containers, or when buildx creates an exec in it by
-  name, stopped after 15 minutes without an exec connection, and removed on archive.
 ```
 
 2. Main Packages entry: replace lines 52-53:
@@ -164,16 +140,13 @@ Outcome B variant of the replacement:
   the proxy step that provisions the Docker builder when buildx inspects it.
 ```
 
-with (Outcome A):
+with:
 
 ```markdown
 - `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` —
   the proxy step that provisions the Docker builder when buildx inspects it or the agent lists
   containers.
 ```
-
-Outcome B variant: end the description with "…when buildx inspects it, when the agent lists
-containers, or when buildx creates an exec in it by name." (same file path).
 
 3. ADR bullets: after the ADR 0004 bullet (ends line 67, "There is no per-project enablement
 switch (#19)."), insert:
@@ -194,7 +167,7 @@ switch (#19)."), insert:
   error.
 ```
 
-with (Outcome A):
+with:
 
 ```markdown
 - Provisioning happens on the container inspect that buildx always makes before it connects and
@@ -205,22 +178,9 @@ with (Outcome A):
   daemon's containers without the Docker builder until a later provision succeeds.
 ```
 
-Outcome B variant of the replacement:
-
-```markdown
-- Provisioning happens on the container inspect that buildx always makes before it connects, on
-  a container list (`docker ps`), and on an exec-create naming the Docker builder (`docker
-  buildx ls` reaches it only that way): a failure on the inspect or exec-create answers it with
-  a 500 starting `nono-paseo: could not prepare the agent's Docker builder:` (visible on a direct
-  inspect and in the plugin log), while buildx itself retries the failed inspect and then fails
-  with a deadline error; a failure on a list is only logged with the same message, and the list
-  still shows the daemon's containers without the Docker builder until a later provision
-  succeeds.
-```
-
 - [ ] **Step 4: Update the README lifecycle wording**
 
-In `README.md`, replace lines 195-199:
+In `README.md`, replace lines 195-198:
 
 ```markdown
 Each agent's Docker builder is a rootless `moby/buildkit` container (pinned by digest, started with
@@ -229,7 +189,7 @@ the agent's first build,
 stops after 15 minutes without a build, and removes when the agent is archived. It is one of the
 ```
 
-with (Outcome A):
+with:
 
 ```markdown
 Each agent's Docker builder is a rootless `moby/buildkit` container (pinned by digest, started with
@@ -237,9 +197,6 @@ Each agent's Docker builder is a rootless `moby/buildkit` container (pinned by d
 the agent first builds, lists containers, or buildx inspects it,
 stops after 15 minutes without a build, and removes when the agent is archived. It is one of the
 ```
-
-Outcome B variant: "creates when the agent first builds, lists containers, or buildx connects to
-it," instead of "creates when the agent first builds, lists containers, or buildx inspects it,".
 
 Do not touch the "reduced listing rows" sentence at line 204 ("other containers appear as reduced
 listing rows") — it remains accurate.
@@ -251,9 +208,8 @@ Expected: no matches (exit code 1). The retired module name must not survive in 
 feature map, or the README; ADR 0006 deliberately does not name files.
 
 Run: `grep -rn "provisionDockerBuilderOnInspect" src test`
-Expected (Outcome A): only `provisionDockerBuilderOnInspectOrList` occurrences in
-`provision-docker-builder-on-request.ts` and `http-request-relay.ts`. Expected (Outcome B):
-only `provisionDockerBuilderOnInspectListOrExecCreate` occurrences in those two files.
+Expected: only `provisionDockerBuilderOnInspectOrList` occurrences, in
+`provision-docker-builder-on-request.ts` and `http-request-relay.ts`.
 
 Run: `git diff --stat` and `git status --short`
 Expected: exactly the four documentation paths of this task are modified/created
@@ -274,11 +230,11 @@ git commit -m "docs: record Docker builder provisioning on container lists (ADR 
 
 ## Acceptance checks
 
-- ADR 0006 exists, is indexed, extends ADR 0004 without modifying it, and its `docker buildx ls`
-  paragraph matches Task 03's recorded finding exactly (Outcome A or B sentence, not both).
-- `docs/features/docker-access.md` names the new module, states both (or all three, Outcome B)
-  provisioning triggers in the builder bullet and the provisioning decision bullet with the
-  log-only list-failure semantics, and links ADR 0006.
-- README states the builder is created on first build/list (and buildx inspect/connect)
+- ADR 0006 exists, is indexed, adds a trigger to ADR 0004's Docker builder without modifying
+  ADR 0004, and states that `docker buildx ls` is covered by the inspect trigger.
+- `docs/features/docker-access.md` names the new module, states both provisioning triggers in
+  the builder bullet and the provisioning bullet with the log-only list-failure semantics, and
+  links ADR 0006.
+- README states the builder is created on first build, container list, or buildx inspect
   rather than only on first build.
 - No reference to `provision-docker-builder-on-inspect` remains anywhere it would mislead.

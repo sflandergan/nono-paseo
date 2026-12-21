@@ -63,10 +63,9 @@ components are introduced.
   builder container or creates it, records it as an Agent Docker object, and starts it if
   stopped. Concurrent or repeated provisioning keeps the provisioner's current semantics.
 - No `buildx ls`-specific trigger: the proxy observes only the API calls a client makes, never
-  the client command itself. Buildx reaches a `docker-container://` node by inspecting its
-  container before connecting — the same path `buildx build` uses — so the existing inspect
-  trigger covers `buildx ls` (verified by the integration expectation under Testing; the named
-  fallback there covers the contrary finding).
+  the client command itself. `docker buildx ls` inspects the builder's container before
+  connecting — the same path `buildx build` uses — so the existing inspect trigger covers it
+  (the integration expectation under Testing keeps proving it).
 - `VISIBLE_FIELDS_OF_OTHER_CONTAINERS` gains `Created`, so reduced rows render a real creation
   time instead of the epoch. The owning agent's rows are unaffected (already whole).
 
@@ -117,8 +116,7 @@ the **Docker builder** (glossary term), one of the agent's Agent Docker objects.
 Per `docs/TESTING.md` (TDD, lowest layer that observes the behavior):
 
 - Proxy-level tests with the fake daemon fixture:
-  - A container list issued before any inspect provisions the Docker builder and shows its row
-    whole in the reply.
+  - A container list provisions a missing Docker builder and shows its row whole in the reply.
   - A container list whose provisioning fails still returns 200 with the daemon's rows (builder
     absent): assert this observable outcome, not the logged warning.
   - Existing inspect-provisioning tests (create/record/start, stopped-builder restart, 500 on
@@ -126,19 +124,16 @@ Per `docs/TESTING.md` (TDD, lowest layer that observes the behavior):
 - Route-policy test: reduced rows now include `Created`; agent rows unchanged.
 - Integration (existing Docker suite, whose image carries system-wide CLI plugins): on a fresh
   sandboxed agent, `docker ps -a` shows the agent's builder before any build, and
-  `docker buildx ls` reports the `nono-paseo` builder. The expected traversal is the existing
-  inspect trigger (buildx inspects the builder container by name before connecting). If `buildx
-  ls` turns out to reach the builder only by exec-create into it, the fallback within this
-  spec's provisioning step is to also provision on exec-create targeting the builder by name —
-  recorded as a finding for the implementation plan, not silently dropped.
+  `docker buildx ls` reports the `nono-paseo` builder. The traversal is the existing inspect
+  trigger (buildx inspects the builder container by name before connecting).
 - Gate: `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`,
   `pnpm test:integration`.
 
 ## Documentation and decisions
 
-- Record the broadened provisioning trigger as ADR 0006, extending ADR 0004 (provisioning on
-  first inspect **or** first container list), and index it in `docs/adr/index.md`. ADR 0004's
-  text is not rewritten.
+- Record the broadened provisioning trigger (first inspect **or** first container list) as ADR
+  0006, adding a trigger to the Docker builder ADR 0004 introduced, and index it in
+  `docs/adr/index.md`. ADR 0004's text is not rewritten.
 - Update `docs/features/docker-access.md`: the builder is created/started when buildx inspects
   it **or when the agent lists containers**, stopped after the idle timeout, removed on archive;
   and update its Main Packages entry point and Non-obvious Decisions provisioning bullet for the
@@ -169,8 +164,7 @@ Per `docs/TESTING.md` (TDD, lowest layer that observes the behavior):
 
 ## Open questions
 
-None blocking. The `docker buildx ls` traversal noted under Testing expectations is resolved
-during implementation and recorded in the plan.
+None blocking.
 
 Deferred policy question (recorded during brainstorm): whether other containers should appear
 in an agent's list at all — even redacted — was questioned (sandbox model: agents see only
