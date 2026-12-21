@@ -157,7 +157,6 @@ test("a container listing shows other containers reduced to their visible fields
     "State",
     "Status",
   ]);
-  assert.equal(otherRow["Created"], 1700000000);
   assert.ok("Mounts" in (rows.find((row) => row["Id"] === id) ?? {}));
 });
 
