@@ -11,7 +11,7 @@ import {
   textUntil,
 } from "./proxy-test-support.ts";
 
-/** The Docker daemon proxy's handling of an agent's Docker builder: provisioning on inspect and exec activity. */
+/** The Docker daemon proxy's handling of an agent's Docker builder: provisioning on inspect and container list, and exec activity. */
 
 function creations(daemon: { readonly received: readonly { method: string; path: string }[] }) {
   return daemon.received.filter(
@@ -44,6 +44,41 @@ test("an inspect finds a stopped Docker builder and starts it again", async (t) 
   assert.equal(reply.status, 200, reply.text);
   assert.equal(fixture.daemon.container(fixture.builderName)?.running, true);
   assert.equal(creations(fixture.daemon), 1);
+});
+
+test("listing containers starts a missing Docker builder and shows its row in full", async (t) => {
+  const fixture = await startFixture(t);
+  const reply = await send(fixture, "GET", "/v1.56/containers/json?all=1");
+  assert.equal(reply.status, 200, reply.text);
+  const builderId = fixture.resources.dockerBuilder();
+  assert.ok(builderId !== null);
+  assert.equal(fixture.daemon.container(fixture.builderName)?.running, true);
+  assert.equal(creations(fixture.daemon), 1);
+  const rows = reply.json as Array<Record<string, unknown>>;
+  const builderRow = rows.find((row) => row["Id"] === builderId) ?? {};
+  assert.deepEqual(builderRow["Names"], [`/${fixture.builderName}`]);
+  assert.ok("Mounts" in builderRow);
+});
+
+test("a container list that failed to start a Docker builder still shows the daemon's other containers", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.createStatus = 500;
+  const reply = await send(fixture, "GET", "/v1.56/containers/json?all=1");
+  assert.equal(reply.status, 200, reply.text);
+  assert.equal(creations(fixture.daemon), 1);
+  assert.equal(fixture.resources.dockerBuilder(), null);
+  const rows = reply.json as Array<Record<string, unknown>>;
+  assert.ok(
+    rows.some((row) =>
+      ((row["Names"] as readonly string[] | undefined) ?? []).includes("/other-db"),
+    ),
+  );
+  assert.equal(
+    rows.some((row) =>
+      ((row["Names"] as readonly string[] | undefined) ?? []).includes(`/${fixture.builderName}`),
+    ),
+    false,
+  );
 });
 
 test("an inspect that cannot prepare the Docker builder is answered 500", async (t) => {

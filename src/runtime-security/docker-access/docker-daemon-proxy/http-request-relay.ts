@@ -25,7 +25,7 @@ import {
   sendErrorReply,
   unreachableReply,
 } from "./proxy-error-reply.ts";
-import { provisionDockerBuilderOnInspect } from "./provision-docker-builder-on-inspect.ts";
+import { provisionDockerBuilderOnInspectOrList } from "./provision-docker-builder-on-request.ts";
 
 /**
  * Relays one plain HTTP Docker request through the request policy and the daemon: reads the body
@@ -45,7 +45,7 @@ export async function relayHttpRequest(
     req.resume();
     return sendErrorReply(res, deniedReply(matched));
   }
-  const builderFailure = await provisionDockerBuilderOnInspect(matched, context);
+  const builderFailure = await provisionDockerBuilderOnInspectOrList(matched, context);
   if (builderFailure !== null) {
     req.resume();
     return sendErrorReply(res, builderFailure);

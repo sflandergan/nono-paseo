@@ -141,7 +141,7 @@ test("a daemon error reply without a message is relayed with the status and look
   assert.equal(messageOf(reply), "Docker daemon answered 500 to /containers/web/json");
 });
 
-test("a container listing shows other containers only by name, image, and state", async (t) => {
+test("a container listing shows other containers reduced to their visible fields", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");
   const rows = (await send(fixture, "GET", "/v1.56/containers/json?all=1")).json as Array<
@@ -149,6 +149,7 @@ test("a container listing shows other containers only by name, image, and state"
   >;
   const otherRow = rows.find((row) => row["Id"] === OTHER_CONTAINER_ID) ?? {};
   assert.deepEqual(Object.keys(otherRow).sort(), [
+    "Created",
     "Id",
     "Image",
     "Names",
