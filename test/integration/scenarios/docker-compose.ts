@@ -72,7 +72,14 @@ async function assertComposeLifecycle(
   agent: PaseoAgentHandle,
   names: ComposeProject,
 ): Promise<void> {
-  const lines = [
+  await writeComposeFile(environment, agent, names);
+  await assertComposeUpCreatesProjectObjects(environment, agent, names);
+  await assertComposeObservesRunningProject(environment, agent, names);
+  await assertComposeDownRemovesProjectObjects(environment, agent, names);
+}
+
+function composeFileLines(names: ComposeProject): string[] {
+  return [
     "services:",
     "  db:",
     "    image: alpine:3.20",
@@ -95,36 +102,49 @@ async function assertComposeLifecycle(
     "volumes:",
     "  data:",
   ];
+}
+
+async function writeComposeFile(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  names: ComposeProject,
+): Promise<void> {
+  const lines = composeFileLines(names);
   const written = await runScriptedTurn(environment, agent, uniqueName("composewrite"), {
     writeComposeFile: `mkdir -p ${names.directory} && printf '%b' '${lines.join("\\n")}\\n' > ${names.composeFile}`,
   });
   assertSuccess(written.writeComposeFile);
+}
 
+async function assertComposeUpCreatesProjectObjects(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  names: ComposeProject,
+): Promise<void> {
   const up = await runScriptedTurn(environment, agent, uniqueName("composeup"), {
     upProject: `docker compose -p ${names.project} -f ${names.composeFile} up -d --wait --wait-timeout 60`,
   });
   assertSuccess(up.upProject);
-  assert.equal(
-    await hostDockerHas("container", names.dbContainer),
-    true,
-    `the host daemon has the compose db container ${names.dbContainer}`,
-  );
-  assert.equal(
-    await hostDockerHas("container", names.appContainer),
-    true,
-    `the host daemon has the compose app container ${names.appContainer}`,
-  );
-  assert.equal(
-    await hostDockerHas("network", names.network),
-    true,
-    `the host daemon has the compose project network ${names.network}`,
-  );
-  assert.equal(
-    await hostDockerHas("volume", names.volume),
-    true,
-    `the host daemon has the compose named volume ${names.volume}`,
-  );
+  const objects: [string, string, string][] = [
+    ["container", names.dbContainer, "compose db container"],
+    ["container", names.appContainer, "compose app container"],
+    ["network", names.network, "compose project network"],
+    ["volume", names.volume, "compose named volume"],
+  ];
+  for (const [kind, name, description] of objects) {
+    assert.equal(
+      await hostDockerHas(kind, name),
+      true,
+      `the host daemon has the ${description} ${name}`,
+    );
+  }
+}
 
+async function assertComposeObservesRunningProject(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  names: ComposeProject,
+): Promise<void> {
   const calls = await runScriptedTurn(environment, agent, uniqueName("composeobserve"), {
     listRunning: `docker compose -p ${names.project} -f ${names.composeFile} ps --status running`,
     showPort: `docker compose -p ${names.project} -f ${names.composeFile} port app 8080`,
@@ -146,27 +166,26 @@ async function assertComposeLifecycle(
     calls.readLogs.output.includes(`db-${names.token}`),
     `expected the db logs to contain its start line: ${calls.readLogs.output}`,
   );
+}
 
+async function assertComposeDownRemovesProjectObjects(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+  names: ComposeProject,
+): Promise<void> {
   const down = await runScriptedTurn(environment, agent, uniqueName("composedown"), {
     downProject: `docker compose -p ${names.project} -f ${names.composeFile} down --volumes --remove-orphans`,
   });
   assertSuccess(down.downProject);
-  await waitFor(
-    "the compose project's db container to be removed",
-    async () => !(await hostDockerHas("container", names.dbContainer)),
-  );
-  await waitFor(
-    "the compose project's app container to be removed",
-    async () => !(await hostDockerHas("container", names.appContainer)),
-  );
-  await waitFor(
-    "the compose project network to be removed",
-    async () => !(await hostDockerHas("network", names.network)),
-  );
-  await waitFor(
-    "the compose project volume to be removed",
-    async () => !(await hostDockerHas("volume", names.volume)),
-  );
+  const objects: [string, string, string][] = [
+    ["container", names.dbContainer, "the compose project's db container"],
+    ["container", names.appContainer, "the compose project's app container"],
+    ["network", names.network, "the compose project network"],
+    ["volume", names.volume, "the compose project volume"],
+  ];
+  for (const [kind, name, description] of objects) {
+    await waitFor(`${description} to be removed`, async () => !(await hostDockerHas(kind, name)));
+  }
 }
 
 async function assertFileBackedSecretRefused(

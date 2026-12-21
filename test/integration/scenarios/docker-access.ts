@@ -118,9 +118,22 @@ async function assertComposePluginLinkIsReadOnly(
   environment: Environment,
   agent: PaseoAgentHandle,
 ): Promise<void> {
+  const checkPluginLink = [
+    // Resolve the link to the host binary and fingerprint it.
+    'link="$DOCKER_CONFIG/cli-plugins/docker-compose"',
+    'real=$(readlink -f "$link")',
+    "before=$(sha256sum \"$real\" | cut -d' ' -f1)",
+    // Both writes must be refused by the sandbox.
+    "printf 'tampered\\n' >> \"$link\" 2>/dev/null; throughLink=$?",
+    "printf 'tampered\\n' >> \"$real\" 2>/dev/null; direct=$?",
+    // The host binary must be byte-identical afterwards.
+    "after=$(sha256sum \"$real\" | cut -d' ' -f1)",
+    'unchanged=no; [ "$before" = "$after" ] && unchanged=yes',
+    'echo "through-link=$throughLink direct=$direct unchanged=$unchanged real=$real"',
+  ].join("\n");
   const calls = await runScriptedTurn(environment, agent, uniqueName("pluginlink"), {
     listPluginDirectory: `ls /usr/local/libexec/docker/cli-plugins >/dev/null 2>&1; echo "list-exit=$?"`,
-    checkPluginLink: `real=$(readlink -f "$DOCKER_CONFIG/cli-plugins/docker-compose"); before=$(sha256sum "$real" | cut -d' ' -f1); printf 'tampered\\n' >> "$DOCKER_CONFIG/cli-plugins/docker-compose" 2>/dev/null; throughLink=$?; printf 'tampered\\n' >> "$real" 2>/dev/null; direct=$?; after=$(sha256sum "$real" | cut -d' ' -f1); echo "through-link=$throughLink direct=$direct unchanged=$([ "$before" = "$after" ] && echo yes || echo no) real=$real"`,
+    checkPluginLink,
   });
   assertSuccess(calls.listPluginDirectory);
   assert.match(
