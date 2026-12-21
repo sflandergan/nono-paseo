@@ -37,8 +37,10 @@ const IDLE_STOP_TIMEOUT_MS = DOCKER_BUILDER_IDLE_MS + 60_000;
 const FULL_CAPABILITIES = /Cap(?:Eff|Bnd):\s*(?:000001ffffffffff|0000003fffffffff)/i;
 
 /**
- * An agent of a supported provider builds images with BuildKit through its own Docker builder:
- * `docker buildx build --load`, plain `docker build`, and `docker compose build` of a Dockerfile
+ * On fresh agents, `docker ps -a` and `docker buildx ls` each show the agent's Docker builder
+ * before any build runs; then an agent of a supported provider builds images with BuildKit
+ * through its own Docker builder: `docker buildx build --load`, plain `docker build`, and
+ * `docker compose build` of a Dockerfile
  * that uses `# syntax=` succeed and leave the image in the daemon; a build that asks for
  * `security.insecure` does not run privileged; a build sent to the daemon's own BuildKit is
  * refused; a Docker builder that cannot be provisioned fails the build after buildx retries the
@@ -54,6 +56,7 @@ export async function scenarioDockerBuilds(
   const names = buildNames(agent.id);
   let archived = false;
   try {
+    await assertBuilderVisibleBeforeAnyBuild(environment);
     await assertBuildsSucceed(environment, agent, names);
     await assertInsecureBuildIsNotPrivileged(environment, agent, names);
     await assertDaemonBuildKitRefused(environment, agent, names);
@@ -110,6 +113,63 @@ function buildNames(agentId: string): BuildNames {
     builder: `nono-paseo-${key}-builder`,
     token,
   };
+}
+
+/**
+ * On two fresh agents that have run nothing yet, a container listing and a builder listing
+ * each surface the agent's Docker builder before any build: `docker ps -a` provisions it
+ * through the container-list trigger, and `docker buildx ls` reaches it by inspecting it by
+ * name, the same traversal `docker buildx build` makes. Each agent is archived afterwards,
+ * which removes its Docker builder.
+ */
+async function assertBuilderVisibleBeforeAnyBuild(environment: Environment): Promise<void> {
+  const listAgent = await createAgent(
+    environment,
+    "docker-builds-list-first",
+    "docker builder list first",
+  );
+  const listNames = buildNames(listAgent.id);
+  try {
+    const calls = await runScriptedTurn(environment, listAgent, uniqueName("listfirst"), {
+      listContainers: "docker ps -a",
+    });
+    assertSuccess(calls.listContainers);
+    assert.ok(
+      calls.listContainers.output.includes(listNames.builder),
+      `expected the Docker builder in the container listing: ${calls.listContainers.output}`,
+    );
+    assert.equal(
+      await hostDockerHas("container", listNames.builder),
+      true,
+      "the host daemon has the Docker builder listed by the fresh agent",
+    );
+  } finally {
+    await archiveAgent(environment, listAgent.id).catch(() => undefined);
+  }
+
+  const buildxAgent = await createAgent(
+    environment,
+    "docker-builds-buildx-first",
+    "docker builder buildx first",
+  );
+  const buildxNames = buildNames(buildxAgent.id);
+  try {
+    const calls = await runScriptedTurn(environment, buildxAgent, uniqueName("buildxfirst"), {
+      listBuilders: "docker buildx ls",
+    });
+    assertSuccess(calls.listBuilders);
+    assert.ok(
+      calls.listBuilders.output.includes(buildxNames.builder),
+      `expected the Docker builder in the builder list: ${calls.listBuilders.output}`,
+    );
+    assert.equal(
+      await hostDockerHas("container", buildxNames.builder),
+      true,
+      "the host daemon has the Docker builder reached by docker buildx ls on the fresh agent",
+    );
+  } finally {
+    await archiveAgent(environment, buildxAgent.id).catch(() => undefined);
+  }
 }
 
 async function assertBuildsSucceed(
