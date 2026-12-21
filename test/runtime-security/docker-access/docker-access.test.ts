@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -112,6 +113,20 @@ function dockerConfigDirectoryOf(fixture: Fixture): string {
     dirname(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
     "docker-config",
   );
+}
+
+function agentDirectoryOf(fixture: Fixture, agentId: string): string {
+  return join(
+    fixture.canonicalHome,
+    "nono-paseo",
+    "docker",
+    "agents",
+    agentPathKeyFor(agentIdFrom(agentId)),
+  );
+}
+
+function agentObjectsFileOf(fixture: Fixture, agentId: string): string {
+  return join(agentDirectoryOf(fixture, agentId), `${agentPathKeyFor(agentIdFrom(agentId))}.json`);
 }
 
 function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv): DockerAccess {
@@ -384,6 +399,15 @@ test("opening an agent writes its buildx builder definition against the real dae
   );
 });
 
+test("opening an agent that never created a Docker object saves its file before preparing its directories", async (t) => {
+  const fixture = await createFixture(t);
+  await openAgent(createAccess(t, fixture));
+  const agentId = agentIdFrom("agent-1");
+  assert.ok((await agentFiles(fixture).agentsWithFiles()).includes(agentId));
+  await stat(buildxDirectoryFor(fixture.canonicalHome, agentId));
+  await stat(dockerConfigDirectoryOf(fixture));
+});
+
 test("opening an agent prepares its Docker client configuration directory with the host's compose and buildx plugin links", async (t) => {
   const fixture = await createFixture(t);
   const launchAccess = await openLaunchAccess(createAccess(t, fixture));
@@ -544,6 +568,55 @@ test("archiving an agent keeps its buildx directory while the daemon refuses to 
   fixture.daemon.volumeRemoveStatus = 409;
   await archiveAgent(access, "agent-1");
   await stat(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1")));
+});
+
+test("archiving an agent keeps its file when its Docker client configuration directory cannot be removed", async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip("root ignores directory permissions");
+    return;
+  }
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  await openAgent(access);
+  const agentDirectory = agentDirectoryOf(fixture, "agent-1");
+  await chmod(agentDirectory, 0o500);
+  t.after(() => chmod(agentDirectory, 0o700).catch(() => undefined));
+  try {
+    await archiveAgent(access, "agent-1");
+    assert.deepEqual(await agentFiles(fixture).agentsWithFiles(), [agentIdFrom("agent-1")]);
+    assert.ok(
+      fixture.warnings.some((message) => message.includes("the next plugin start retries")),
+    );
+  } finally {
+    await chmod(agentDirectory, 0o700);
+  }
+});
+
+test("the plugin-start clean-up removes the directories an earlier archive could not remove", async (t) => {
+  if (process.getuid?.() === 0) {
+    t.skip("root ignores directory permissions");
+    return;
+  }
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  await openAgent(access);
+  const agentId = agentIdFrom("agent-1");
+  const agentDirectory = agentDirectoryOf(fixture, "agent-1");
+  await chmod(agentDirectory, 0o500);
+  try {
+    await archiveAgent(access, "agent-1");
+    assert.deepEqual(await agentFiles(fixture).agentsWithFiles(), [agentId]);
+  } finally {
+    await chmod(agentDirectory, 0o700);
+  }
+  const cleanUpAccess = createAccess(t, fixture);
+  await openAgent(cleanUpAccess, "agent-other", hookContext({ "agent-1": "archived" }));
+  await cleanUpAccess.shutdown();
+  await assert.rejects(stat(buildxDirectoryFor(fixture.canonicalHome, agentId)), {
+    code: "ENOENT",
+  });
+  await assert.rejects(stat(dockerConfigDirectoryOf(fixture)), { code: "ENOENT" });
+  await assert.rejects(stat(agentObjectsFileOf(fixture, "agent-1")), { code: "ENOENT" });
 });
 
 test("the plugin-start clean-up starts the idle watchdog of a live agent's running Docker builder", async (t) => {

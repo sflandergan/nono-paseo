@@ -65,14 +65,16 @@ export interface AgentDockerObjects {
   recordDockerBuilder(id: ContainerId): Promise<void>;
   /** Returns a read-only copy of the objects at this moment for the request policy. */
   snapshot(): AgentDockerObjectsSnapshot;
+  /** Saves the current state even when nothing changed; resolves when saved. Never rejects. */
+  saveState(): Promise<void>;
   /** Reserves the next generated name for an anonymous volume and queues saving the full state. */
   reserveAnonymousVolumeName(): VolumeName;
 }
 
 /**
  * Creates one agent's Docker objects from a saved state. `save` receives the full state after
- * every change and after every anonymous volume name reservation; the save queue never rejects,
- * and a change's promise is that save's promise.
+ * every change, on `saveState`, and after every anonymous volume name reservation; the save queue
+ * never rejects, and a change's promise is that save's promise.
  */
 export function createAgentDockerObjects(
   state: AgentDockerObjectsState,
@@ -100,6 +102,7 @@ export function createAgentDockerObjects(
         current.dockerBuilder = id;
       }),
     snapshot: () => snapshotObjects(objects),
+    saveState: () => save(snapshotOf(objects)),
     reserveAnonymousVolumeName: () => {
       const name = reserveName(objects);
       void save(snapshotOf(objects));

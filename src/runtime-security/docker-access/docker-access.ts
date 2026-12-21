@@ -40,14 +40,14 @@ export interface DockerAccessDependencies {
  */
 export interface DockerAccess {
   /**
-   * Starts or reuses the agent's Docker daemon proxy, writes its buildx builder definition, and
-   * prepares its Docker client configuration directory concurrently with it, and starts pulling
-   * the Docker builder image; `null` when Docker access is unavailable, with the reason reported
-   * once per process. Writing the definition is aborted by the opening's signal and stopped at
-   * `deadline`, the time by which the launch must be ready, in epoch milliseconds. A failed
-   * buildx builder definition is reported and leaves `buildx` null; a Docker client configuration
-   * directory that could not be created leaves `dockerClientConfigurationDirectory` null. Never
-   * throws.
+   * Starts or reuses the agent's Docker daemon proxy, saves the file that keeps the agent's Docker
+   * objects before preparing its buildx builder definition and Docker client configuration
+   * directory concurrently, and starts pulling the Docker builder image; `null` when Docker access
+   * is unavailable, with the reason reported once per process. Writing the definition is aborted
+   * by the opening's signal and stopped at `deadline`, the time by which the launch must be ready,
+   * in epoch milliseconds. A failed buildx builder definition is reported and leaves `buildx`
+   * null; a Docker client configuration directory that could not be created leaves
+   * `dockerClientConfigurationDirectory` null. Never throws.
    */
   openAgent(
     agentId: AgentId,
@@ -57,7 +57,9 @@ export interface DockerAccess {
   /**
    * Stops the agent's proxy and forgets its Docker builder, waiting for its provisioning, then
    * removes its Docker objects from the daemon, containers first, then networks, then volumes;
-   * once nothing is left its buildx directory is deleted before its file.
+   * once nothing is left its buildx and Docker client configuration directories are deleted before
+   * its file; a directory that cannot be removed is reported and keeps the agent's file for the
+   * next plugin start.
    */
   archiveAgent(agentId: AgentId, context: PluginHookContext): Promise<void>;
   /**
@@ -71,12 +73,12 @@ export interface DockerAccess {
  * Creates Docker access for one plugin process.
  *
  * The first hook starts the clean-up of archived and missing agents' Docker objects and the idle
- * watchdogs of live agents' running Docker builders in the background. Each opening writes the
- * agent's buildx builder definition, prepares its Docker client configuration directory
- * concurrently, and starts pulling the Docker builder image. Archiving stops
- * an agent's proxy and forgets its Docker builder, waiting for its provisioning, before removing
- * its Docker objects. Shutdown stops every proxy without deleting any agent's Docker objects; only
- * archiving removes them.
+ * watchdogs of live agents' running Docker builders in the background. Each opening saves the
+ * file that keeps the agent's Docker objects, then writes its buildx builder definition and
+ * prepares its Docker client configuration directory concurrently, and starts pulling the Docker
+ * builder image. Archiving stops an agent's proxy and forgets its Docker builder, waiting for its
+ * provisioning, before removing its Docker objects. Shutdown stops every proxy without deleting
+ * any agent's Docker objects; only archiving removes them.
  */
 export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess {
   const env = deps.env ?? process.env;
@@ -108,11 +110,17 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     removal,
     dockerBuilders,
   });
+  async function saveAgentFile(agentId: AgentId): Promise<void> {
+    const files = await loadAgentDockerObjectsFiles();
+    const objects = await files.getOrCreate(agentId);
+    await objects.saveState();
+  }
   return {
     async openAgent(agentId, context, deadline) {
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
+      await saveAgentFile(agentId);
       const [buildx, dockerClientConfigurationDirectory] = await Promise.all([
         setupBuildxBuilderDefinition(agentId, {
           logger: deps.logger,
