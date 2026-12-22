@@ -33,6 +33,7 @@ import {
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import {
   type ExecInstanceIdentity,
+  type HostBindSourceResolution,
   type NetworkIdentity,
   type ResolvedDockerObjects,
 } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
@@ -146,6 +147,8 @@ export interface ResolvedObjectOptions {
   readonly networks?: Readonly<Record<string, NetworkIdentity | null>>;
   readonly execInstances?: Readonly<Record<string, ExecInstanceIdentity | null>>;
   readonly existingVolumes?: readonly VolumeName[];
+  readonly hostBindSources?: Readonly<Record<string, HostBindSourceResolution>>;
+  readonly selinux?: boolean | null;
 }
 
 /** What the fake daemon answers when the proxy looks up a container, network, exec, or volume. */
@@ -168,6 +171,8 @@ export function resolvedObjects(options: ResolvedObjectOptions = {}): ResolvedDo
     network: (reference) => networks[reference] ?? null,
     execInstance: (execId) => execInstances[execId] ?? null,
     volumeExists: (name) => volumes.has(name),
+    hostBindSource: (source) => options.hostBindSources?.[source] ?? null,
+    daemonReportsSelinux: () => (options.selinux === undefined ? false : options.selinux),
   };
 }
 

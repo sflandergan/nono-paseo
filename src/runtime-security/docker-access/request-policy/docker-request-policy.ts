@@ -193,7 +193,7 @@ function judgeRequestIn(
   const reviewed: ReviewedDockerRequest = { routeMatch: request.routeMatch, body, query, forward };
   return policy.decide === undefined
     ? allow(forward)
-    : policy.decide(reviewed, agent, dockerObjects);
+    : policy.decide(reviewed, agent, dockerObjects, daemonApiVersion);
 }
 
 function parseRequestBody(

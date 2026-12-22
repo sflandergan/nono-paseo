@@ -64,6 +64,8 @@ export async function resolveDockerObjectReferences(
       network: (reference) => networks.get(reference) ?? null,
       execInstance: (execId) => execInstances.get(execId) ?? null,
       volumeExists: (name) => volumes.get(name) ?? false,
+      hostBindSource: () => null,
+      daemonReportsSelinux: () => null,
     },
   };
 }

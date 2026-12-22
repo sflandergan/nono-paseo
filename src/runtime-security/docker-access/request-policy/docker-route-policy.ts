@@ -77,6 +77,7 @@ export interface DockerRoutePolicy {
     request: ReviewedDockerRequest,
     agent: AgentDockerObjectsSnapshot,
     dockerObjects: ResolvedDockerObjects,
+    daemonApiVersion: DockerApiVersion,
   ) => DockerPolicyDecision;
   /** Omitted: pipe the daemon's reply unchanged. */
   readonly daemonResponse?: DaemonResponseHandling;
