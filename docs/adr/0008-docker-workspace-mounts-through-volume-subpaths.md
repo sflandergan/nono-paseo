@@ -13,8 +13,21 @@ time a container starts. The agent can write its workspace, so it can place a sy
 path nono denies it, and the daemon would follow it. A path check in the Docker daemon proxy cannot
 prevent this, because the path can change after the check.
 
-Docker resolves a volume subpath beneath the volume and refuses one that leads outside it. On Docker
-Desktop, a plain bind through such a symlink exposed the target, and a volume subpath refused it.
+Creating a symlink needs no access to its target. nono checks access when the agent follows a link,
+but its rules do not apply to the Docker daemon.
+
+Experiments on macOS with Docker Desktop (Docker 29.10.2) and nono 0.84.0 showed:
+
+| Attempt | Result |
+|---|---|
+| Plain bind through a workspace symlink to an outside directory | The outside file was readable |
+| The same symlink as a volume subpath | Docker refused it: the path escapes the base directory |
+| A sandboxed process moves its workspace directory and puts a symlink in its place | Succeeded; a volume bound to that path then exposed the target |
+| The same swap while a container already held the volume open | New mounts failed and nothing was exposed |
+
+The first two are easy for an agent to cause and need little or no timing. Replacing the workspace
+directory itself needs a deliberately hostile agent, for example after a prompt injection. On Linux
+the sandbox is expected to block it, because the parent directory is not granted; this is untested.
 
 ## Decision
 
@@ -35,9 +48,21 @@ Rejected alternatives:
 - **Check the path and forward a plain bind.** Symlinks inside the workspace could be swapped after
   the check.
 - **Copy the files into a volume.** Container writes would not reach the workspace.
-- **Hold the volume open with a plugin container while checking it.** This also closes the timed
-  swap described below, but adds a container start to each mount for an attack that needs a hostile
-  agent and precise timing.
+- **Hold the volume open with a plugin container.** Docker does not open the path again while a
+  container uses the volume. Started at launch, such a container costs one idle container per agent,
+  delays the launch, and is lost when Docker restarts. Started briefly for each mount, it must be
+  combined with a check that Docker opened the right directory. Either form addresses the timed swap
+  described below, but its cost and complexity are out of proportion to an attack that needs a
+  hostile agent and precise timing.
+- **Prove the opened directory with a temporary file.** An agent that can read the swapped-in
+  directory can copy the file and defeat the check.
+- **Compare directory identity inside a container.** Docker Desktop shows containers different inode
+  numbers from the host's.
+- **Compare the parent directory's change time before and after the mount.** It revealed a swap that
+  was undone again, but without a holding container it is noticed only after the agent's container
+  has started.
+- **Forbid moving the workspace directory through nono.** The one Seatbelt rule tried did not prevent
+  it.
 - **Allow every path nono grants.** Each further root needs its own protection; the workspace covers
   the known uses.
 
@@ -45,7 +70,8 @@ Rejected alternatives:
 
 - **Accepted risk, timed swap:** on macOS the sandbox lets an agent move its workspace directory and
   put a symlink in its place. A swap timed between the proxy's check and the daemon opening the
-  volume exposes the symlink's target to the container, with the daemon's access.
+  volume exposes the symlink's target to the container, with the daemon's access. A swap that is
+  still in place when the proxy checks is refused.
 - **Accepted risk, Docker restarting containers itself:** restart policies are kept, and a container
   the daemon restarts by itself passes no proxy check. A swap left in place at that moment has the
   same effect.

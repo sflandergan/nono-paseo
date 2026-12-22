@@ -56,6 +56,34 @@ Otherwise the launch continues with Docker access, the reason is logged, and eac
 refused with that reason. A daemon older than API 1.45 is also refused, with an error naming
 Docker 26. None of these conditions ever refuses a launch.
 
+## Security
+
+The Docker daemon runs outside the sandbox and opens mount sources itself, so nono does not limit
+what a mount exposes. The threat is an agent that uses a mount to reach files nono denies it,
+whether through a prompt injection or a careless project file.
+[ADR 0008](../../docs/adr/0008-docker-workspace-mounts-through-volume-subpaths.md) holds the
+experiments, the rejected alternatives, and the reasoning.
+
+| Threat | Protection |
+|---|---|
+| Source outside the workspace, also through `..` or a symlink | The proxy judges the resolved path |
+| Symlink inside the workspace swapped after the proxy's check | Docker refuses a subpath that leaves the volume, at every start |
+| Workspace directory replaced and left that way | Workspace identity check before each request that opens the volume |
+| Path nono denies inside the workspace, also through a symlink | Docker workspace mounts are unavailable for that agent |
+| Workspace directory not granted read-write by nono | Docker workspace mounts are unavailable for that agent |
+| Device file created in the workspace (Linux) | `MKNOD` is dropped |
+| Agent using the Docker workspace volume directly | Its name is reserved, and it is not one of the agent's volumes |
+
+Accepted risks:
+
+- **Timed swap:** the workspace directory is replaced exactly between the proxy's check and Docker
+  opening the volume. This needs a hostile agent and precise timing.
+- **Docker restarting a container itself:** no request passes the proxy, so a swap left in place at
+  that moment is not noticed.
+
+Reopening an agent after its workspace directory was replaced is a problem of nono's own grants and
+is tracked in [#46](https://github.com/sflandergan/nono-paseo/issues/46).
+
 ## Architecture
 
 The existing split stays: the Docker request policy is pure, and the proxy performs all I/O.
