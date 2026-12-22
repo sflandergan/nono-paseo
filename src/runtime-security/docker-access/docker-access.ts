@@ -70,10 +70,10 @@ export interface DockerAccess {
   ): Promise<void>;
   /**
    * Stops the agent's proxy and forgets its Docker builder, waiting for its provisioning, then
-   * removes its Docker objects from the daemon, containers first, then networks, then volumes;
-   * once nothing is left its buildx and Docker client configuration directories are deleted before
-   * its file; a directory that cannot be removed is reported and keeps the agent's file for the
-   * next plugin start.
+   * removes its Docker objects from the daemon, containers first, then networks, then volumes,
+   * then the Docker workspace volume; once nothing is left its buildx and Docker client
+   * configuration directories are deleted before its file; a directory that cannot be removed is
+   * reported and keeps the agent's file for the next plugin start.
    */
   archiveAgent(agentId: AgentId, context: PluginHookContext): Promise<void>;
   /**

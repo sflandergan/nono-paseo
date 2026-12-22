@@ -1,6 +1,7 @@
 import type { AgentId } from "../agent-id.ts";
 import { describeError } from "../error-description.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import { removeBuildxDirectory } from "./docker-builder/buildx-builder-definition.ts";
 import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
@@ -13,18 +14,20 @@ import type { VolumeName } from "./volume-name.ts";
 
 /**
  * Forgets an archived agent's Docker builder, waiting for any provisioning in progress, then
- * removes its Docker objects from the daemon, containers first, then networks, then volumes, and
- * deletes its buildx and Docker client configuration directories and file; a directory that cannot
- * be removed is reported and keeps the agent's file for the next plugin start.
+ * removes its Docker objects from the daemon, containers first, then networks, then volumes, then
+ * the Docker workspace volume, and deletes its buildx and Docker client configuration directories
+ * and file; a directory that cannot be removed is reported and keeps the agent's file for the next
+ * plugin start.
  */
 
 /** Removes an archived agent's Docker objects from the daemon. */
 export interface AgentDockerObjectsRemoval {
   /**
    * Forgets the agent's Docker builder, waiting for its provisioning, then removes the objects
-   * containers first, then networks, then volumes, and once nothing is left deletes its buildx
-   * and Docker client configuration directories before its file; a directory that cannot be
-   * removed is reported and keeps the agent's file for the next plugin start.
+   * containers first, then networks, then volumes, then the Docker workspace volume, and once
+   * nothing is left deletes its buildx and Docker client configuration directories before its
+   * file; a directory that cannot be removed is reported and keeps the agent's file for the next
+   * plugin start.
    */
   remove(agentId: AgentId): Promise<void>;
 }
@@ -69,7 +72,8 @@ export function createAgentDockerObjectsRemoval(
     await removeEach(daemon, objects.volumes(), volumePath, deps.logger, (name) =>
       objects.remove({ kind: "volume", name }),
     );
-    if (objects.containers().length + objects.networks().length + objects.volumes().length === 0) {
+    await removeDockerWorkspaceVolume(daemon, objects, deps.logger);
+    if (hasNothingLeft(objects)) {
       const buildxGone = await removeBuildxDirectoryOf(agentId);
       const dockerClientConfigurationGone =
         await removeDockerClientConfigurationDirectoryOf(agentId);
@@ -113,6 +117,24 @@ async function removeEach<Id>(
   for (const id of ids) {
     if (await removeFromDaemon(daemon, pathOf(id), logger)) await remove(id);
   }
+}
+
+/** Removing this volume never deletes files of the workspace directory it is bound to. */
+async function removeDockerWorkspaceVolume(
+  daemon: DockerDaemonClient,
+  objects: AgentDockerObjects,
+  logger: DockerAccessLogger,
+): Promise<void> {
+  const volume = objects.dockerWorkspaceVolume();
+  if (volume === null) return;
+  if (await removeFromDaemon(daemon, volumePath(volume.name), logger)) {
+    await objects.forgetDockerWorkspaceVolume();
+  }
+}
+
+function hasNothingLeft(objects: AgentDockerObjects): boolean {
+  const listed = objects.containers().length + objects.networks().length + objects.volumes().length;
+  return listed === 0 && objects.dockerWorkspaceVolume() === null;
 }
 
 function containerPath(id: ContainerId): string {
