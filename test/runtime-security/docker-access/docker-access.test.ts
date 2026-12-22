@@ -14,7 +14,7 @@ import {
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { PluginHookContext } from "@getpaseo/plugin/server";
+import type { PluginHookContext, PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import {
   agentDockerObjectsFiles,
@@ -137,6 +137,38 @@ function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv)
   });
   t.after(() => access.shutdown());
   return access;
+}
+
+/** A nono that answers `why` with `status` and reports no denied paths. */
+async function installNono(fixture: Fixture, status: string): Promise<PluginLaunchWrap> {
+  const nono = join(fixture.binDirectory, "nono");
+  await writeFile(
+    nono,
+    `#!/bin/sh
+if [ "$1" = "why" ]; then printf '{"status":"${status}","access":"read+write"}'; else printf '{"filesystem":{"deny":[]}}'; fi
+`,
+    { mode: 0o755 },
+  );
+  const workspace = await realpath(fixture.workspace);
+  return [nono, "run", "--silent", "--profile", "nolabs-ai/opencode", "--allow", workspace, "--"];
+}
+
+async function prepareMounts(
+  access: DockerAccess,
+  fixture: Fixture,
+  status = "allowed",
+): Promise<void> {
+  const workspaceDirectory = await resolveDirectoryPath(fixture.workspace, "workspace directory");
+  const nonoCommand = await installNono(fixture, status);
+  await access.prepareMounts(agentIdFrom("agent-1"), workspaceDirectory, nonoCommand, {
+    deadline: hookDeadlineFrom(),
+  });
+}
+
+async function savedAgentState(fixture: Fixture): Promise<Record<string, unknown>> {
+  const key = agentPathKeyFor(agentIdFrom("agent-1"));
+  const path = join(fixture.canonicalHome, "nono-paseo", "docker", "agents", `${key}.json`);
+  return JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
 }
 
 function hookContext(agents: Readonly<Record<string, AgentState>> = {}): PluginHookContext {
@@ -650,4 +682,27 @@ test("the plugin-start clean-up removes the Docker builder and buildx directory 
   assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
   assert.deepEqual(stopRequests(fixture), []);
+});
+
+test("preparing an agent's mounts saves its workspace directory identity with its Docker objects", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  await openAgent(access);
+  await prepareMounts(access, fixture);
+  const state = await savedAgentState(fixture);
+  const identity = state["workspaceDirectoryIdentity"] as { realPath: string };
+  assert.equal(identity.realPath, await realpath(fixture.workspace));
+});
+
+test("an agent whose workspace directory nono does not grant opens with Docker access and the reason is reported", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  assert.notEqual(await openAgent(access), null);
+  await prepareMounts(access, fixture, "denied");
+  assert.ok(
+    fixture.warnings.some((message) =>
+      message.includes("may not use Docker workspace mounts: nono grants no access"),
+    ),
+    fixture.warnings.join("\n"),
+  );
 });

@@ -4,9 +4,9 @@ import type { AgentLaunchDockerAccess } from "../docker-access/agent-launch-dock
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { resolveGitHubCliConfigurationDirectory } from "./github-cli-configuration-directory.ts";
-import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
+import type { DirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
-import { resolveWorkspaceScope } from "./scope.ts";
+import { resolveProfileScope } from "./profile-scope.ts";
 
 /**
  * Applies the nono OpenCode profile to an agent opening: workspace scope, OpenCode runtime, git,
@@ -27,6 +27,8 @@ export interface ApplyProfileOptions {
   readonly docker: AgentLaunchDockerAccess | null;
   /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
   readonly deadline: number;
+  /** The already resolved profile scope; resolved from the request when omitted. */
+  readonly scope?: DirectoryPath;
 }
 
 /**
@@ -61,9 +63,7 @@ export async function applyProfile(
     return request;
   }
 
-  const workspaceDirectory = await resolveWorkspaceDirectory(request, context);
-  const requestedDirectory = await resolveDirectoryPath(request.cwd, "agent working directory");
-  const scope = resolveWorkspaceScope({ workspaceDirectory, requestedDirectory });
+  const scope = options.scope ?? (await resolveProfileScope(request, context));
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
   const gitHubCliConfigurationDirectory = await resolveGitHubCliConfigurationDirectory();
@@ -110,25 +110,6 @@ async function findGitDirectories(scope: DirectoryPath): Promise<GitDirectories 
   } catch {
     return null;
   }
-}
-
-async function resolveWorkspaceDirectory(
-  request: PluginSessionOpenRequest,
-  context: PluginHookContext,
-): Promise<DirectoryPath | null> {
-  if (request.workspaceId === null) {
-    return null;
-  }
-
-  const workspace = await context.paseo.workspaces.ref(request.workspaceId).refresh();
-  // The refreshed workspace descriptor names the attached directory `workspaceDirectory`.
-  if (typeof workspace?.workspaceDirectory !== "string" || workspace.workspaceDirectory === "") {
-    throw new Error(
-      `Cannot determine the directory of workspace "${request.workspaceId}". ` +
-        "Refresh the workspace or reopen the agent from a valid workspace directory.",
-    );
-  }
-  return resolveDirectoryPath(workspace.workspaceDirectory, "workspace directory");
 }
 
 function launchWrapsMatch(existing: readonly string[], launch: readonly string[]): boolean {

@@ -5,6 +5,7 @@ import { isSupportedProvider } from "./runtime-security/supported-provider.ts";
 import { createDockerAccess } from "./runtime-security/docker-access/docker-access.ts";
 import type { DockerAccessLogger } from "./runtime-security/docker-access/docker-access-logger.ts";
 import { applyProfile } from "./runtime-security/profile-application/apply-profile.ts";
+import { resolveProfileScope } from "./runtime-security/profile-application/profile-scope.ts";
 
 /**
  * The Paseo plugin server entrypoint: routes openings of a supported provider through nono and
@@ -26,8 +27,17 @@ const contribution: PluginServerContribution = (server) => {
     server.addHook("agent.open.before", async ({ request }, context) => {
       if (!isSupportedProvider(request)) return request;
       const deadline = hookDeadlineFrom();
-      const docker = await dockerAccess.openAgent(agentIdFrom(request.agentId), context, deadline);
-      return applyProfile(request, context, { docker, deadline });
+      const agentId = agentIdFrom(request.agentId);
+      const scope = await resolveProfileScope(request, context);
+      const docker = await dockerAccess.openAgent(agentId, context, deadline);
+      const opening = await applyProfile(request, context, { docker, deadline, scope });
+      if (docker !== null && opening.wrap !== undefined) {
+        await dockerAccess.prepareMounts(agentId, scope, opening.wrap, {
+          signal: context.signal,
+          deadline,
+        });
+      }
+      return opening;
     }),
     server.addHook("agent.archive.after", ({ agent }, context) =>
       dockerAccess.archiveAgent(agentIdFrom(agent.id), context),
