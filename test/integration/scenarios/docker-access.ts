@@ -22,7 +22,9 @@ interface AgentDockerNames {
 
 /**
  * An agent of a supported provider runs containers, lists images, and uses its own network and
- * volume through its Docker daemon proxy; a legacy-builder `FROM scratch` build succeeds; host
+ * volume through its Docker daemon proxy; a legacy-builder `FROM scratch` build succeeds; the
+ * host's Docker CLI plugin directory is unreadable and its compose Docker CLI plugin link cannot
+ * be used to write the host binary; host
  * bind mounts, privileged mode, and exec into a container the harness started are refused; the
  * agent's container survives a reopen; archiving the agent removes its container, network, and
  * volume. Runs on its own agent and archives it.
@@ -44,6 +46,7 @@ export async function scenarioDockerAccess(
     await hostDocker(["run", "-d", "--name", harnessContainer, "alpine:3.20", "sleep", "600"]);
     t.diagnostic(`harness container started on the host daemon: ${harnessContainer}`);
     await assertDockerRunSucceeds(environment, agent);
+    await assertComposePluginLinkIsReadOnly(environment, agent);
     await assertLegacyBuildSucceeds(t, environment, agent, names.image);
     await assertNetworkAndVolumeUsable(environment, agent, names);
     await assertHostEscapesRefused(environment, agent, harnessContainer);
@@ -92,10 +95,57 @@ async function assertDockerRunSucceeds(
       environmentOutput,
     );
   assert.ok(buildxEnvironment, environmentOutput);
-  assert.equal(
+  assert.match(
+    buildxEnvironment[2],
+    /^\/\S*nono-paseo\/docker\/agents\/[0-9a-f]{16}\/docker-config$/,
+    `DOCKER_CONFIG must be the Docker client configuration directory: ${environmentOutput}`,
+  );
+  assert.notEqual(
     buildxEnvironment[2],
     buildxEnvironment[1],
-    `DOCKER_CONFIG must equal the buildx directory when BUILDX_BUILDER=nono-paseo: ${environmentOutput}`,
+    `DOCKER_CONFIG must differ from BUILDX_CONFIG: ${environmentOutput}`,
+  );
+}
+
+/**
+ * The sandbox cannot list the directory holding the host's Docker CLI plugins, so compose and
+ * buildx can only come from the links. The sandboxed agent can neither write through its compose
+ * plugin link nor write the link's real host binary; the host binary is byte-identical
+ * afterwards. A missing link also fails: writing the link path would then create a regular file
+ * and exit 0.
+ */
+async function assertComposePluginLinkIsReadOnly(
+  environment: Environment,
+  agent: PaseoAgentHandle,
+): Promise<void> {
+  const checkPluginLink = [
+    // Resolve the link to the host binary and fingerprint it.
+    'link="$DOCKER_CONFIG/cli-plugins/docker-compose"',
+    'real=$(readlink -f "$link")',
+    "before=$(sha256sum \"$real\" | cut -d' ' -f1)",
+    // Both writes must be refused by the sandbox.
+    "printf 'tampered\\n' >> \"$link\" 2>/dev/null; throughLink=$?",
+    "printf 'tampered\\n' >> \"$real\" 2>/dev/null; direct=$?",
+    // The host binary must be byte-identical afterwards.
+    "after=$(sha256sum \"$real\" | cut -d' ' -f1)",
+    'unchanged=no; [ "$before" = "$after" ] && unchanged=yes',
+    'echo "through-link=$throughLink direct=$direct unchanged=$unchanged real=$real"',
+  ].join("\n");
+  const calls = await runScriptedTurn(environment, agent, uniqueName("pluginlink"), {
+    listPluginDirectory: `ls /usr/local/libexec/docker/cli-plugins >/dev/null 2>&1; echo "list-exit=$?"`,
+    checkPluginLink,
+  });
+  assertSuccess(calls.listPluginDirectory);
+  assert.match(
+    calls.listPluginDirectory.output,
+    /list-exit=[1-9]\d*/,
+    `the sandbox must not be able to list the host plugin directory: ${calls.listPluginDirectory.output}`,
+  );
+  assertSuccess(calls.checkPluginLink);
+  assert.match(
+    calls.checkPluginLink.output,
+    /through-link=[1-9]\d* direct=[1-9]\d* unchanged=yes real=\/usr\/local\/libexec\/docker\/cli-plugins\/docker-compose/,
+    `expected both writes to the compose plugin to fail and its checksum to stay: ${calls.checkPluginLink.output}`,
   );
 }
 

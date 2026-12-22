@@ -4,7 +4,9 @@ import { access, realpath, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { hookDeadlineFrom } from "../hook-budget.ts";
+import { HOST_COMMAND_OUTPUT_LIMIT_BYTES } from "../host-command-limits.ts";
 import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
+import type { FilePath } from "./file-path.ts";
 import type { GitDirectories } from "./git-directory.ts";
 
 /**
@@ -42,6 +44,18 @@ export interface BuildNonoLaunchCommandInput {
    * `null` means no buildx builder definition.
    */
   readonly buildxDirectory: DirectoryPath | null;
+  /**
+   * The agent's Docker client configuration directory, which receives read-write access so the
+   * Docker CLI can use its client configuration and Docker CLI plugin links; `null` means no
+   * Docker client configuration directory was prepared.
+   */
+  readonly dockerClientConfigurationDirectory: DirectoryPath | null;
+  /**
+   * The resolved files of the Docker CLI plugins linked into that directory; each receives
+   * read-only single-file access so the sandboxed Docker CLI can execute it through its link.
+   * Empty when no Docker CLI plugin was linked.
+   */
+  readonly dockerCliPluginFiles: readonly FilePath[];
 }
 
 /** Inputs for building a nono launch command. */
@@ -59,7 +73,6 @@ const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PACK_PULL_TIMEOUT_MS = 20_000;
-const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Builds the executable and launch arguments that run an OpenCode harness under nono.
@@ -71,9 +84,11 @@ const NONO_OUTPUT_LIMIT_BYTES = 1024 * 1024;
  * returned argument array passes the workspace scope and OpenCode runtime directory explicitly,
  * each as one literal argument, plus a launch grant for the git directories outside the scope (see
  * `gitDirectoryArguments`), a read-only grant for the GitHub CLI configuration directory outside
- * the scope when it is not `null`, a read-write grant for the agent's buildx directory when it is
- * not `null`, and, when not `null`, a connect-only grant for the agent's Docker daemon proxy
- * socket, and remains bounded by the Paseo hook budget.
+ * the scope when it is not `null`, a read-write grant for the agent's Docker client configuration
+ * directory when it is not `null` plus one read-only file grant per Docker CLI plugin file, a
+ * read-write grant for the agent's buildx directory when it is not `null`, and, when not `null`,
+ * a connect-only grant for the agent's Docker daemon proxy socket, and remains bounded by the
+ * Paseo hook budget.
  */
 export async function buildNonoLaunchCommand(
   input: BuildNonoLaunchCommandInput,
@@ -100,15 +115,10 @@ let packPull: Promise<void> | undefined;
 
 function buildNonoArguments(
   executable: string,
-  {
-    scope,
-    openCodeRuntimeDirectory,
-    gitDirectories,
-    gitHubCliConfigurationDirectory,
-    buildxDirectory,
-    dockerProxySocketPath,
-  }: BuildNonoLaunchCommandInput,
+  input: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
+  const { scope, openCodeRuntimeDirectory, gitDirectories, gitHubCliConfigurationDirectory } =
+    input;
   return [
     executable,
     "run",
@@ -127,9 +137,35 @@ function buildNonoArguments(
     ...(gitHubCliConfigurationDirectory === null
       ? []
       : grantOutsideScope(scope, "--read", gitHubCliConfigurationDirectory)),
-    ...(buildxDirectory === null ? [] : ["--allow", buildxDirectory]),
-    ...(dockerProxySocketPath ? ["--allow-unix-socket", dockerProxySocketPath] : []),
+    ...dockerGrantArguments(input),
     "--",
+  ];
+}
+
+/**
+ * The Docker grants of one launch: read-write for the Docker client configuration directory,
+ * read-only per Docker CLI plugin file, read-write for the buildx directory, and connect-only
+ * for the Docker daemon proxy socket, each only when present.
+ */
+function dockerGrantArguments(
+  input: Pick<
+    BuildNonoLaunchCommandInput,
+    | "dockerClientConfigurationDirectory"
+    | "dockerCliPluginFiles"
+    | "buildxDirectory"
+    | "dockerProxySocketPath"
+  >,
+): string[] {
+  return [
+    ...(input.dockerClientConfigurationDirectory === null
+      ? []
+      : ["--allow", input.dockerClientConfigurationDirectory]),
+    ...input.dockerCliPluginFiles.flatMap((dockerCliPluginFile) => [
+      "--read-file",
+      dockerCliPluginFile,
+    ]),
+    ...(input.buildxDirectory === null ? [] : ["--allow", input.buildxDirectory]),
+    ...(input.dockerProxySocketPath ? ["--allow-unix-socket", input.dockerProxySocketPath] : []),
   ];
 }
 
@@ -361,7 +397,7 @@ function runNono(
       {
         encoding: "utf8",
         timeout,
-        maxBuffer: NONO_OUTPUT_LIMIT_BYTES,
+        maxBuffer: HOST_COMMAND_OUTPUT_LIMIT_BYTES,
         signal,
       },
       (error, stdout, stderr) => {

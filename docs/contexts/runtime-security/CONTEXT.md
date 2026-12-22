@@ -92,6 +92,16 @@ in a container the plugin creates on the agent's behalf, which is one of the age
 objects.
 _Avoid_: Builder, buildx container, BuildKit container, agent builder
 
+**Docker CLI plugin**:
+A host binary, such as `docker-compose` or `docker-buildx`, that the Docker CLI runs as a
+subcommand.
+_Avoid_: Plugin (alone), CLI extension
+
+**Docker client configuration directory**:
+The per-agent directory the sandboxed Docker CLI uses as its configuration, holding links to the
+host's compose and buildx Docker CLI plugins. It is not the host's `~/.docker`.
+_Avoid_: Docker config, buildx directory
+
 **Docker request policy**:
 The default-deny rules by which an agent's Docker daemon proxy judges each Docker request.
 _Avoid_: Rules, filter

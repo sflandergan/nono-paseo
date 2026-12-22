@@ -25,6 +25,7 @@ export type DirectoryRole =
   | "Paseo home directory"
   | "OpenCode runtime directory"
   | "buildx directory"
+  | "Docker client configuration directory"
   | "git directory"
   | "git common directory"
   | "GitHub CLI configuration directory";
