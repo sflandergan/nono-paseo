@@ -18,6 +18,7 @@ import type {
   ReviewedDockerRequest,
 } from "../docker-route-policy.ts";
 import { clientLabels, withOwnerLabel } from "../owner-label.ts";
+import type { ResolvedDockerObjects } from "../resolved-docker-objects.ts";
 
 /**
  * Route policies for volume endpoints.
@@ -92,11 +93,20 @@ function decideVolumeCreate(
   return allow({ ...request.forward, body: JSON.stringify(body) });
 }
 
-/** Allows inspect and remove of the agent's volume only, by exact name. */
+/**
+ * Allows inspect and remove of the agent's volume only, by exact name. A name no volume has is
+ * answered not-found, so Compose creates the named volume after its inspect; a volume another
+ * agent owns stays forbidden.
+ */
 function decideVolumeOperation(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
+  dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
+  const name = parseVolumeName(volumeNameInPath(request));
+  if (name !== null && !agent.volumes.has(name) && !dockerObjects.volumeExists(name)) {
+    return deny(`no such volume: ${name}`, "not-found");
+  }
   const denial = denyUnlessAgentVolume(volumeNameInPath(request), agent);
   return denial ?? allow(request.forward);
 }

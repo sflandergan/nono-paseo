@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { request } from "node:http";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
 import type {
   PluginHookContext,
@@ -37,6 +37,12 @@ const PROFILE_DESCRIPTION = JSON.stringify({
 });
 
 const RECORDING_DOCKER = `#!/bin/sh
+PATH=/usr/bin:/bin
+if [ "$1" = "info" ]; then
+  dir=$(dirname "$0")
+  printf '[{"Name":"compose","Path":"%s/docker-compose"},{"Name":"buildx","Path":"%s/docker-buildx"}]' "$dir" "$dir"
+  exit 0
+fi
 printf '%s\\n' "$@" > "$BUILDX_CONFIG/arguments"
 printf '%s' "$DOCKER_HOST" > "$BUILDX_CONFIG/docker-host"
 `;
@@ -71,6 +77,8 @@ async function createFixture(t: TestContext): Promise<Fixture> {
     { mode: 0o755 },
   );
   await installDocker(binDirectory, RECORDING_DOCKER);
+  await writeFile(join(binDirectory, "docker-compose"), "#!/bin/sh\n", { mode: 0o755 });
+  await writeFile(join(binDirectory, "docker-buildx"), "#!/bin/sh\n", { mode: 0o755 });
   const paseoHome = join(root, "home");
   await mkdir(join(paseoHome, "runtime", "opencode"), { recursive: true });
   const workspace = join(root, "workspace");
@@ -84,6 +92,13 @@ async function createFixture(t: TestContext): Promise<Fixture> {
     workspace,
     daemon,
   };
+}
+
+function dockerConfigDirectoryOf(fixture: Fixture): string {
+  return join(
+    dirname(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
+    "docker-config",
+  );
 }
 
 type HookHandler = (payload: never, context: PluginHookContext) => unknown;
@@ -215,7 +230,7 @@ async function captureWarnings<T>(
   }
 }
 
-test("a launch of a supported provider gains the Docker socket grant, the buildx grant, and their environment together", async (t) => {
+test("a launch of a supported provider gains the socket, Docker client configuration, and buildx grants and their environment together", async (t) => {
   const fixture = await createFixture(t);
   const installed = installContribution(t);
   const result = await openThroughContribution(fixture, installed, openRequest(fixture), {
@@ -223,6 +238,7 @@ test("a launch of a supported provider gains the Docker socket grant, the buildx
   });
   const socketPath = socketArgument(result.wrap);
   const buildxDirectory = buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"));
+  const dockerClientConfigurationDirectory = dockerConfigDirectoryOf(fixture);
   assert.equal(
     socketPath,
     dockerDaemonProxySocketPath(fixture.canonicalHome, agentIdFrom("agent-1")),
@@ -232,10 +248,24 @@ test("a launch of a supported provider gains the Docker socket grant, the buildx
       (argument, index) => argument === buildxDirectory && result.wrap?.[index - 1] === "--allow",
     ),
   );
+  assert.ok(
+    result.wrap?.some(
+      (argument, index) =>
+        argument === dockerClientConfigurationDirectory && result.wrap?.[index - 1] === "--allow",
+    ),
+  );
+  const wrap = result.wrap ?? [];
+  const readFiles = wrap.flatMap((argument, index) =>
+    argument === "--read-file" ? [wrap[index + 1]] : [],
+  );
+  assert.deepEqual(readFiles, [
+    await realpath(join(fixture.binDirectory, "docker-compose")),
+    await realpath(join(fixture.binDirectory, "docker-buildx")),
+  ]);
   assert.deepEqual(result.env, {
     DOCKER_HOST: `unix://${socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
-    DOCKER_CONFIG: buildxDirectory,
+    DOCKER_CONFIG: dockerClientConfigurationDirectory,
     BUILDX_CONFIG: buildxDirectory,
     BUILDX_BUILDER: "nono-paseo",
   });
@@ -257,8 +287,11 @@ test("a launch whose buildx builder definition cannot be written sets the legacy
   assert.deepEqual(result.env, {
     DOCKER_HOST: `unix://${socketPath}`,
     TESTCONTAINERS_RYUK_DISABLED: "true",
+    DOCKER_CONFIG: dockerConfigDirectoryOf(fixture),
     DOCKER_BUILDKIT: "0",
   });
+  assert.ok(result.wrap?.includes(dockerConfigDirectoryOf(fixture)));
+  assert.equal(result.wrap?.includes("--read-file"), false);
   assert.equal(
     result.wrap?.includes(buildxDirectoryFor(fixture.canonicalHome, agentIdFrom("agent-1"))),
     false,

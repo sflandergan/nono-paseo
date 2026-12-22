@@ -227,10 +227,10 @@ test("[volume-inspect] another agent's volume is rejected with forbidden status"
   });
 });
 
-test("[volume-inspect] a volume the daemon has never recorded is rejected with forbidden status", () => {
+test("[volume-inspect] a volume that does not exist is answered not found", () => {
   assertDenies(decide({ path: "/volumes/missing-data" }), {
-    status: "forbidden",
-    reason: 'volume "missing-data" does not belong to this agent',
+    status: "not-found",
+    reason: "no such volume: missing-data",
   });
 });
 
@@ -246,6 +246,13 @@ test("[volume-remove] another agent's volume is rejected with forbidden status",
   assertDenies(decide({ method: "DELETE", path: "/volumes/other-data" }), {
     status: "forbidden",
     reason: 'volume "other-data" does not belong to this agent',
+  });
+});
+
+test("[volume-remove] a volume that does not exist is answered not found", () => {
+  assertDenies(decide({ method: "DELETE", path: "/volumes/missing-data" }), {
+    status: "not-found",
+    reason: "no such volume: missing-data",
   });
 });
 

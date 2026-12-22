@@ -21,10 +21,11 @@ COPY --from=nono /usr/bin/nono /usr/bin/nono
 # plugin's per-agent proxy socket.
 COPY --from=docker:29-cli /usr/local/bin/docker /usr/local/bin/docker
 # buildx runs on the host side (the plugin writes the buildx builder definition) and inside
-# sandboxed turns (`docker buildx build`, `docker compose build`). The Linux CLI reads plugins
-# from `/usr/local/lib/docker/cli-plugins`, which the nono profile's system read grant covers;
-# `/usr/local/libexec` is not readable inside the sandbox.
-COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/lib/docker/cli-plugins
+# sandboxed turns (`docker buildx build`, `docker compose build`). The plugins stay only in
+# `/usr/local/libexec/docker/cli-plugins`, which the nono profile does not grant the sandbox, so
+# sandboxed compose and buildx work only through the per-agent Docker client configuration
+# directory's links to them.
+COPY --from=docker:29-cli /usr/local/libexec/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
 
 # gh runs inside sandboxed turns against the seeded host configuration. The tarballs extract to
 # gh_<version>_linux_<arch>/bin/gh.

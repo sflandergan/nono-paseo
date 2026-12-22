@@ -9,6 +9,7 @@ import { scenarioLinkedWorktreeGitOperations } from "./scenarios/linked-worktree
 import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
 import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
 import { scenarioDockerBuilds } from "./scenarios/docker-builds.ts";
+import { scenarioDockerCompose } from "./scenarios/docker-compose.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
@@ -70,6 +71,11 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   );
   await runStep(t, "a sandboxed agent builds images with BuildKit through its Docker builder", () =>
     scenarioDockerBuilds(t, environment),
+  );
+  await runStep(
+    t,
+    "a sandboxed agent runs a Docker Compose project through its Docker daemon proxy",
+    () => scenarioDockerCompose(t, environment),
   );
   await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
     scenarioMissingNonoPack(t, environment, agent),

@@ -4,6 +4,11 @@ import { join } from "node:path";
 import type { AgentId } from "../../agent-id.ts";
 import { describeError } from "../../error-description.ts";
 import {
+  DOCKER_CLI_TIMEOUT_MS,
+  HOST_COMMAND_OUTPUT_LIMIT_BYTES,
+  hostCommandTimeoutMs,
+} from "../../host-command-limits.ts";
+import {
   resolveDirectoryPath,
   type DirectoryPath,
 } from "../../profile-application/directory-path.ts";
@@ -73,8 +78,6 @@ export interface BuildxBuilderDefinitionDependencies {
 }
 
 const DIRECTORY_MODE = 0o700;
-const BUILDX_CREATE_TIMEOUT_MS = 15_000;
-const OUTPUT_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Sets up the agent's buildx builder definition against the real Docker daemon socket and, when
@@ -178,8 +181,8 @@ function runBuildxCreate(
       {
         env,
         encoding: "utf8",
-        timeout: Math.max(1, Math.min(BUILDX_CREATE_TIMEOUT_MS, deadline - Date.now())),
-        maxBuffer: OUTPUT_LIMIT_BYTES,
+        timeout: hostCommandTimeoutMs(DOCKER_CLI_TIMEOUT_MS, deadline),
+        maxBuffer: HOST_COMMAND_OUTPUT_LIMIT_BYTES,
         signal,
       },
       (error, _stdout, stderr) => {
