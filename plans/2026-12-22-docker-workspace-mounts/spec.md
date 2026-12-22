@@ -37,7 +37,7 @@ gets more access to host files than nono gives the agent, apart from the risks A
   supported: a volume mount with a subpath cannot carry the option.
 - Any other option, including shared or slave propagation, is refused.
 - `BindOptions`: only `CreateMountpoint` and a `Propagation` of `""` or `rprivate` are accepted.
-- Sources containing a `..` segment are refused.
+- A source may contain `.` and `..` segments. Only the path it resolves to is judged.
 - Existing rules for named volumes, anonymous volumes, and tmpfs mounts do not change.
 
 ### Availability
@@ -83,8 +83,8 @@ The existing split stays: the Docker request policy is pure, and the proxy perfo
 ### Container create
 
 1. The policy reads the body strictly, as today, and collects the host bind sources.
-2. The proxy checks the workspace identity, then resolves each source with symlinks followed. For a
-   missing source it resolves the nearest existing parent.
+2. The proxy checks the workspace identity, then normalises each source (`.` and `..`) and
+   resolves it with symlinks followed. For a missing source it resolves the nearest existing parent.
 3. The policy judges each resolved path against the workspace directory.
 4. The proxy creates missing directories where the table above allows it, and makes sure the Docker
    workspace volume exists.
@@ -139,8 +139,8 @@ Agent Docker objects.
 - Both mount forms: accepted and refused sources, options, read-only, and mixed volume, tmpfs, and
   bind lists.
 - `z` and `Z` with a daemon that reports SELinux, one that does not, and a failed lookup.
-- Sources that are symlinks inside the workspace, lead outside it, contain `..`, or name a sibling
-  that shares the workspace's name as a prefix.
+- Sources that are symlinks inside the workspace, lead outside it, use `..` to stay inside or to
+  leave it, or name a sibling that shares the workspace's name as a prefix.
 - The rewritten body: subpath, `NoCopy`, dropped `MKNOD` (also with `VolumesFrom`), and API version.
 - Availability: nono denial, read-only answer, denied path inside, symlinked denied path, patterns,
   failed or unreadable nono output, and an old daemon.
