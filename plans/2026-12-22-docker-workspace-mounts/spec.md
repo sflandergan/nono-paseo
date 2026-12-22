@@ -68,7 +68,7 @@ experiments, the rejected alternatives, and the reasoning.
 |---|---|
 | Source outside the workspace, also through `..` or a symlink | The proxy judges the resolved path |
 | Symlink inside the workspace swapped after the proxy's check | Docker refuses a subpath that leaves the volume, at every start |
-| Workspace directory replaced and left that way | Workspace identity check before each request that opens the volume |
+| Workspace directory replaced and left that way | Workspace directory identity check before each request that opens the volume |
 | Path nono denies inside the workspace, also through a symlink | Docker workspace mounts are unavailable for that agent |
 | Workspace directory not granted read-write by nono | Docker workspace mounts are unavailable for that agent |
 | Device file created in the workspace (Linux) | `MKNOD` is dropped |
@@ -80,6 +80,10 @@ Accepted risks:
   opening the volume. This needs a hostile agent and precise timing.
 - **Docker restarting a container itself:** no request passes the proxy, so a swap left in place at
   that moment is not noticed.
+- **Creating a missing source:** a parent directory replaced by a symlink between the proxy's check
+  and its `mkdir` leaves empty directories outside the workspace.
+- **Containers created earlier:** when a later launch finds Docker workspace mounts unavailable,
+  they keep their mounts and only the workspace directory identity check applies.
 
 Reopening an agent after its workspace directory was replaced is a problem of nono's own grants and
 is tracked in [#46](https://github.com/sflandergan/nono-paseo/issues/46).
@@ -90,7 +94,7 @@ The existing split stays: the Docker request policy is pure, and the proxy perfo
 
 - **Workspace directory at launch.** The entrypoint resolves the workspace scope once and passes the
   same value to Docker access and profile application.
-- **Workspace identity.** The real path, device number, and inode number of the workspace directory
+- **Workspace directory identity.** The real path, device number, and inode number of the workspace directory
   are recorded at each launch in the file that keeps the agent's Docker objects. Files without the
   record stay valid and mean that Docker workspace mounts are unavailable until the next launch.
 - **Docker workspace volume.** One per agent, created before the first Docker workspace mount is
@@ -111,7 +115,7 @@ The existing split stays: the Docker request policy is pure, and the proxy perfo
 ### Container create
 
 1. The policy reads the body strictly, as today, and collects the host bind sources.
-2. The proxy checks the workspace identity, then normalises each source (`.` and `..`) and
+2. The proxy checks the workspace directory identity, then normalises each source (`.` and `..`) and
    resolves it with symlinks followed. For a missing source it resolves the nearest existing parent.
 3. The policy judges each resolved path against the workspace directory.
 4. The proxy creates missing directories where the table above allows it, and makes sure the Docker
@@ -130,8 +134,8 @@ A container created with a Docker workspace mount or any `VolumesFrom` entry has
 
 ### Requests that open the volume
 
-Once the agent has a Docker workspace volume, the proxy checks the workspace identity before
-forwarding a container start, a restart, and an archive read or upload (`docker cp`, which mounts a
+Once the agent has a Docker workspace volume, the proxy checks the workspace directory identity
+before forwarding a container start, a restart, and an archive read or upload (`docker cp`, which mounts a
 stopped container's volumes). The check passes when the recorded path is a directory and not a
 symlink, resolves to itself, and has the recorded device and inode numbers.
 
@@ -172,7 +176,7 @@ Agent Docker objects.
 - The rewritten body: subpath, `NoCopy`, dropped `MKNOD` (also with `VolumesFrom`), and API version.
 - Availability: nono denial, read-only answer, denied path inside, symlinked denied path, patterns,
   failed or unreadable nono output, and an old daemon.
-- Workspace identity: unchanged, replaced by a symlink, replaced by another directory, and missing;
+- Workspace directory identity: unchanged, replaced by a symlink, replaced by another directory, and missing;
   for create, start, restart, and archive routes.
 - Reply rewriting, a file without the new records, and removal order on archive.
 

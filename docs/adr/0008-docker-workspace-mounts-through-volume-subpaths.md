@@ -39,8 +39,8 @@ The plugin records the workspace directory's real path and directory identity at
 sandbox. The proxy compares them before every request that makes the daemon open the volume, and
 refuses the request when they differ.
 
-A Docker workspace mount never gives a container more access than nono gives the agent. Docker
-workspace mounts are unavailable when nono does not grant the workspace directory read-write, when a
+A Docker workspace mount never gives a container more access than nono gives the agent when the
+mount is created. Docker workspace mounts are unavailable when nono does not grant the workspace directory read-write, when a
 path nono denies lies inside it, or when either cannot be determined.
 
 Rejected alternatives:
@@ -75,6 +75,17 @@ Rejected alternatives:
 - **Accepted risk, Docker restarting containers itself:** restart policies are kept, and a container
   the daemon restarts by itself passes no proxy check. A swap left in place at that moment has the
   same effect.
+- **Accepted risk, missing source directories:** the proxy creates a missing source outside the
+  sandbox. An agent that replaces a parent directory with a symlink between the check and the
+  creation gets empty directories created outside the workspace, with the Paseo daemon user's
+  rights. Nothing that exists can be read, changed, or removed this way, and Docker still refuses to
+  mount the location. Denying `ln` to the agent would not prevent it, because many tools create
+  symlinks.
+- **Accepted risk, existing containers:** when a later launch finds Docker workspace mounts
+  unavailable, for example because the profile now denies a path inside the workspace, containers
+  created earlier keep their mounts, also when inherited through `VolumesFrom`, and can still be
+  started. Only the workspace directory identity check applies to them; new host bind mounts are
+  refused.
 - On Linux, a container running as root can create root-owned and setuid files in the workspace, as
   with any Docker bind mount. Device files are prevented by dropping the `MKNOD` capability.
 - Docker workspace mounts need Docker API 1.45 (Docker 26) for volume subpaths. Older daemons keep

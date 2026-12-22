@@ -17,6 +17,11 @@ _Avoid_: Sandbox
 The directory associated with a workspace; for a linked Git worktree, it is that worktree's
 directory, not the original checkout or the collection of sibling worktrees.
 
+**Workspace directory identity**:
+What tells one workspace directory apart from another put at the same path: its real path and the
+device and inode numbers of the directory itself.
+_Avoid_: Workspace identity
+
 **Git directory**:
 The directory holding one worktree's git state, as reported by `git rev-parse --git-dir`. For a
 linked worktree it is a per-worktree directory under the git common directory's `worktrees/`
