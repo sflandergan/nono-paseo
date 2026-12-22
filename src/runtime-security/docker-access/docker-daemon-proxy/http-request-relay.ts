@@ -9,11 +9,11 @@ import type {
   DaemonResponseContext,
   DockerRequestBody,
 } from "../request-policy/docker-route-policy.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import {
   decideRequest,
   forwardTarget,
   forwardedBodyText,
-  type DockerProxyContext,
   type ForwardedDockerRequest,
 } from "./docker-request-decision.ts";
 import { BUFFERED_RESPONSE_LIMIT_BYTES, readStrictJsonBodyBytes } from "./proxy-body.ts";

@@ -1,0 +1,80 @@
+import { describeError } from "../../error-description.ts";
+import { readDaemonSelinux } from "../docker-daemon-selinux.ts";
+import { provisionMounts } from "../docker-workspace-mounts/docker-workspace-volume-provisioning.ts";
+import { resolveHostBindSources } from "../docker-workspace-mounts/resolve-host-bind-sources.ts";
+import {
+  canOpenWorkspace,
+  replacedReason,
+} from "../docker-workspace-mounts/workspace-directory-check.ts";
+import { deny, type Allow } from "../request-policy/docker-policy-decision.ts";
+import type { DockerRequest, DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
+import { redactVolumeText } from "../request-policy/docker-workspace-volume-redaction.ts";
+import type { ResolvedDockerObjects } from "../request-policy/resolved-docker-objects.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
+import { deniedReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
+
+/**
+ * What the Docker daemon proxy does for Docker workspace mounts around the request policy: answers
+ * for host bind sources before it judges, and guards and provisions the volume after it allows.
+ */
+
+/** The daemon's answers completed with the host bind sources and SELinux, or the refusal. */
+export async function resolveHostBindAnswers(
+  request: DockerRequest,
+  resolved: ResolvedDockerObjects,
+  context: DockerProxyContext,
+): Promise<ResolvedDockerObjects | ProxyErrorReply> {
+  const sources = await resolveHostBindSources(request.references.hostBindSources, context.objects);
+  if (sources.kind === "replaced") {
+    const reason = `host bind mount "${sources.source}" is not allowed: ${sources.reason}`;
+    return deniedReply(deny(reason, "forbidden"));
+  }
+  const selinux = request.references.selinuxRelabel
+    ? await readDaemonSelinux(context.daemon)
+    : null;
+  return {
+    ...resolved,
+    hostBindSource: (source) => sources.resolutions.get(source) ?? null,
+    daemonReportsSelinux: () => selinux,
+  };
+}
+
+/**
+ * Refuses a request that would make the daemon open the Docker workspace volume after the
+ * workspace directory was moved or replaced; `null` lets the request continue.
+ */
+export async function refuseReplacedWorkspace(
+  matched: DockerRouteMatch,
+  context: DockerProxyContext,
+): Promise<ProxyErrorReply | null> {
+  if (matched.policy.opensVolumes !== true || context.objects.dockerWorkspaceVolume() === null) {
+    return null;
+  }
+  if (await canOpenWorkspace(context.objects)) return null;
+  return deniedReply(deny(replacedReason(context.objects), "forbidden"));
+}
+
+/**
+ * Creates the missing directories and the Docker workspace volume an allowed container create
+ * needs; `null` when they exist or the request needs none.
+ */
+export async function provisionRequestedMounts(
+  allowed: Allow,
+  context: DockerProxyContext,
+): Promise<ProxyErrorReply | null> {
+  if (allowed.dockerWorkspaceMounts === undefined) return null;
+  try {
+    await provisionMounts(context.daemon, context.objects, allowed.dockerWorkspaceMounts);
+    return null;
+  } catch (error) {
+    return provisioningFailureReply(error, context);
+  }
+}
+
+function provisioningFailureReply(error: unknown, context: DockerProxyContext): ProxyErrorReply {
+  const described = `nono-paseo: could not prepare the Docker workspace mount: ${describeError(error)}`;
+  const volume = context.objects.dockerWorkspaceVolume();
+  const message = volume === null ? described : redactVolumeText(described, volume);
+  context.logger.warn(message);
+  return { kind: "error", status: 500, message };
+}

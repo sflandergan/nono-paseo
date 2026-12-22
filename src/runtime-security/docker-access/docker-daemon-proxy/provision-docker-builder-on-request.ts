@@ -1,7 +1,7 @@
 import { describeError } from "../../error-description.ts";
 import { targetContainerReference } from "../request-policy/docker-route-path.ts";
 import type { DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
-import type { DockerProxyContext } from "./docker-request-decision.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import type { ProxyErrorReply } from "./proxy-error-reply.ts";
 
 /**

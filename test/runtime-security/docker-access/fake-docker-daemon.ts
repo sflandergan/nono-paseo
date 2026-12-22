@@ -32,6 +32,14 @@ export interface FakeContainerView {
   readonly securityOpt: readonly string[];
 }
 
+/** A fake volume as tests observe it. */
+export interface FakeVolume {
+  readonly Name: string;
+  readonly Driver: string;
+  readonly Options: unknown;
+  readonly Labels: unknown;
+}
+
 /**
  * An in-process stand-in for the Docker daemon on a unix socket. Name lookups and pings arrive on
  * unversioned paths and are not listed in `forwarded`; requests the proxy forwards carry `/vX.Y`.
@@ -60,6 +68,8 @@ export interface FakeDockerDaemon {
   releaseExecLookups(): void;
   /** The API version the daemon reports from `/_ping` and `/version`. */
   apiVersion: string;
+  /** The `GET /info` reply. */
+  info: unknown;
   /** The status a container create answers with. */
   createStatus: number;
   /** Makes `POST /containers/create` answers wait for `releaseCreates()`. */
@@ -109,8 +119,10 @@ export interface FakeDockerDaemon {
   /** How long a container stop takes before it is marked stopped and answered; 0 by default. */
   stopDelayMs: number;
   hasContainer(id: string): boolean;
-  /** Makes the daemon answer `GET /volumes/{name}` with 200, as if the volume already existed. */
-  addVolume(name: string): void;
+  /** Makes the daemon answer `GET /volumes/{name}` with a `local` volume with these options. */
+  addVolume(name: string, options?: Readonly<Record<string, string>>): void;
+  /** The volume of this name, or `undefined`. */
+  volume(name: string): FakeVolume | undefined;
   close(): Promise<void>;
 }
 
@@ -133,7 +145,7 @@ export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
   const containers = new Map<string, FakeContainer>();
   const execs = new Map<string, FakeExec>();
-  const volumes = new Set<string>();
+  const volumes = new Map<string, FakeVolume>();
   const images = new Set<string>();
   const pulls: string[] = [];
   const failedLookups = new Map<string, { readonly status: number; readonly body: unknown }>();
@@ -172,6 +184,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       for (const release of heldExecLookups.splice(0)) release();
     },
     apiVersion: "1.56",
+    info: { SecurityOptions: ["name=seccomp,profile=builtin"] },
     createStatus: 201,
     holdCreates: false,
     heldCreates,
@@ -206,9 +219,10 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     hasImage: (reference) => images.has(reference),
     hasContainer: (id) => containers.has(id),
-    addVolume: (name) => {
-      volumes.add(name);
+    addVolume: (name, options) => {
+      volumes.set(name, { Name: name, Driver: "local", Options: options ?? null, Labels: {} });
     },
+    volume: (name) => volumes.get(name),
     close: async () => {
       daemon.releaseWaits();
       daemon.releaseExecLookups();
@@ -254,7 +268,7 @@ function answer(
   daemon: FakeDockerDaemon,
   containers: Map<string, FakeContainer>,
   execs: Map<string, FakeExec>,
-  volumes: Set<string>,
+  volumes: Map<string, FakeVolume>,
   images: Set<string>,
   failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
@@ -303,6 +317,8 @@ function answer(
         MinAPIVersion: "1.24",
         Version: "29.0.0",
       });
+    case "GET info":
+      return reply(res, 200, daemon.info);
     case "GET containers/:ref": // GET /containers/json lists all containers
       return reply(res, 200, [...new Set(containers.values())].map(listRow));
     case "POST containers/:ref": // POST /containers/create
@@ -355,12 +371,13 @@ function answer(
         ? createVolume(volumes, res, body)
         : reply(res, 404, { message: "page not found" });
     case "GET volumes/:ref": {
-      const name = decodeURIComponent(reference);
-      return volumes.has(name)
-        ? reply(res, 200, { Name: name, Driver: "local", Labels: {} })
-        : reply(res, 404, { message: "no such volume" });
+      const volume = volumes.get(decodeURIComponent(reference));
+      return volume === undefined
+        ? reply(res, 404, { message: "no such volume" })
+        : reply(res, 200, volume);
     }
     case "DELETE volumes/:ref":
+      if (daemon.volumeRemoveStatus === 204) volumes.delete(decodeURIComponent(reference));
       return reply(
         res,
         daemon.volumeRemoveStatus,
@@ -475,15 +492,21 @@ function replyCreateOverride(
   );
 }
 
-/** Creates a volume from the reviewed create body; Docker names an unnamed volume itself. */
-function createVolume(volumes: Set<string>, res: ServerResponse, body: string): void {
+/** Creates a volume, or answers with the existing one of that name as Docker does. */
+function createVolume(volumes: Map<string, FakeVolume>, res: ServerResponse, body: string): void {
   const request = requestBody(body);
   const name =
     typeof request["Name"] === "string" && request["Name"] !== ""
       ? request["Name"]
       : randomBytes(16).toString("hex");
-  volumes.add(name);
-  reply(res, 201, { Name: name, Labels: request["Labels"] ?? {} });
+  const volume = volumes.get(name) ?? {
+    Name: name,
+    Driver: "local",
+    Options: request["DriverOpts"] ?? null,
+    Labels: request["Labels"] ?? {},
+  };
+  volumes.set(name, volume);
+  reply(res, 201, volume);
 }
 
 function requestBody(body: string): Record<string, unknown> {

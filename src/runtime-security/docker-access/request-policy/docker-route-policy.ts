@@ -72,6 +72,8 @@ export interface DockerRoutePolicy {
    * an HTTP upgrade. Omitted: an upgrade request is denied.
    */
   readonly upgrade?: true;
+  /** The daemon opens the container's volumes to serve this request. */
+  readonly opensVolumes?: true;
   /** Omitted: allow the request as reviewed. */
   readonly decide?: (
     request: ReviewedDockerRequest,
