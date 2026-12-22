@@ -151,3 +151,13 @@ _Avoid_: Pinned API version, maximum API version
 **Host bind mount**:
 A container mount whose source is a host filesystem path.
 _Avoid_: Volume, when a host path is meant
+
+**Docker workspace mount**:
+A host bind mount whose source is the agent's workspace directory or a path inside it; the only
+kind of host bind mount an agent may use.
+_Avoid_: Workspace mount, project mount
+
+**Docker workspace volume**:
+The per-agent Docker volume, created by the plugin, that stands for the agent's workspace directory
+and through which its Docker workspace mounts are served. The agent cannot name it.
+_Avoid_: Workspace volume, grant volume
