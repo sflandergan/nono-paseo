@@ -1,0 +1,91 @@
+import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
+import { parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
+import { parseContainerId } from "../docker-object-id.ts";
+import type { DockerWorkspaceVolume } from "../docker-workspace-mounts/docker-workspace-volume.ts";
+import { isAgentContainer } from "../request-policy/agent-docker-object-checks.ts";
+import {
+  inspectWithHostBinds,
+  listRowWithHostBinds,
+  usesVolume,
+} from "../request-policy/docker-workspace-mount-reply.ts";
+import {
+  redactVolume,
+  redactVolumeText,
+} from "../request-policy/docker-workspace-volume-redaction.ts";
+import { isJsonObject } from "../strict-json.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
+import { BUFFERED_RESPONSE_LIMIT_BYTES } from "./proxy-body.ts";
+
+/**
+ * Rewrites the daemon replies that can show the Docker workspace volume: container inspect, list,
+ * and wait, and every error reply.
+ */
+
+const ROUTES_SHOWING_VOLUMES: readonly string[] = [
+  "container-inspect",
+  "container-list",
+  "container-wait",
+];
+
+/** The volume to hide from this reply, or `null` when the reply cannot show it. */
+export function volumeToHide(
+  routeName: string,
+  status: number,
+  context: DockerProxyContext,
+): DockerWorkspaceVolume | null {
+  const shows = status >= 400 || ROUTES_SHOWING_VOLUMES.includes(routeName);
+  return shows ? context.objects.dockerWorkspaceVolume() : null;
+}
+
+export async function hideVolume(
+  text: string,
+  routeName: string,
+  volume: DockerWorkspaceVolume,
+  context: DockerProxyContext,
+): Promise<string> {
+  const json = parseJsonOrNull(text);
+  if (json === null) return redactVolumeText(text, volume);
+  const shown = await withHostBinds(json, routeName, volume, context);
+  return JSON.stringify(redactVolume(shown, volume));
+}
+
+/** Sends the headers at once, then the whole rewritten body; a held wait needs its headers first. */
+export async function relayHidingVolume(
+  daemonResponse: IncomingMessage,
+  res: ServerResponse,
+  head: { readonly status: number; readonly headers: OutgoingHttpHeaders },
+  rewrite: (text: string) => Promise<string>,
+): Promise<void> {
+  const { "content-length": _length, ...headers } = head.headers;
+  res.writeHead(head.status, headers);
+  res.flushHeaders();
+  res.end(await rewrite(await readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES)));
+}
+
+async function withHostBinds(
+  json: unknown,
+  routeName: string,
+  volume: DockerWorkspaceVolume,
+  context: DockerProxyContext,
+): Promise<unknown> {
+  if (routeName === "container-inspect") return inspectWithHostBinds(json, volume);
+  if (routeName !== "container-list" || !Array.isArray(json)) return json;
+  const agent = context.objects.snapshot();
+  return Promise.all(
+    json.map(async (row: unknown) => {
+      if (!isJsonObject(row) || !isAgentContainer(row["Id"], agent)) return row;
+      if (!usesVolume(row, volume)) return row;
+      return listRowWithHostBinds(row, await requestedMounts(row["Id"], context), volume);
+    }),
+  );
+}
+
+/** List rows omit the subpath, so it comes from the container's inspect reply. */
+async function requestedMounts(id: unknown, context: DockerProxyContext): Promise<unknown> {
+  const containerId = parseContainerId(id);
+  if (containerId === null) return undefined;
+  const answer = await context.daemon.requestJson("GET", `/containers/${containerId}/json`);
+  if (!answer.reachable || answer.status !== 200 || !isJsonObject(answer.json)) return undefined;
+  const hostConfig = answer.json["HostConfig"];
+  return isJsonObject(hostConfig) ? hostConfig["Mounts"] : undefined;
+}

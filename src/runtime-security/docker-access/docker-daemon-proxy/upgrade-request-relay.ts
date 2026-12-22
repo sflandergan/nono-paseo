@@ -5,6 +5,7 @@ import { readBody } from "../docker-daemon-client.ts";
 import type { ContainerId } from "../docker-object-id.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import { targetExecId } from "../request-policy/docker-route-path.ts";
+import { redactVolumeText } from "../request-policy/docker-workspace-volume-redaction.ts";
 import {
   matchDockerRoute,
   MAX_STRICT_JSON_BODY_BYTES,
@@ -184,7 +185,11 @@ function joinUpgradedStreams(
   });
   daemonRequest.on("response", (daemonResponse) => {
     readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES).then(
-      (text) => writeRawErrorReply(socket, daemonResponse.statusCode ?? 502, text),
+      (text) => {
+        const volume = context.objects.dockerWorkspaceVolume();
+        const body = volume === null ? text : redactVolumeText(text, volume);
+        writeRawErrorReply(socket, daemonResponse.statusCode ?? 502, body);
+      },
       (error: unknown) => failUpgrade(socket, context, error),
     );
   });

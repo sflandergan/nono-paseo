@@ -103,6 +103,8 @@ export interface FakeDockerDaemon {
       readonly running?: boolean;
       readonly labels?: Readonly<Record<string, string>>;
       readonly securityOpt?: readonly string[];
+      readonly mounts?: readonly Record<string, unknown>[];
+      readonly inheritedMounts?: readonly Record<string, unknown>[];
     },
   ): void;
   /** The container with this name or ID, or `undefined`. */
@@ -116,6 +118,12 @@ export interface FakeDockerDaemon {
   pullStatus: number;
   /** The status a container start answers with. */
   startStatus: number;
+  /** The message of a failing container start. */
+  startError: string;
+  /** `State.Error` in container inspect replies. */
+  stateError: string;
+  /** The body of a released container wait. */
+  waitReply: unknown;
   /** How long a container stop takes before it is marked stopped and answered; 0 by default. */
   stopDelayMs: number;
   hasContainer(id: string): boolean;
@@ -133,6 +141,8 @@ interface FakeContainer {
   running: boolean;
   labels: Record<string, string>;
   securityOpt: string[];
+  mounts: Record<string, unknown>[];
+  inheritedMounts: Record<string, unknown>[];
 }
 
 interface FakeExec {
@@ -200,6 +210,9 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     pulls,
     pullStatus: 200,
     startStatus: 204,
+    startError: "start failed",
+    stateError: "",
+    waitReply: { StatusCode: 0 },
     stopDelayMs: 0,
     addContainer: (name, id, options = {}) => {
       const container: FakeContainer = {
@@ -209,6 +222,8 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
         running: options.running ?? true,
         labels: { ...options.labels },
         securityOpt: [...(options.securityOpt ?? [])],
+        mounts: [...(options.mounts ?? [])],
+        inheritedMounts: [...(options.inheritedMounts ?? [])],
       };
       containers.set(name, container);
       containers.set(id, container);
@@ -330,8 +345,12 @@ function answer(
             Id: container.id,
             Name: `/${container.name}`,
             Config: { Image: container.image, Labels: container.labels },
-            State: { Running: container.running },
-            HostConfig: { SecurityOpt: container.securityOpt },
+            State: { Running: container.running, Error: daemon.stateError },
+            HostConfig: {
+              SecurityOpt: container.securityOpt,
+              ...(container.mounts.length === 0 ? {} : { Mounts: container.mounts }),
+            },
+            Mounts: mountPoints(container),
           });
     case "DELETE containers/:ref":
       return removeContainer(containers, container, res);
@@ -398,7 +417,7 @@ function holdContainerWait(
   res.once("close", () => {
     if (!res.writableFinished) onWaitClosed();
   });
-  daemon.heldWaits.push(() => res.end(JSON.stringify({ StatusCode: 0 })));
+  daemon.heldWaits.push(() => res.end(JSON.stringify(daemon.waitReply)));
 }
 
 function createContainer(
@@ -425,6 +444,7 @@ function createContainer(
       running: false,
       labels: labelsFrom(request),
       securityOpt: securityOptFrom(request),
+      mounts: mountsFrom(request),
     });
     if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
     reply(res, 201, { Id: id, Warnings: [] });
@@ -455,7 +475,7 @@ function startContainer(
 ): void {
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   if (daemon.startStatus !== 204)
-    return reply(res, daemon.startStatus, { message: "start failed" });
+    return reply(res, daemon.startStatus, { message: daemon.startError });
   container.running = true;
   reply(res, 204, "");
 }
@@ -570,8 +590,28 @@ function listRow(container: FakeContainer): Record<string, unknown> {
     State: "running",
     Status: "Up",
     Ports: [],
-    Mounts: [{ Source: "/secret" }],
+    Mounts: mountPoints(container).length === 0 ? [{ Source: "/secret" }] : mountPoints(container),
   };
+}
+
+function mountsFrom(request: Record<string, unknown>): Record<string, unknown>[] {
+  const hostConfig = request["HostConfig"];
+  const mounts = (hostConfig as Record<string, unknown> | undefined)?.["Mounts"];
+  return Array.isArray(mounts) ? (mounts as Record<string, unknown>[]) : [];
+}
+
+/** The daemon's view of volume mounts, which drops the subpath. */
+function mountPoints(container: FakeContainer): Record<string, unknown>[] {
+  return [...container.mounts, ...container.inheritedMounts].map((mount) => ({
+    Type: "volume",
+    Name: mount["Source"],
+    Source: `/var/lib/docker/volumes/${String(mount["Source"])}/_data`,
+    Destination: mount["Target"],
+    Driver: "local",
+    Mode: "z",
+    RW: mount["ReadOnly"] !== true,
+    Propagation: "",
+  }));
 }
 
 function reply(
