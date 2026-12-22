@@ -11,9 +11,9 @@
 dockerWorkspaceVolume(): DockerWorkspaceVolume | null
 forgetDockerWorkspaceVolume(): Promise<void>
 // docker-access.ts
-determineWorkspaceMounts(agentId, launch, context, deadline): Promise<void>
+prepareMounts(agentId, workspaceDirectory, nonoCommand, options): Promise<void>
 // test/runtime-security/docker-access/docker-access.test.ts (added by Task 3)
-determineWorkspaceMounts(access: DockerAccess, fixture: Fixture): Promise<void>
+prepareMounts(access: DockerAccess, fixture: Fixture): Promise<void>
 savedAgentState(fixture: Fixture): Promise<Record<string, unknown>>
 ```
 
@@ -26,16 +26,16 @@ savedAgentState(fixture: Fixture): Promise<Record<string, unknown>>
 
 - [ ] **Step 1: Write the failing tests**
 
-In `docker-access.test.ts`, import `send` from `./docker-daemon-proxy/proxy-test-support.ts`, `type DockerDaemonProxy` from the proxy module, and `dockerWorkspaceVolumeName`. Add the helper (it uses `determineWorkspaceMounts` and `savedAgentState` from the earlier tests in this file):
+In `docker-access.test.ts`, import `send` from `./docker-daemon-proxy/proxy-test-support.ts`, `type DockerDaemonProxy` from the proxy module, and `dockerWorkspaceVolumeName`. Add the helper (it uses `prepareMounts` and `savedAgentState` from the earlier tests in this file):
 
 ```ts
-/** Opens the agent with mounts available and creates one container that mounts its workspace. */
+/** Opens an agent and creates one container that mounts its workspace directory. */
 async function openWithWorkspaceMount(t: TestContext) {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   const socketPath = await openAgent(access);
   assert.ok(socketPath !== null);
-  await determineWorkspaceMounts(access, fixture);
+  await prepareMounts(access, fixture);
   await writeFile(join(fixture.workspace, "kept.txt"), "kept");
   const proxy = { socketPath } as DockerDaemonProxy;
   const workspace = await realpath(fixture.workspace);

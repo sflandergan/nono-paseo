@@ -2,10 +2,10 @@
 
 **Objective:** Replace "no host bind mounts" in the user and architecture documents, record the limits and accepted risks, and run the manual macOS check.
 
-**Dependencies:** Tasks 1–8. ADR 0008 and the glossary are already committed.
+**Dependencies:** Tasks 1–8. The glossary is already committed.
 
 **Files:**
-- Modify: `README.md`, `docs/ARCHITECTURE.md`, `docs/features/docker-access.md`, `docs/features/index.md`, `docs/TESTING.md`
+- Modify: `README.md`, `docs/ARCHITECTURE.md`, `docs/features/docker-access.md`, `docs/features/index.md`, `docs/TESTING.md`, `docs/adr/0008-docker-workspace-mounts-through-volume-subpaths.md`
 
 - [ ] **Step 1: README**
 
@@ -22,9 +22,9 @@ Testcontainers. Clients need no changes. The proxy forwards each one as a mount 
 Docker volume bound to the workspace directory, so Docker refuses a symlink that leaves it.
 
 - They need Docker 26 or newer.
-- They are unavailable when nono does not grant the workspace directory read-write, when a path the
-  profile denies lies inside it, or when nono cannot be asked. The agent still opens; the reason is
-  logged and given with each refusal.
+- They are refused when nono does not grant the workspace directory read-write, when a path the
+  profile denies lies inside it, or when either cannot be determined. The agent still opens; the
+  reason is logged and given with each refusal.
 - A source outside the workspace directory is refused. A missing source is created for `-v` and for
   `CreateMountpoint`. SELinux relabelling (`z`, `Z`) is refused on SELinux daemons.
 - Moving or replacing the workspace directory makes Docker requests that would open it fail until
@@ -36,7 +36,8 @@ Accepted risks (see [ADR 0008](docs/adr/0008-docker-workspace-mounts-through-vol
 a hostile agent that swaps its workspace directory with precise timing can expose another
 directory; a swap left in place is not noticed when Docker restarts a container by itself; a swap
 timed against the creation of a missing source can leave empty directories outside the workspace;
-and containers created earlier keep their mounts after a later launch finds mounts unavailable.
+and containers created earlier keep their mounts when the agent is opened again and may no longer
+use them.
 
 To make the two swap-based risks harder, you can require approval for `ln`, or deny it, in your
 OpenCode configuration:
@@ -57,25 +58,25 @@ In `docs/ARCHITECTURE.md`, in the **nono-paseo** ownership bullet add "determini
 The Docker daemon opens mount sources itself, so nono does not limit what a host bind mount
 exposes. The only host bind mounts allowed are Docker workspace mounts, served as subpaths of a
 per-agent volume bound to the workspace directory, so the daemon refuses a symlink that leaves it.
-Availability is determined at each launch from nono's answers about that directory, and the
-workspace directory identity is checked before requests that open the volume. Accepted risks: a
-precisely timed swap of the workspace directory, a swap left in place when Docker restarts a
+Each time Paseo opens an agent, nono's answers about that directory decide whether the agent may
+use them, and the workspace directory identity is checked before requests that open the volume.
+Accepted risks: a precisely timed swap of the workspace directory, a swap left in place when Docker restarts a
 container itself, empty directories created outside the workspace by a swap timed against the
-creation of a missing source, and mounts kept by containers created before they became unavailable
-(see [ADR 0008](adr/0008-docker-workspace-mounts-through-volume-subpaths.md)).
+creation of a missing source, and mounts kept by containers created before the agent lost the
+permission (see [ADR 0008](adr/0008-docker-workspace-mounts-through-volume-subpaths.md)).
 ```
 
 - [ ] **Step 3: Feature map and index**
 
 In `docs/features/docker-access.md`:
 
-- Replace the bullet "No host bind mounts or privileged containers (nor added capabilities, devices, or host namespaces)." with "Docker workspace mounts are the only host bind mounts; no privileged containers, added capabilities, devices, or host namespaces. Availability is determined at each launch and never refuses one; Docker 26 or newer is needed."
+- Replace the bullet "No host bind mounts or privileged containers (nor added capabilities, devices, or host namespaces)." with "Docker workspace mounts are the only host bind mounts; no privileged containers, added capabilities, devices, or host namespaces. Whether an agent may use them is checked each time Paseo opens it and never prevents it from opening; Docker 26 or newer is needed."
 - In the Compose bullet, replace the sentence "Host bind mounts (including file-backed `secrets:` and `configs:`), privileged containers, and the other refusals above still apply." with "Bind mounts inside the workspace directory work, including file-backed `secrets:` and `configs:`; mounts outside it, privileged containers, and the other refusals above still apply."
 - Under "Main Packages and Entry Points" add:
 
 ```markdown
 - `src/runtime-security/docker-access/docker-workspace-mounts/` — the workspace directory
-  identity, launch availability, host bind source resolution, and the Docker workspace volume.
+  identity, the mount permission, host bind source resolution, and the Docker workspace volume.
 - `src/runtime-security/docker-access/docker-daemon-proxy/docker-workspace-mount-requests.ts` and
   `docker-workspace-mount-replies.ts` — the proxy's steps before forwarding and on replies.
 ```
@@ -89,6 +90,8 @@ In `docs/features/docker-access.md`:
 ```
 
 In `docs/features/index.md`, replace "with no host bind mounts or privileged containers" with "with host bind mounts only inside the workspace directory and no privileged containers".
+
+In ADR 0008, change only wording: "at launch" to "when Paseo opens the agent" (Decision), and "when a later launch finds Docker workspace mounts unavailable" to "when the agent is opened again and may no longer use Docker workspace mounts" (Consequences). Keep "Started at launch" in the rejected alternatives as "Started when the agent opens".
 
 - [ ] **Step 4: Testing**
 

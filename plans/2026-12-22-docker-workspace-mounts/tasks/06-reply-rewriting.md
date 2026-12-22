@@ -1,6 +1,6 @@
 # Task 6: Show Docker workspace mounts as binds in replies
 
-**Objective:** Restore the bind view in container inspect and the agent's list rows, and keep the Docker workspace volume's name and daemon path out of every reply.
+**Objective:** Show each Docker workspace mount as a host bind mount in container inspect and the agent's list rows, and keep the Docker workspace volume's name and daemon path out of every reply.
 
 **Dependencies:** Tasks 1, 4, and 5.
 
@@ -8,10 +8,10 @@
 
 ```ts
 // AgentDockerObjects
-dockerWorkspaceVolume(): DockerWorkspaceVolume | null   // { name: VolumeName; workspaceDirectory: DirectoryPath }
+dockerWorkspaceVolume(): DockerWorkspaceVolume | null   // { name: VolumeName; workspaceDirectory: AbsolutePath }
 // request-policy/docker-workspace-volume-redaction.ts
-redactDockerWorkspaceVolume(value: unknown, volume: DockerWorkspaceVolume): unknown
-redactDockerWorkspaceVolumeText(text: string, volume: DockerWorkspaceVolume): string
+redactVolume(replyJson: unknown, volume: DockerWorkspaceVolume): unknown
+redactVolumeText(text: string, volume: DockerWorkspaceVolume): string
 ```
 
 **Context:** All source paths are under `src/runtime-security/docker-access/`. Daemon facts: inspect's `HostConfig.Mounts` keeps `VolumeOptions.Subpath`; `Mounts` entries (`{Type, Name, Source, Destination, Driver, Mode, RW, Propagation}`) and list rows do not. A mount inherited through `VolumesFrom` is absent from `HostConfig.Mounts` and shows the workspace directory. Daemon errors quote the volume's mountpoint, for example `path concatenation escapes the base directory, base: /var/lib/docker/volumes/<name>/_data, subpath: escape`; they reach the client through error replies, `POST /containers/{id}/wait`, inspect's `State.Error`, and refused upgrades. `docker wait` needs its headers before its body, so a rewritten reply is sent with headers first and no `content-length`.
@@ -26,10 +26,10 @@ redactDockerWorkspaceVolumeText(text: string, volume: DockerWorkspaceVolume): st
 **Interfaces produced:**
 
 ```ts
-inspectWithHostBinds(body: unknown, volume: DockerWorkspaceVolume): unknown
+inspectWithHostBinds(replyJson: unknown, volume: DockerWorkspaceVolume): unknown
 listRowWithHostBinds(row: Record<string, unknown>, requestedMounts: unknown,
   volume: DockerWorkspaceVolume): Record<string, unknown>
-mountsDockerWorkspaceVolume(row: unknown, volume: DockerWorkspaceVolume): boolean
+usesVolume(row: unknown, volume: DockerWorkspaceVolume): boolean
 ```
 
 - [ ] **Step 1: Extend the fake daemon**
@@ -47,7 +47,7 @@ Add to the `FakeDockerDaemon` interface, initialised with `startError: "start fa
   waitReply: unknown;
 ```
 
-Add `mounts: Record<string, unknown>[]` to `FakeContainer`, `readonly mounts?: readonly Record<string, unknown>[]` to the `addContainer` options, and `mounts: [...(options.mounts ?? [])]` in `addContainer`. In `createContainer`, pass `mounts: mountsFrom(request)`. In `startContainer` reply `{ message: daemon.startError }`; in `holdContainerWait` end with `JSON.stringify(daemon.waitReply)`. Replace the inspect reply's `State` and `HostConfig`, and add `Mounts`:
+Add `mounts: Record<string, unknown>[]` and `inheritedMounts: Record<string, unknown>[]` to `FakeContainer`, `readonly mounts?` and `readonly inheritedMounts?` (both `readonly Record<string, unknown>[]`) to the `addContainer` options, and `mounts: [...(options.mounts ?? [])]` and `inheritedMounts: [...(options.inheritedMounts ?? [])]` in `addContainer`. Inherited mounts appear in `Mounts` but not in `HostConfig.Mounts`, as Docker reports them. In `createContainer`, pass `mounts: mountsFrom(request)`. In `startContainer` reply `{ message: daemon.startError }`; in `holdContainerWait` end with `JSON.stringify(daemon.waitReply)`. Replace the inspect reply's `State` and `HostConfig`, and add `Mounts`:
 
 ```ts
             State: { Running: container.running, Error: daemon.stateError },
@@ -58,7 +58,7 @@ Add `mounts: Record<string, unknown>[]` to `FakeContainer`, `readonly mounts?: r
             Mounts: mountPoints(container),
 ```
 
-In `listRow` use `Mounts: container.mounts.length === 0 ? [{ Source: "/secret" }] : mountPoints(container),`. Add:
+In `listRow` use `Mounts: mountPoints(container).length === 0 ? [{ Source: "/secret" }] : mountPoints(container),`. Add:
 
 ```ts
 function mountsFrom(request: Record<string, unknown>): Record<string, unknown>[] {
@@ -69,7 +69,7 @@ function mountsFrom(request: Record<string, unknown>): Record<string, unknown>[]
 
 /** The daemon's view of volume mounts, which drops the subpath. */
 function mountPoints(container: FakeContainer): Record<string, unknown>[] {
-  return container.mounts.map((mount) => ({
+  return [...container.mounts, ...container.inheritedMounts].map((mount) => ({
     Type: "volume",
     Name: mount["Source"],
     Source: `/var/lib/docker/volumes/${String(mount["Source"])}/_data`,
@@ -87,7 +87,7 @@ function mountPoints(container: FakeContainer): Record<string, unknown>[] {
 Append to `docker-workspace-mount-proxy.test.ts` (add `eventually` to the support import):
 
 ```ts
-function bindView(source: string, destination: string, readOnly: boolean) {
+function expectedHostBindMount(source: string, destination: string, readOnly: boolean) {
   return {
     Type: "bind",
     Source: source,
@@ -113,8 +113,8 @@ test("inspecting a container shows each Docker workspace mount as a bind of its 
   const reply = await send(fixture, "GET", "/v1.56/containers/app/json");
   const body = reply.json as Record<string, any>;
   assert.deepEqual(body["Mounts"], [
-    bindView(`${fixture.workspace}/data`, "/data", true),
-    bindView(fixture.workspace, "/w", false),
+    expectedHostBindMount(`${fixture.workspace}/data`, "/data", true),
+    expectedHostBindMount(fixture.workspace, "/w", false),
   ]);
   assert.deepEqual(body["HostConfig"]["Mounts"], [
     { Type: "bind", Source: `${fixture.workspace}/data`, Target: "/data", ReadOnly: true },
@@ -123,13 +123,13 @@ test("inspecting a container shows each Docker workspace mount as a bind of its 
   assert.equal(reply.text.includes(VOLUME), false);
 });
 
-test("the agent's own list rows show the same binds", async (t) => {
+test("listing containers shows each Docker workspace mount of the agent's container as a bind of its host path", async (t) => {
   const fixture = await createMounted(t);
   const reply = await send(fixture, "GET", "/v1.56/containers/json?all=1");
   const row = (reply.json as Record<string, any>[]).find((entry) => entry["Names"][0] === "/app");
   assert.deepEqual(row?.["Mounts"], [
-    bindView(`${fixture.workspace}/data`, "/data", true),
-    bindView(fixture.workspace, "/w", false),
+    expectedHostBindMount(`${fixture.workspace}/data`, "/data", true),
+    expectedHostBindMount(fixture.workspace, "/w", false),
   ]);
   assert.equal(reply.text.includes(VOLUME), false);
 });
@@ -139,7 +139,7 @@ test("a mount inherited from another container shows the workspace directory", a
   await fixture.resources.add({ kind: "container", id: addInherited(fixture) });
   const reply = await send(fixture, "GET", "/v1.56/containers/inherited/json");
   assert.deepEqual((reply.json as Record<string, any>)["Mounts"], [
-    bindView(fixture.workspace, "/w", false),
+    expectedHostBindMount(fixture.workspace, "/w", false),
   ]);
 });
 
@@ -180,13 +180,11 @@ and add this helper above the tests (import `parseContainerId` from `docker-obje
 function addInherited(fixture: ProxyFixture) {
   const id = parseContainerId("e".repeat(64))!;
   fixture.daemon.addContainer("inherited", id, {
-    mounts: [{ Source: VOLUME, Target: "/w" }],
+    inheritedMounts: [{ Source: VOLUME, Target: "/w" }],
   });
   return id;
 }
 ```
-
-The fake daemon reports an added container's mounts in `HostConfig.Mounts` too; with no `VolumeOptions` the expected path is the workspace directory, which is what a real inherited mount shows.
 
 - [ ] **Step 3: Run them to verify they fail**
 
@@ -208,11 +206,14 @@ import { isJsonObject } from "../strict-json.ts";
  */
 
 /** A container inspect body with `Mounts` and `HostConfig.Mounts` as binds. */
-export function inspectWithHostBinds(body: unknown, volume: DockerWorkspaceVolume): unknown {
-  if (!isJsonObject(body)) return body;
-  const hostConfig = body["HostConfig"];
+export function inspectWithHostBinds(
+  replyJson: unknown,
+  volume: DockerWorkspaceVolume,
+): unknown {
+  if (!isJsonObject(replyJson)) return replyJson;
+  const hostConfig = replyJson["HostConfig"];
   const requested = isJsonObject(hostConfig) ? hostConfig["Mounts"] : undefined;
-  const shown = listRowWithHostBinds(body, requested, volume);
+  const shown = listRowWithHostBinds(replyJson, requested, volume);
   if (!isJsonObject(hostConfig) || !Array.isArray(requested)) return shown;
   return {
     ...shown,
@@ -253,7 +254,7 @@ export function listRowWithHostBinds(
   };
 }
 
-export function mountsDockerWorkspaceVolume(row: unknown, volume: DockerWorkspaceVolume): boolean {
+export function usesVolume(row: unknown, volume: DockerWorkspaceVolume): boolean {
   if (!isJsonObject(row) || !Array.isArray(row["Mounts"])) return false;
   return row["Mounts"].some((mount) => isJsonObject(mount) && mount["Name"] === volume.name);
 }
@@ -308,14 +309,14 @@ import { isAgentContainer } from "../request-policy/agent-docker-object-checks.t
 import {
   inspectWithHostBinds,
   listRowWithHostBinds,
-  mountsDockerWorkspaceVolume,
+  usesVolume,
 } from "../request-policy/docker-workspace-mount-reply.ts";
 import {
-  redactDockerWorkspaceVolume,
-  redactDockerWorkspaceVolumeText,
+  redactVolume,
+  redactVolumeText,
 } from "../request-policy/docker-workspace-volume-redaction.ts";
 import { isJsonObject } from "../strict-json.ts";
-import type { DockerProxyContext } from "./docker-request-decision.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import { BUFFERED_RESPONSE_LIMIT_BYTES } from "./proxy-body.ts";
 
 /**
@@ -330,7 +331,7 @@ const ROUTES_SHOWING_VOLUMES: readonly string[] = [
 ];
 
 /** The volume to hide from this reply, or `null` when the reply cannot show it. */
-export function dockerWorkspaceVolumeInReply(
+export function volumeToHide(
   routeName: string,
   status: number,
   context: DockerProxyContext,
@@ -339,20 +340,20 @@ export function dockerWorkspaceVolumeInReply(
   return shows ? context.objects.dockerWorkspaceVolume() : null;
 }
 
-export async function replyWithoutDockerWorkspaceVolume(
+export async function hideVolume(
   text: string,
   routeName: string,
   volume: DockerWorkspaceVolume,
   context: DockerProxyContext,
 ): Promise<string> {
   const json = parseJsonOrNull(text);
-  if (json === null) return redactDockerWorkspaceVolumeText(text, volume);
+  if (json === null) return redactVolumeText(text, volume);
   const shown = await withHostBinds(json, routeName, volume, context);
-  return JSON.stringify(redactDockerWorkspaceVolume(shown, volume));
+  return JSON.stringify(redactVolume(shown, volume));
 }
 
 /** Sends the headers at once, then the whole rewritten body; a held wait needs its headers first. */
-export async function relayWithoutDockerWorkspaceVolume(
+export async function relayHidingVolume(
   daemonResponse: IncomingMessage,
   res: ServerResponse,
   head: { readonly status: number; readonly headers: OutgoingHttpHeaders },
@@ -376,7 +377,7 @@ async function withHostBinds(
   return Promise.all(
     json.map(async (row: unknown) => {
       if (!isJsonObject(row) || !isAgentContainer(row["Id"], agent)) return row;
-      if (!mountsDockerWorkspaceVolume(row, volume)) return row;
+      if (!usesVolume(row, volume)) return row;
       return listRowWithHostBinds(row, await requestedMounts(row["Id"], context), volume);
     }),
   );
@@ -399,7 +400,7 @@ Import the three functions. In `relayDaemonReply`, after `const headers = ...`, 
 
 ```ts
   const routeName = inFlight.request.routeMatch.policy.route.name;
-  const volume = dockerWorkspaceVolumeInReply(routeName, status, context);
+  const volume = volumeToHide(routeName, status, context);
 ```
 
 Replace the streaming branch with:
@@ -407,8 +408,8 @@ Replace the streaming branch with:
 ```ts
   if (handling?.body === undefined && handling?.changes === undefined) {
     if (volume !== null) {
-      return relayWithoutDockerWorkspaceVolume(daemonResponse, res, { status, headers }, (text) =>
-        replyWithoutDockerWorkspaceVolume(text, routeName, volume, context),
+      return relayHidingVolume(daemonResponse, res, { status, headers }, (text) =>
+        hideVolume(text, routeName, volume, context),
       );
     }
     res.writeHead(status, headers);
@@ -427,19 +428,19 @@ and replace the `const body = ...` line of the buffered branch with:
   const body =
     volume === null
       ? shown
-      : await replyWithoutDockerWorkspaceVolume(shown, routeName, volume, context);
+      : await hideVolume(shown, routeName, volume, context);
 ```
 
 The file passes 250 lines. Keep it whole, since it has one concern (relaying one plain HTTP request), and name that in the changed-code audit.
 
 - [ ] **Step 7: Redact refused upgrades**
 
-In `upgrade-request-relay.ts`, import `redactDockerWorkspaceVolumeText` and replace the `daemonRequest.on("response", ...)` success callback:
+In `upgrade-request-relay.ts`, import `redactVolumeText` and replace the `daemonRequest.on("response", ...)` success callback:
 
 ```ts
       (text) => {
         const volume = context.objects.dockerWorkspaceVolume();
-        const body = volume === null ? text : redactDockerWorkspaceVolumeText(text, volume);
+        const body = volume === null ? text : redactVolumeText(text, volume);
         writeRawErrorReply(socket, daemonResponse.statusCode ?? 502, body);
       },
 ```

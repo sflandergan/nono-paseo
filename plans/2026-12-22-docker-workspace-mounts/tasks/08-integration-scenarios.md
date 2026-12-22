@@ -171,7 +171,8 @@ async function assertBindReadsAndWrites(
     readAndWrite: `${run} alpine:3.20 sh -c 'cat /w/input.txt && cp /w/input.txt /w/output.txt'`,
     readOutput: `cat ${directory}/output.txt`,
     writeReadOnly: `${run}:ro alpine:3.20 sh -c 'echo x > /w/refused'`,
-    oldApiVersion: `DOCKER_API_VERSION=1.44 ${run} alpine:3.20 cat /w/input.txt`,
+    // A subdirectory needs a volume subpath, which Docker refuses below API 1.45.
+    oldApiVersion: `mkdir ${directory}/old && cp ${directory}/input.txt ${directory}/old/ && DOCKER_API_VERSION=1.44 docker run --rm -v ${directory}/old:/w alpine:3.20 cat /w/input.txt`,
     createDevice: `${run} alpine:3.20 mknod /w/device b 8 0`,
   });
   for (const call of [calls.readAndWrite, calls.readOutput, calls.oldApiVersion]) {

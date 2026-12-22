@@ -1,6 +1,6 @@
 # Task 1: Workspace directory identity and Docker workspace volume records
 
-**Objective:** Model the workspace directory identity, the Docker workspace volume, and mount availability, and keep the first two in the file that keeps the agent's Docker objects.
+**Objective:** Model the workspace directory identity, the Docker workspace volume, and the agent's permission to use Docker workspace mounts, and keep the first two in the file that keeps the agent's Docker objects.
 
 **Dependencies:** none.
 
@@ -9,7 +9,7 @@
 **Files:**
 - Create: `src/runtime-security/docker-access/docker-workspace-mounts/workspace-directory-identity.ts`
 - Create: `src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts`
-- Create: `src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-mount-availability.ts`
+- Create: `src/runtime-security/docker-access/docker-workspace-mounts/mount-permission.ts`
 - Create: `src/runtime-security/absolute-path.ts`
 - Modify: `src/runtime-security/profile-application/directory-path.ts`
 - Modify: `src/runtime-security/docker-access/agent-docker-objects.ts`
@@ -23,39 +23,40 @@
 
 ```ts
 // runtime-security/absolute-path.ts
-type AbsolutePath   // branded string: absolute and normalised
-absolutePathFrom(path: string): AbsolutePath | null
+type AbsolutePath   // branded string: absolute and normalised; the path may not exist
+parseAbsolutePath(value: unknown): AbsolutePath | null
 isPathWithin(scope: AbsolutePath, candidate: AbsolutePath): boolean
 
-// profile-application/directory-path.ts  (DirectoryPath is now an AbsolutePath)
-parseRecordedDirectoryPath(value: unknown): DirectoryPath | null
+// profile-application/directory-path.ts: DirectoryPath is now an AbsolutePath
 
 // docker-workspace-mounts/workspace-directory-identity.ts
-interface WorkspaceDirectoryIdentity { realPath: DirectoryPath; device: string; inode: string }
-readWorkspaceDirectoryIdentity(directory: DirectoryPath): Promise<WorkspaceDirectoryIdentity | null>
-isWorkspaceDirectoryUnchanged(identity: WorkspaceDirectoryIdentity): Promise<boolean>
-parseWorkspaceDirectoryIdentity(value: unknown): WorkspaceDirectoryIdentity | null
+interface WorkspaceDirectoryIdentity { realPath: AbsolutePath; device: string; inode: string }
+readWorkspaceDirectoryIdentity(directory: AbsolutePath): Promise<WorkspaceDirectoryIdentity | null>
+isUnchanged(identity: WorkspaceDirectoryIdentity): Promise<boolean>
+parseWorkspaceDirectoryIdentity(savedIdentity: unknown): WorkspaceDirectoryIdentity | null
 
 // docker-workspace-mounts/docker-workspace-volume.ts
-interface DockerWorkspaceVolume { name: VolumeName; workspaceDirectory: DirectoryPath }
+interface DockerWorkspaceVolume { name: VolumeName; workspaceDirectory: AbsolutePath }
 dockerWorkspaceVolumeName(agentId: AgentId): VolumeName
-parseDockerWorkspaceVolume(value: unknown): DockerWorkspaceVolume | null
+parseDockerWorkspaceVolume(savedVolume: unknown): DockerWorkspaceVolume | null
 
-// docker-workspace-mounts/docker-workspace-mount-availability.ts
-type DockerWorkspaceMountAvailability =
-  | { available: true; workspaceDirectory: DirectoryPath }
-  | { available: false; reason: string }
+// docker-workspace-mounts/mount-permission.ts
+type MountPermission =
+  | { allowed: true; workspaceDirectory: AbsolutePath }
+  | { allowed: false; reason: string }
 
 // additions to AgentDockerObjects
 workspaceDirectoryIdentity(): WorkspaceDirectoryIdentity | null
 dockerWorkspaceVolume(): DockerWorkspaceVolume | null
-workspaceMounts(): DockerWorkspaceMountAvailability
-beginLaunch(): void
-recordWorkspaceDirectory(identity: WorkspaceDirectoryIdentity | null, unavailableReason: string | null): Promise<void>
+mountPermission(): MountPermission
+resetMountPermission(): void
+recordWorkspaceDirectory(identity: WorkspaceDirectoryIdentity | null, permission: MountPermission): Promise<void>
 recordDockerWorkspaceVolume(volume: DockerWorkspaceVolume): Promise<void>
 forgetDockerWorkspaceVolume(): Promise<void>
-// AgentDockerObjectsSnapshot gains: workspaceMounts, dockerWorkspaceVolume
+// AgentDockerObjectsSnapshot gains: mountPermission, dockerWorkspaceVolume
 ```
+
+The two `parse...(saved...: unknown)` functions take `unknown` because they read unvalidated JSON from the agent's saved file, as `parseVolumeName` and `parseContainerId` do.
 
 - [ ] **Step 1: Run the new test directory**
 
@@ -72,7 +73,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
-  isWorkspaceDirectoryUnchanged,
+  isUnchanged,
   parseWorkspaceDirectoryIdentity,
   readWorkspaceDirectoryIdentity,
 } from "../../../../src/runtime-security/docker-access/docker-workspace-mounts/workspace-directory-identity.ts";
@@ -92,9 +93,9 @@ async function createWorkspace(t: TestContext) {
   return { root, workspace, identity };
 }
 
-test("a workspace directory left in place is recognised as unchanged", async (t) => {
+test("a workspace directory that was not moved or replaced is recognised as unchanged", async (t) => {
   const { identity } = await createWorkspace(t);
-  assert.equal(await isWorkspaceDirectoryUnchanged(identity), true);
+  assert.equal(await isUnchanged(identity), true);
 });
 
 test("a workspace directory replaced by a symlink to another directory is not recognised", async (t) => {
@@ -102,20 +103,20 @@ test("a workspace directory replaced by a symlink to another directory is not re
   await rename(workspace, join(root, "moved"));
   await mkdir(join(root, "other"));
   await symlink(join(root, "other"), workspace);
-  assert.equal(await isWorkspaceDirectoryUnchanged(identity), false);
+  assert.equal(await isUnchanged(identity), false);
 });
 
 test("a workspace directory replaced by a new directory at the same path is not recognised", async (t) => {
   const { root, workspace, identity } = await createWorkspace(t);
   await rename(workspace, join(root, "moved"));
   await mkdir(workspace);
-  assert.equal(await isWorkspaceDirectoryUnchanged(identity), false);
+  assert.equal(await isUnchanged(identity), false);
 });
 
 test("a workspace directory that no longer exists is not recognised", async (t) => {
   const { root, workspace, identity } = await createWorkspace(t);
   await rename(workspace, join(root, "moved"));
-  assert.equal(await isWorkspaceDirectoryUnchanged(identity), false);
+  assert.equal(await isUnchanged(identity), false);
 });
 
 test("a saved identity with a relative path is ignored", () => {
@@ -145,9 +146,9 @@ declare const absolutePathBrand: unique symbol;
 /** An absolute path without `.`, `..`, or a trailing slash; it may name a file or nothing. */
 export type AbsolutePath = string & { readonly [absolutePathBrand]: "AbsolutePath" };
 
-/** Normalises the path; `null` for a relative one. */
-export function absolutePathFrom(path: string): AbsolutePath | null {
-  return isAbsolute(path) ? (resolve(path) as AbsolutePath) : null;
+/** Normalises an absolute path; `null` for anything else. */
+export function parseAbsolutePath(value: unknown): AbsolutePath | null {
+  return typeof value === "string" && isAbsolute(value) ? (resolve(value) as AbsolutePath) : null;
 }
 
 /** Reports whether `candidate` is `scope` itself or lies beneath it; neither has to exist. */
@@ -162,22 +163,9 @@ export function isPathWithin(scope: AbsolutePath, candidate: AbsolutePath): bool
 
 In `directory-path.ts`:
 
-- Change the `node:path` import to `import { isAbsolute } from "node:path";` and add `import { absolutePathFrom, isPathWithin, type AbsolutePath } from "../absolute-path.ts";`.
+- Change the `node:path` import to `import { isAbsolute } from "node:path";` and add `import { isPathWithin, type AbsolutePath } from "../absolute-path.ts";`.
 - Change the type to `export type DirectoryPath = AbsolutePath & { readonly [directoryPathBrand]: "DirectoryPath" };`, keeping its JSDoc.
 - Replace the body of `isWithinDirectory` with `return isPathWithin(scope, candidate);`, keeping its JSDoc.
-- Add after `resolveDirectoryPath`:
-
-```ts
-/**
- * Restores a `DirectoryPath` the plugin recorded earlier; `null` for anything that is not a
- * normalised absolute path. The directory may be gone since.
- */
-export function parseRecordedDirectoryPath(value: unknown): DirectoryPath | null {
-  return typeof value === "string" && absolutePathFrom(value) === value
-    ? (value as DirectoryPath)
-    : null;
-}
-```
 
 - [ ] **Step 5: Create the three modules**
 
@@ -185,10 +173,7 @@ export function parseRecordedDirectoryPath(value: unknown): DirectoryPath | null
 
 ```ts
 import { lstat, realpath } from "node:fs/promises";
-import {
-  parseRecordedDirectoryPath,
-  type DirectoryPath,
-} from "../../profile-application/directory-path.ts";
+import { parseAbsolutePath, type AbsolutePath } from "../../absolute-path.ts";
 import { isJsonObject } from "../strict-json.ts";
 
 /**
@@ -198,7 +183,8 @@ import { isJsonObject } from "../strict-json.ts";
 
 /** A workspace directory's real path and the device and inode numbers of the directory itself. */
 export interface WorkspaceDirectoryIdentity {
-  readonly realPath: DirectoryPath;
+  /** The directory may be gone since it was recorded. */
+  readonly realPath: AbsolutePath;
   /** A decimal string, because device and inode numbers can exceed 2^53. */
   readonly device: string;
   readonly inode: string;
@@ -209,7 +195,7 @@ export interface WorkspaceDirectoryIdentity {
  * directory, is a symlink, or no longer resolves to itself.
  */
 export async function readWorkspaceDirectoryIdentity(
-  directory: DirectoryPath,
+  directory: AbsolutePath,
 ): Promise<WorkspaceDirectoryIdentity | null> {
   try {
     const entry = await lstat(directory, { bigint: true });
@@ -221,19 +207,19 @@ export async function readWorkspaceDirectoryIdentity(
 }
 
 /** Whether the recorded directory is still the one at its path. */
-export async function isWorkspaceDirectoryUnchanged(
-  identity: WorkspaceDirectoryIdentity,
-): Promise<boolean> {
+export async function isUnchanged(identity: WorkspaceDirectoryIdentity): Promise<boolean> {
   const current = await readWorkspaceDirectoryIdentity(identity.realPath);
   return current !== null && current.device === identity.device && current.inode === identity.inode;
 }
 
-/** A saved identity, or `null` for anything else. */
-export function parseWorkspaceDirectoryIdentity(value: unknown): WorkspaceDirectoryIdentity | null {
-  if (!isJsonObject(value)) return null;
-  const realPath = parseRecordedDirectoryPath(value["realPath"]);
-  const device = value["device"];
-  const inode = value["inode"];
+/** Restores an identity from the agent's saved file; `null` for anything else. */
+export function parseWorkspaceDirectoryIdentity(
+  savedIdentity: unknown,
+): WorkspaceDirectoryIdentity | null {
+  if (!isJsonObject(savedIdentity)) return null;
+  const realPath = parseAbsolutePath(savedIdentity["realPath"]);
+  const device = savedIdentity["device"];
+  const inode = savedIdentity["inode"];
   return realPath !== null && typeof device === "string" && typeof inode === "string"
     ? { realPath, device, inode }
     : null;
@@ -243,11 +229,8 @@ export function parseWorkspaceDirectoryIdentity(value: unknown): WorkspaceDirect
 `docker-workspace-mounts/docker-workspace-volume.ts`:
 
 ```ts
+import { parseAbsolutePath, type AbsolutePath } from "../../absolute-path.ts";
 import type { AgentId } from "../../agent-id.ts";
-import {
-  parseRecordedDirectoryPath,
-  type DirectoryPath,
-} from "../../profile-application/directory-path.ts";
 import { agentPathKeyFor } from "../agent-path-key.ts";
 import { isJsonObject } from "../strict-json.ts";
 import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "../volume-name.ts";
@@ -260,7 +243,7 @@ import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "
 /** An agent's Docker workspace volume and the workspace directory it is bound to. */
 export interface DockerWorkspaceVolume {
   readonly name: VolumeName;
-  readonly workspaceDirectory: DirectoryPath;
+  readonly workspaceDirectory: AbsolutePath;
 }
 
 /** The agent's volume name; its reserved prefix keeps any client from creating it. */
@@ -274,32 +257,34 @@ export function dockerWorkspaceVolumeName(agentId: AgentId): VolumeName {
   return name;
 }
 
-/** A saved Docker workspace volume, or `null` for anything else. */
-export function parseDockerWorkspaceVolume(value: unknown): DockerWorkspaceVolume | null {
-  if (!isJsonObject(value)) return null;
-  const name = parseVolumeName(value["name"]);
-  const workspaceDirectory = parseRecordedDirectoryPath(value["workspaceDirectory"]);
+/** Restores the volume from the agent's saved file; `null` for anything else. */
+export function parseDockerWorkspaceVolume(savedVolume: unknown): DockerWorkspaceVolume | null {
+  if (!isJsonObject(savedVolume)) return null;
+  const name = parseVolumeName(savedVolume["name"]);
+  const workspaceDirectory = parseAbsolutePath(savedVolume["workspaceDirectory"]);
   return name !== null && workspaceDirectory !== null ? { name, workspaceDirectory } : null;
 }
 ```
 
-`docker-workspace-mounts/docker-workspace-mount-availability.ts`:
+`docker-workspace-mounts/mount-permission.ts`:
 
 ```ts
-import type { DirectoryPath } from "../../profile-application/directory-path.ts";
+import type { AbsolutePath } from "../../absolute-path.ts";
 
 /**
  * Whether an agent may use Docker workspace mounts, with the workspace directory they are limited
  * to or the reason they are refused.
  */
 
-export type DockerWorkspaceMountAvailability =
-  | { readonly available: true; readonly workspaceDirectory: DirectoryPath }
-  | { readonly available: false; readonly reason: string };
+export type MountPermission =
+  | { readonly allowed: true; readonly workspaceDirectory: AbsolutePath }
+  | { readonly allowed: false; readonly reason: string };
 
-/** Why mounts are refused until a launch has determined them. */
-export const WORKSPACE_MOUNTS_NOT_DETERMINED =
-  "they are not determined for this agent yet; they are determined at its next launch";
+/** The permission until the check has run for the current opening of the agent. */
+export const MOUNT_PERMISSION_NOT_CHECKED: MountPermission = {
+  allowed: false,
+  reason: "permission has not been checked yet; it is checked when Paseo opens the agent",
+};
 ```
 
 - [ ] **Step 6: Run the identity tests**
@@ -313,36 +298,40 @@ In `agent-docker-objects.test.ts`, add `workspaceDirectoryIdentity: null,` and `
 
 ```ts
 import { dockerWorkspaceVolumeName } from "../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
-import { parseRecordedDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import { parseAbsolutePath } from "../../../src/runtime-security/absolute-path.ts";
 ```
 
 ```ts
-const WORKSPACE = parseRecordedDirectoryPath("/work/agent")!;
+const WORKSPACE = parseAbsolutePath("/work/agent")!;
 const WORKSPACE_IDENTITY = { realPath: WORKSPACE, device: "1", inode: "2" };
+const ALLOWED = { allowed: true, workspaceDirectory: WORKSPACE } as const;
 
-test("an agent has no Docker workspace mounts until a launch determines them", () => {
+test("an agent whose mount permission was never checked may not use Docker workspace mounts", () => {
   const { objects } = createAggregate();
-  assert.equal(objects.workspaceMounts().available, false);
+  assert.equal(objects.mountPermission().allowed, false);
 });
 
-test("a launch that finds the workspace directory usable makes Docker workspace mounts available for it", async () => {
+test("an agent allowed to mount its workspace directory may use Docker workspace mounts of it", async () => {
   const { objects } = createAggregate();
-  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, null);
-  assert.deepEqual(objects.workspaceMounts(), { available: true, workspaceDirectory: WORKSPACE });
+  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, ALLOWED);
+  assert.deepEqual(objects.mountPermission(), ALLOWED);
 });
 
-test("a launch that finds a denied path inside keeps the identity and refuses mounts with that reason", async () => {
+test("an agent refused Docker workspace mounts keeps its workspace directory identity and the reason", async () => {
   const { objects } = createAggregate();
-  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, "a path is denied");
-  assert.deepEqual(objects.workspaceMounts(), { available: false, reason: "a path is denied" });
+  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, {
+    allowed: false,
+    reason: "a path is denied",
+  });
+  assert.deepEqual(objects.mountPermission(), { allowed: false, reason: "a path is denied" });
   assert.deepEqual(objects.workspaceDirectoryIdentity(), WORKSPACE_IDENTITY);
 });
 
-test("a new launch has no Docker workspace mounts until it has determined them", async () => {
+test("an agent opened again may not use Docker workspace mounts until its permission is checked again", async () => {
   const { objects } = createAggregate();
-  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, null);
-  objects.beginLaunch();
-  assert.equal(objects.workspaceMounts().available, false);
+  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, ALLOWED);
+  objects.resetMountPermission();
+  assert.equal(objects.mountPermission().allowed, false);
 });
 
 test("the Docker workspace volume is not one of the agent's volumes", async () => {
@@ -357,7 +346,7 @@ test("the Docker workspace volume is not one of the agent's volumes", async () =
 });
 ```
 
-Append to `agent-docker-objects-file.test.ts` (add the imports it does not have yet: `mkdtemp`, `rm` from `node:fs/promises`, `tmpdir` from `node:os`, `agentDockerObjectsFiles`, `agentIdFrom`, `resolveDirectoryPath`, `parseRecordedDirectoryPath`, `dockerWorkspaceVolumeName`):
+Append to `agent-docker-objects-file.test.ts` (add the imports of `parseAbsolutePath` and `dockerWorkspaceVolumeName`):
 
 ```ts
 test("the workspace directory identity and Docker workspace volume survive a plugin restart", async (t) => {
@@ -365,13 +354,13 @@ test("the workspace directory identity and Docker workspace volume survive a plu
   t.after(() => rm(home, { recursive: true, force: true }));
   const paseoHome = await resolveDirectoryPath(home, "Paseo home directory");
   const agentId = agentIdFrom("agent-1");
-  const workspaceDirectory = parseRecordedDirectoryPath("/work/agent")!;
+  const workspaceDirectory = parseAbsolutePath("/work/agent")!;
   const identity = { realPath: workspaceDirectory, device: "1", inode: "2" };
   const volume = { name: dockerWorkspaceVolumeName(agentId), workspaceDirectory };
   const before = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
     agentId,
   );
-  await before.recordWorkspaceDirectory(identity, null);
+  await before.recordWorkspaceDirectory(identity, { allowed: true, workspaceDirectory });
   await before.recordDockerWorkspaceVolume(volume);
 
   const after = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
@@ -379,7 +368,7 @@ test("the workspace directory identity and Docker workspace volume survive a plu
   );
   assert.deepEqual(after.workspaceDirectoryIdentity(), identity);
   assert.deepEqual(after.dockerWorkspaceVolume(), volume);
-  assert.equal(after.workspaceMounts().available, false);
+  assert.equal(after.mountPermission().allowed, false);
 });
 
 test("a Docker objects file saved without workspace records loads with no identity and no Docker workspace volume", async () => {
@@ -412,7 +401,7 @@ test("a Docker objects file saved without workspace records loads with no identi
 - [ ] **Step 8: Run them to verify they fail**
 
 Run: `node --test test/runtime-security/docker-access/agent-docker-objects.test.ts test/runtime-security/docker-access/agent-docker-objects-file.test.ts`
-Expected: FAIL, `objects.workspaceMounts is not a function`
+Expected: FAIL, `objects.mountPermission is not a function`
 
 - [ ] **Step 9: Extend `agent-docker-objects.ts`**
 
@@ -420,9 +409,9 @@ Add imports:
 
 ```ts
 import {
-  WORKSPACE_MOUNTS_NOT_DETERMINED,
-  type DockerWorkspaceMountAvailability,
-} from "./docker-workspace-mounts/docker-workspace-mount-availability.ts";
+  MOUNT_PERMISSION_NOT_CHECKED,
+  type MountPermission,
+} from "./docker-workspace-mounts/mount-permission.ts";
 import type { DockerWorkspaceVolume } from "./docker-workspace-mounts/docker-workspace-volume.ts";
 import type { WorkspaceDirectoryIdentity } from "./docker-workspace-mounts/workspace-directory-identity.ts";
 ```
@@ -430,7 +419,7 @@ import type { WorkspaceDirectoryIdentity } from "./docker-workspace-mounts/works
 Add to `AgentDockerObjectsSnapshot`:
 
 ```ts
-  readonly workspaceMounts: DockerWorkspaceMountAvailability;
+  readonly mountPermission: MountPermission;
   /** Kept apart from `volumes`, so the agent cannot reach it by name. */
   readonly dockerWorkspaceVolume: DockerWorkspaceVolume | null;
 ```
@@ -438,7 +427,7 @@ Add to `AgentDockerObjectsSnapshot`:
 Add to `AgentDockerObjectsState`:
 
 ```ts
-  /** The identity recorded at the last launch. */
+  /** The identity recorded when Paseo last opened the agent. */
   readonly workspaceDirectoryIdentity: WorkspaceDirectoryIdentity | null;
   /** Recorded before the volume is created, so clean-up always finds it. */
   readonly dockerWorkspaceVolume: DockerWorkspaceVolume | null;
@@ -449,13 +438,13 @@ Add to `AgentDockerObjects`:
 ```ts
   workspaceDirectoryIdentity(): WorkspaceDirectoryIdentity | null;
   dockerWorkspaceVolume(): DockerWorkspaceVolume | null;
-  workspaceMounts(): DockerWorkspaceMountAvailability;
-  /** Refuses Docker workspace mounts until this launch has determined them; nothing is saved. */
-  beginLaunch(): void;
-  /** Saves this launch's identity; a `null` reason makes Docker workspace mounts available. */
+  mountPermission(): MountPermission;
+  /** Refuses Docker workspace mounts until the permission is checked again; nothing is saved. */
+  resetMountPermission(): void;
+  /** Saves the identity and keeps the permission in memory. */
   recordWorkspaceDirectory(
     identity: WorkspaceDirectoryIdentity | null,
-    unavailableReason: string | null,
+    permission: MountPermission,
   ): Promise<void>;
   recordDockerWorkspaceVolume(volume: DockerWorkspaceVolume): Promise<void>;
   forgetDockerWorkspaceVolume(): Promise<void>;
@@ -466,8 +455,8 @@ Add to `MutableObjects`:
 ```ts
   workspaceDirectoryIdentity: WorkspaceDirectoryIdentity | null;
   dockerWorkspaceVolume: DockerWorkspaceVolume | null;
-  /** Not saved: availability is determined anew at each launch. */
-  workspaceMountsUnavailable: string | null;
+  /** Not saved: it is checked each time Paseo opens the agent. */
+  mountPermission: MountPermission;
 ```
 
 Add to the object returned by `mutableObjects`:
@@ -475,7 +464,7 @@ Add to the object returned by `mutableObjects`:
 ```ts
     workspaceDirectoryIdentity: state.workspaceDirectoryIdentity,
     dockerWorkspaceVolume: state.dockerWorkspaceVolume,
-    workspaceMountsUnavailable: WORKSPACE_MOUNTS_NOT_DETERMINED,
+    mountPermission: MOUNT_PERMISSION_NOT_CHECKED,
 ```
 
 Add to the object returned by `snapshotOf`:
@@ -488,7 +477,7 @@ Add to the object returned by `snapshotOf`:
 Add to the object returned by `snapshotObjects`:
 
 ```ts
-    workspaceMounts: workspaceMountsOf(objects),
+    mountPermission: objects.mountPermission,
     dockerWorkspaceVolume: objects.dockerWorkspaceVolume,
 ```
 
@@ -497,14 +486,14 @@ Add to the object returned by `createAgentDockerObjects`:
 ```ts
     workspaceDirectoryIdentity: () => objects.workspaceDirectoryIdentity,
     dockerWorkspaceVolume: () => objects.dockerWorkspaceVolume,
-    workspaceMounts: () => workspaceMountsOf(objects),
-    beginLaunch: () => {
-      objects.workspaceMountsUnavailable = WORKSPACE_MOUNTS_NOT_DETERMINED;
+    mountPermission: () => objects.mountPermission,
+    resetMountPermission: () => {
+      objects.mountPermission = MOUNT_PERMISSION_NOT_CHECKED;
     },
-    recordWorkspaceDirectory: (identity, unavailableReason) =>
+    recordWorkspaceDirectory: (identity, permission) =>
       change((current) => {
         current.workspaceDirectoryIdentity = identity;
-        current.workspaceMountsUnavailable = unavailableReason;
+        current.mountPermission = permission;
       }),
     recordDockerWorkspaceVolume: (volume) =>
       change((current) => {
@@ -514,19 +503,6 @@ Add to the object returned by `createAgentDockerObjects`:
       change((current) => {
         current.dockerWorkspaceVolume = null;
       }),
-```
-
-Add after `snapshotObjects`:
-
-```ts
-function workspaceMountsOf(objects: MutableObjects): DockerWorkspaceMountAvailability {
-  if (objects.workspaceMountsUnavailable !== null) {
-    return { available: false, reason: objects.workspaceMountsUnavailable };
-  }
-  return objects.workspaceDirectoryIdentity === null
-    ? { available: false, reason: WORKSPACE_MOUNTS_NOT_DETERMINED }
-    : { available: true, workspaceDirectory: objects.workspaceDirectoryIdentity.realPath };
-}
 ```
 
 - [ ] **Step 10: Extend `agent-docker-objects-file.ts`**
@@ -569,12 +545,12 @@ Add `workspaceDirectoryIdentity: null,` and `dockerWorkspaceVolume: null,` to th
 In `request-policy-test-support.ts`, import the two types, extend `SnapshotOptions` and `snapshot`:
 
 ```ts
-  readonly workspaceMounts?: DockerWorkspaceMountAvailability;
+  readonly mountPermission?: MountPermission;
   readonly dockerWorkspaceVolume?: DockerWorkspaceVolume | null;
 ```
 
 ```ts
-    workspaceMounts: options.workspaceMounts ?? { available: false, reason: "not granted" },
+    mountPermission: options.mountPermission ?? { allowed: false, reason: "not granted" },
     dockerWorkspaceVolume: options.dockerWorkspaceVolume ?? null,
 ```
 

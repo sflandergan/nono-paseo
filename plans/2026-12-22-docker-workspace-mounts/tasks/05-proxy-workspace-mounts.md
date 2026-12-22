@@ -9,16 +9,18 @@
 ```ts
 // AgentDockerObjects
 agentId: AgentId
-workspaceMounts(): DockerWorkspaceMountAvailability
+mountPermission(): MountPermission
 workspaceDirectoryIdentity(): WorkspaceDirectoryIdentity | null
 dockerWorkspaceVolume(): DockerWorkspaceVolume | null        // { name, workspaceDirectory }
 recordDockerWorkspaceVolume(volume: DockerWorkspaceVolume): Promise<void>
 // docker-workspace-mounts/
-isWorkspaceDirectoryUnchanged(identity: WorkspaceDirectoryIdentity): Promise<boolean>
+isUnchanged(identity: WorkspaceDirectoryIdentity): Promise<boolean>
 dockerWorkspaceVolumeName(agentId: AgentId): VolumeName
 type HostBindSource
+// runtime-security/absolute-path.ts
+parseAbsolutePath(value: unknown): AbsolutePath | null
 // symlink-resolution.ts
-resolveSymlinks(path: string): Promise<{ path: ResolvedPath; exists: boolean }>
+resolveSymlinks(path: AbsolutePath): Promise<{ path: ResolvedPath; exists: boolean }>
 // request-policy/
 type HostBindSourceResolution = { kind: "resolved"; path: ResolvedPath; exists: boolean } | { kind: "unresolvable"; reason: string }
 DockerObjectReferences.hostBindSources, DockerObjectReferences.selinuxRelabel
@@ -29,12 +31,13 @@ Allow.dockerWorkspaceMounts?: { directoriesToCreate: readonly ResolvedPath[] }
 **Context:** All paths below are under `src/runtime-security/docker-access/`. The Docker workspace volume is driver `local`, options `{type: "none", o: "bind", device: <workspace directory>}`, with the owner label `nono-paseo.agent`. It is recorded before it is created. An existing volume of that name is used only when its driver options match. The identity check applies to creates with host bind mounts and, once a volume exists, to container start, restart, and archive read or upload. A missing source is created with a plain recursive `mkdir`; the race is an accepted risk (ADR 0008).
 
 **Files:**
-- Create: `docker-workspace-mounts/workspace-directory-in-place.ts`
+- Create: `docker-workspace-mounts/workspace-directory-check.ts`
 - Create: `docker-workspace-mounts/resolve-host-bind-sources.ts`
 - Create: `docker-workspace-mounts/docker-workspace-volume-provisioning.ts`
 - Create: `docker-daemon-selinux.ts`
 - Create: `request-policy/docker-workspace-volume-redaction.ts`
-- Create: `docker-daemon-proxy/docker-workspace-mount-requests.ts`
+- Create: `docker-daemon-proxy/docker-proxy-context.ts`, `docker-daemon-proxy/docker-workspace-mount-requests.ts`
+- Modify (import of `DockerProxyContext`): `docker-daemon-proxy/docker-daemon-proxy.ts`, `http-request-relay.ts`, `upgrade-request-relay.ts`, `provision-docker-builder-on-request.ts`
 - Modify: `docker-daemon-proxy/docker-request-decision.ts`, `request-policy/docker-route-policy.ts`, `request-policy/route-policies/container-operation-route-policies.ts`
 - Modify: `test/runtime-security/docker-access/fake-docker-daemon.ts`
 - Test: `test/runtime-security/docker-access/docker-daemon-proxy/docker-workspace-mount-proxy.test.ts`
@@ -42,10 +45,11 @@ Allow.dockerWorkspaceMounts?: { directoriesToCreate: readonly ResolvedPath[] }
 **Interfaces produced:**
 
 ```ts
-isDockerWorkspaceDirectoryInPlace(objects: AgentDockerObjects): Promise<boolean>
-replacedWorkspaceDirectoryReason(objects: AgentDockerObjects): string
-redactDockerWorkspaceVolume(value: unknown, volume: DockerWorkspaceVolume): unknown
-redactDockerWorkspaceVolumeText(text: string, volume: DockerWorkspaceVolume): string
+canOpenWorkspace(objects: AgentDockerObjects): Promise<boolean>
+replacedReason(objects: AgentDockerObjects): string
+redactVolume(replyJson: unknown, volume: DockerWorkspaceVolume): unknown
+redactVolumeText(text: string, volume: DockerWorkspaceVolume): string
+// docker-daemon-proxy/docker-proxy-context.ts: DockerProxyContext, moved from docker-request-decision.ts
 // DockerRoutePolicy gains: opensVolumes?: true
 ```
 
@@ -161,7 +165,7 @@ async function startWorkspaceFixture(t: TestContext) {
   const workspace = await resolveDirectoryPath(join(root, "workspace"), "workspace directory");
   await fixture.resources.recordWorkspaceDirectory(
     await readWorkspaceDirectoryIdentity(workspace),
-    null,
+    { allowed: true, workspaceDirectory: workspace },
   );
   return { ...fixture, root, workspace };
 }
@@ -183,7 +187,7 @@ function createBinding(fixture: ProxyFixture, name: string, source: string): Pro
   return createWith(fixture, name, { Binds: [`${source}:/data`] });
 }
 
-test("a create with a workspace source creates the Docker workspace volume and forwards a mount of it", async (t) => {
+test("a create with a host bind mount inside the workspace directory creates the Docker workspace volume and forwards a mount of it", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   await mkdir(join(fixture.workspace, "data"));
   const reply = await createBinding(fixture, "app", `${fixture.workspace}/data`);
@@ -200,14 +204,14 @@ test("a create with a workspace source creates the Docker workspace volume and f
   assert.equal(fixture.resources.dockerWorkspaceVolume()?.name, VOLUME);
 });
 
-test("a missing Binds source is created before the create is forwarded", async (t) => {
+test("a missing directory named by a host bind mount is created before the container", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   const reply = await createBinding(fixture, "app", `${fixture.workspace}/new/deep`);
   assert.equal(reply.status, 201, reply.text);
   assert.equal((await stat(join(fixture.workspace, "new", "deep"))).isDirectory(), true);
 });
 
-test("a source leading outside the workspace through a symlink or parent segments is refused before anything is created", async (t) => {
+test("a host bind mount leading outside the workspace directory through a symlink or parent segments is refused before anything is created", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   await symlink(fixture.root, join(fixture.workspace, "out"));
   for (const source of [
@@ -224,7 +228,7 @@ test("a source leading outside the workspace through a symlink or parent segment
   await assert.rejects(stat(join(fixture.root, "new")));
 });
 
-test("a source using parent segments that stays inside is mounted at its resolved subpath", async (t) => {
+test("a host bind mount whose parent segments stay inside the workspace directory mounts the directory they lead to", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   await mkdir(join(fixture.workspace, "a"));
   await mkdir(join(fixture.workspace, "b"));
@@ -301,11 +305,13 @@ Expected: FAIL, creates answer 403 `... it was not resolved`
 
 - [ ] **Step 4: Create the modules**
 
-`docker-workspace-mounts/workspace-directory-in-place.ts`:
+Move the `DockerProxyContext` interface with its JSDoc from `docker-request-decision.ts` to `docker-daemon-proxy/docker-proxy-context.ts`, with the type imports it needs and the header comment "What one running Docker daemon proxy works with." Import it from there in `docker-request-decision.ts`, `docker-daemon-proxy.ts`, `http-request-relay.ts`, `upgrade-request-relay.ts`, and `provision-docker-builder-on-request.ts`, and remove the imports `docker-request-decision.ts` no longer uses. Without the move, `docker-request-decision.ts` and `docker-workspace-mount-requests.ts` would import each other.
+
+`docker-workspace-mounts/workspace-directory-check.ts`:
 
 ```ts
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import { isWorkspaceDirectoryUnchanged } from "./workspace-directory-identity.ts";
+import { isUnchanged } from "./workspace-directory-identity.ts";
 
 /** Whether an agent's workspace directory may still be opened through Docker. */
 
@@ -313,18 +319,16 @@ import { isWorkspaceDirectoryUnchanged } from "./workspace-directory-identity.ts
  * True when the directory of the recorded identity is unchanged and the Docker workspace volume,
  * if there is one, is bound to that same path.
  */
-export async function isDockerWorkspaceDirectoryInPlace(
-  objects: AgentDockerObjects,
-): Promise<boolean> {
+export async function canOpenWorkspace(objects: AgentDockerObjects): Promise<boolean> {
   const identity = objects.workspaceDirectoryIdentity();
   if (identity === null) return false;
   const volume = objects.dockerWorkspaceVolume();
   if (volume !== null && volume.workspaceDirectory !== identity.realPath) return false;
-  return isWorkspaceDirectoryUnchanged(identity);
+  return isUnchanged(identity);
 }
 
-/** It does not suggest reopening, because a launch follows a symlink left at that path. */
-export function replacedWorkspaceDirectoryReason(objects: AgentDockerObjects): string {
+/** It does not suggest reopening the agent, because opening follows a symlink left at that path. */
+export function replacedReason(objects: AgentDockerObjects): string {
   const directory =
     objects.dockerWorkspaceVolume()?.workspaceDirectory ??
     objects.workspaceDirectoryIdentity()?.realPath;
@@ -335,15 +339,16 @@ export function replacedWorkspaceDirectoryReason(objects: AgentDockerObjects): s
 `docker-workspace-mounts/resolve-host-bind-sources.ts`:
 
 ```ts
+import { parseAbsolutePath } from "../../absolute-path.ts";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import type { HostBindSourceResolution } from "../request-policy/resolved-docker-objects.ts";
 import { resolveSymlinks } from "../symlink-resolution.ts";
 import type { HostBindSource } from "./host-bind-source.ts";
 import {
-  isDockerWorkspaceDirectoryInPlace,
-  replacedWorkspaceDirectoryReason,
-} from "./workspace-directory-in-place.ts";
+  canOpenWorkspace,
+  replacedReason,
+} from "./workspace-directory-check.ts";
 
 /** Resolves the host bind sources of one request after checking the workspace directory. */
 
@@ -354,17 +359,17 @@ export type HostBindSourcesResolution =
       readonly resolutions: ReadonlyMap<HostBindSource, HostBindSourceResolution>;
     };
 
-/** Resolves nothing when mounts are unavailable: the request policy refuses them with the reason. */
+/** Resolves nothing for an agent without the mount permission: the request policy refuses it. */
 export async function resolveHostBindSources(
   sources: readonly HostBindSource[],
   objects: AgentDockerObjects,
 ): Promise<HostBindSourcesResolution> {
   const [first] = sources;
-  if (first === undefined || !objects.workspaceMounts().available) {
+  if (first === undefined || !objects.mountPermission().allowed) {
     return { kind: "resolved", resolutions: new Map() };
   }
-  if (!(await isDockerWorkspaceDirectoryInPlace(objects))) {
-    return { kind: "replaced", source: first, reason: replacedWorkspaceDirectoryReason(objects) };
+  if (!(await canOpenWorkspace(objects))) {
+    return { kind: "replaced", source: first, reason: replacedReason(objects) };
   }
   const resolutions = await Promise.all(
     [...new Set(sources)].map(async (source) => [source, await resolve(source)] as const),
@@ -373,8 +378,10 @@ export async function resolveHostBindSources(
 }
 
 async function resolve(source: HostBindSource): Promise<HostBindSourceResolution> {
+  const normalised = parseAbsolutePath(source);
+  if (normalised === null) return { kind: "unresolvable", reason: "it is not an absolute path" };
   try {
-    const { path, exists } = await resolveSymlinks(source);
+    const { path, exists } = await resolveSymlinks(normalised);
     return { kind: "resolved", path, exists };
   } catch (error) {
     return { kind: "unresolvable", reason: `it cannot be resolved: ${describeError(error)}` };
@@ -397,7 +404,7 @@ import { dockerWorkspaceVolumeName, type DockerWorkspaceVolume } from "./docker-
 
 /** Creates what a create with Docker workspace mounts needs on the host before it is forwarded. */
 
-export async function prepareDockerWorkspaceMounts(
+export async function provisionMounts(
   daemon: DockerDaemonClient,
   objects: AgentDockerObjects,
   preparation: DockerWorkspaceMountPreparation,
@@ -497,33 +504,25 @@ import { isJsonObject } from "../strict-json.ts";
  * replaced by the workspace directory.
  */
 
-/** A copy of the value with every string redacted. */
-export function redactDockerWorkspaceVolume(
-  value: unknown,
-  volume: DockerWorkspaceVolume,
-): unknown {
-  if (typeof value === "string") return redactString(value, volume);
-  if (Array.isArray(value)) {
-    return value.map((entry) => redactDockerWorkspaceVolume(entry, volume));
-  }
-  if (!isJsonObject(value)) return value;
+/** A copy of a parsed daemon reply, or of any part of it, with every string redacted. */
+export function redactVolume(replyJson: unknown, volume: DockerWorkspaceVolume): unknown {
+  if (typeof replyJson === "string") return redactString(replyJson, volume);
+  if (Array.isArray(replyJson)) return replyJson.map((entry) => redactVolume(entry, volume));
+  if (!isJsonObject(replyJson)) return replyJson;
   return Object.fromEntries(
-    Object.entries(value).map(([key, entry]) => [key, redactDockerWorkspaceVolume(entry, volume)]),
+    Object.entries(replyJson).map(([key, entry]) => [key, redactVolume(entry, volume)]),
   );
 }
 
 /** Redacts a reply body, keeping it valid JSON when it is JSON. */
-export function redactDockerWorkspaceVolumeText(
-  text: string,
-  volume: DockerWorkspaceVolume,
-): string {
+export function redactVolumeText(text: string, volume: DockerWorkspaceVolume): string {
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch {
     return redactString(text, volume);
   }
-  return JSON.stringify(redactDockerWorkspaceVolume(json, volume));
+  return JSON.stringify(redactVolume(json, volume));
 }
 
 function redactString(text: string, volume: DockerWorkspaceVolume): string {
@@ -540,22 +539,22 @@ function redactString(text: string, volume: DockerWorkspaceVolume): string {
 ```ts
 import { describeError } from "../../error-description.ts";
 import { readDaemonSelinux } from "../docker-daemon-selinux.ts";
-import { prepareDockerWorkspaceMounts } from "../docker-workspace-mounts/docker-workspace-volume-provisioning.ts";
+import { provisionMounts } from "../docker-workspace-mounts/docker-workspace-volume-provisioning.ts";
 import { resolveHostBindSources } from "../docker-workspace-mounts/resolve-host-bind-sources.ts";
 import {
-  isDockerWorkspaceDirectoryInPlace,
-  replacedWorkspaceDirectoryReason,
-} from "../docker-workspace-mounts/workspace-directory-in-place.ts";
+  canOpenWorkspace,
+  replacedReason,
+} from "../docker-workspace-mounts/workspace-directory-check.ts";
 import { deny, type Allow } from "../request-policy/docker-policy-decision.ts";
 import type { DockerRequest, DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
-import { redactDockerWorkspaceVolumeText } from "../request-policy/docker-workspace-volume-redaction.ts";
+import { redactVolumeText } from "../request-policy/docker-workspace-volume-redaction.ts";
 import type { ResolvedDockerObjects } from "../request-policy/resolved-docker-objects.ts";
-import type { DockerProxyContext } from "./docker-request-decision.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import { deniedReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
 
 /**
  * What the Docker daemon proxy does for Docker workspace mounts around the request policy: answers
- * for host bind sources before it judges, and prepares or guards the host side after it allows.
+ * for host bind sources before it judges, and guards and provisions the volume after it allows.
  */
 
 /** The daemon's answers completed with the host bind sources and SELinux, or the refusal. */
@@ -583,37 +582,41 @@ export async function resolveHostBindAnswers(
 }
 
 /**
- * Creates what an allowed create with Docker workspace mounts needs, or refuses a request that
- * would open the Docker workspace volume of a moved or replaced directory.
+ * Refuses a request that would make the daemon open the Docker workspace volume after the
+ * workspace directory was moved or replaced; `null` lets the request continue.
  */
-export async function prepareDockerWorkspaceForRequest(
-  allowed: Allow,
+export async function refuseReplacedWorkspace(
   matched: DockerRouteMatch,
   context: DockerProxyContext,
 ): Promise<ProxyErrorReply | null> {
-  if (allowed.dockerWorkspaceMounts !== undefined) {
-    try {
-      await prepareDockerWorkspaceMounts(
-        context.daemon,
-        context.objects,
-        allowed.dockerWorkspaceMounts,
-      );
-      return null;
-    } catch (error) {
-      return preparationFailureReply(error, context);
-    }
-  }
   if (matched.policy.opensVolumes !== true || context.objects.dockerWorkspaceVolume() === null) {
     return null;
   }
-  if (await isDockerWorkspaceDirectoryInPlace(context.objects)) return null;
-  return deniedReply(deny(replacedWorkspaceDirectoryReason(context.objects), "forbidden"));
+  if (await canOpenWorkspace(context.objects)) return null;
+  return deniedReply(deny(replacedReason(context.objects), "forbidden"));
 }
 
-function preparationFailureReply(error: unknown, context: DockerProxyContext): ProxyErrorReply {
+/**
+ * Creates the missing directories and the Docker workspace volume an allowed container create
+ * needs; `null` when they exist or the request needs none.
+ */
+export async function provisionRequestedMounts(
+  allowed: Allow,
+  context: DockerProxyContext,
+): Promise<ProxyErrorReply | null> {
+  if (allowed.dockerWorkspaceMounts === undefined) return null;
+  try {
+    await provisionMounts(context.daemon, context.objects, allowed.dockerWorkspaceMounts);
+    return null;
+  } catch (error) {
+    return provisioningFailureReply(error, context);
+  }
+}
+
+function provisioningFailureReply(error: unknown, context: DockerProxyContext): ProxyErrorReply {
   const described = `nono-paseo: could not prepare the Docker workspace mount: ${describeError(error)}`;
   const volume = context.objects.dockerWorkspaceVolume();
-  const message = volume === null ? described : redactDockerWorkspaceVolumeText(described, volume);
+  const message = volume === null ? described : redactVolumeText(described, volume);
   context.logger.warn(message);
   return { kind: "error", status: 500, message };
 }
@@ -651,7 +654,7 @@ In `container-operation-route-policies.ts`, wrap the four entries `container-arc
 
 - [ ] **Step 6: Call them from `docker-request-decision.ts`**
 
-Import `prepareDockerWorkspaceForRequest` and `resolveHostBindAnswers` from `./docker-workspace-mount-requests.ts`. Replace the code in `decideRequest` from `const judged = ...` to the end of the function:
+Import `provisionRequestedMounts`, `refuseReplacedWorkspace`, and `resolveHostBindAnswers` from `./docker-workspace-mount-requests.ts`. Replace the code in `decideRequest` from `const judged = ...` to the end of the function:
 
 ```ts
   const resolved = await resolveHostBindAnswers(request, resolution.resolved, context);
@@ -663,7 +666,9 @@ Import `prepareDockerWorkspaceForRequest` and `resolveHostBindAnswers` from `./d
     daemonApiVersion,
   );
   if (isDeny(judged)) return deniedReply(judged);
-  const failure = await prepareDockerWorkspaceForRequest(judged, matched, context);
+  const failure =
+    (await refuseReplacedWorkspace(matched, context)) ??
+    (await provisionRequestedMounts(judged, context));
   if (failure !== null) return failure;
   const completed = reserveAnonymousVolumeNames(judged, context.objects);
   return {

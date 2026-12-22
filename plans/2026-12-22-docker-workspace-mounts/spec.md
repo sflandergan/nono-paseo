@@ -15,7 +15,7 @@ gets more access to host files than nono gives the agent, apart from the risks A
   the Docker socket.
 - Preventing the timed workspace swap, or a swap in place while Docker restarts a container itself.
 - Workspace mounts on Docker older than 26.
-- Changing how a launch resolves the workspace directory for nono's own grants.
+- Changing how the workspace directory is resolved for nono's own grants.
 
 ## Behaviour
 
@@ -40,21 +40,22 @@ gets more access to host files than nono gives the agent, apart from the risks A
 - A source may contain `.` and `..` segments. Only the path it resolves to is judged.
 - Existing rules for named volumes, anonymous volumes, and tmpfs mounts do not change.
 
-### Availability
+### Permission
 
-Docker workspace mounts are available to an agent when all of these hold at launch:
+Each time Paseo opens an agent, the agent may use Docker workspace mounts if all of these hold:
 
-1. nono reports the workspace directory as granted for `readwrite`, asked with the launch's own
-   profile and grants (`nono why --json`).
+1. nono reports the workspace directory as granted for `readwrite`, asked with the profile
+   and grants the agent runs with (`nono why --json`).
 2. No denied path in the resolved profile (`nono profile show --format manifest`) lies inside the
    workspace directory. Each denied path is compared both as written and with symlinks resolved. A
-   pattern is judged by the part before its first wildcard: it blocks availability when that part
-   is inside the workspace or is one of its parent directories.
+   pattern is judged by the directory that holds its first wildcard: mounts are refused when that
+   directory is inside the workspace or is one of its parent directories. A denied path that cannot
+   be resolved also refuses mounts, unless it lies below a file, where nothing can exist.
 3. Both answers were obtained and understood.
 
-Otherwise the launch continues with Docker access, the reason is logged, and each host bind mount is
+Otherwise the agent still opens with Docker access, the reason is logged, and each host bind mount is
 refused with that reason. A daemon older than API 1.45 is also refused, with an error naming
-Docker 26. None of these conditions ever refuses a launch.
+Docker 26. None of these conditions ever prevents an agent from opening.
 
 ## Security
 
@@ -69,8 +70,8 @@ experiments, the rejected alternatives, and the reasoning.
 | Source outside the workspace, also through `..` or a symlink | The proxy judges the resolved path |
 | Symlink inside the workspace swapped after the proxy's check | Docker refuses a subpath that leaves the volume, at every start |
 | Workspace directory replaced and left that way | Workspace directory identity check before each request that opens the volume |
-| Path nono denies inside the workspace, also through a symlink | Docker workspace mounts are unavailable for that agent |
-| Workspace directory not granted read-write by nono | Docker workspace mounts are unavailable for that agent |
+| Path nono denies inside the workspace, also through a symlink | That agent may not use Docker workspace mounts |
+| Workspace directory not granted read-write by nono | That agent may not use Docker workspace mounts |
 | Device file created in the workspace (Linux) | `MKNOD` is dropped |
 | Agent using the Docker workspace volume directly | Its name is reserved, and it is not one of the agent's volumes |
 
@@ -82,8 +83,8 @@ Accepted risks:
   that moment is not noticed.
 - **Creating a missing source:** a parent directory replaced by a symlink between the proxy's check
   and its `mkdir` leaves empty directories outside the workspace.
-- **Containers created earlier:** when a later launch finds Docker workspace mounts unavailable,
-  they keep their mounts and only the workspace directory identity check applies.
+- **Containers created earlier:** when the agent is opened again and may no longer use Docker workspace
+  mounts, they keep their mounts and only the workspace directory identity check applies.
 
 Reopening an agent after its workspace directory was replaced is a problem of nono's own grants and
 is tracked in [#46](https://github.com/sflandergan/nono-paseo/issues/46).
@@ -92,11 +93,11 @@ is tracked in [#46](https://github.com/sflandergan/nono-paseo/issues/46).
 
 The existing split stays: the Docker request policy is pure, and the proxy performs all I/O.
 
-- **Workspace directory at launch.** The entrypoint resolves the workspace scope once and passes the
-  same value to Docker access and profile application.
-- **Workspace directory identity.** The real path, device number, and inode number of the workspace directory
-  are recorded at each launch in the file that keeps the agent's Docker objects. Files without the
-  record stay valid and mean that Docker workspace mounts are unavailable until the next launch.
+- **Workspace directory when the agent opens.** The entrypoint resolves the profile scope once and
+  passes the same value to Docker access and profile application.
+- **Workspace directory identity.** The real path, device number, and inode number of the workspace
+  directory are recorded each time Paseo opens the agent, in the file that keeps the agent's Docker
+  objects. Files without the record stay valid and mean that Docker workspace mounts are refused until the agent is opened again.
 - **Docker workspace volume.** One per agent, created before the first Docker workspace mount is
   forwarded:
   - driver `local`, options `type=none`, `o=bind`, `device=<workspace directory>`, with the owner
@@ -158,7 +159,7 @@ Agent Docker objects.
 - Refusals use the existing `nono-paseo:` error form and state the source and the reason.
 - A failed identity check says that the workspace directory was moved or replaced since the agent was
   opened, and asks to restore the original directory. It does not suggest reopening the agent,
-  because a launch follows a symlink left at that path.
+  because opening follows a symlink left at that path.
 - Docker's own subpath errors are relayed, with the Docker workspace volume's name and its path on
   the daemon replaced by the workspace directory.
 - A failure to create the Docker workspace volume or a missing source directory fails that create
@@ -174,8 +175,8 @@ Agent Docker objects.
 - Sources that are symlinks inside the workspace, lead outside it, use `..` to stay inside or to
   leave it, or name a sibling that shares the workspace's name as a prefix.
 - The rewritten body: subpath, `NoCopy`, dropped `MKNOD` (also with `VolumesFrom`), and API version.
-- Availability: nono denial, read-only answer, denied path inside, symlinked denied path, patterns,
-  failed or unreadable nono output, and an old daemon.
+- Permission: nono denial, read-only answer, denied path inside, symlinked denied path, unresolvable
+  denied path, patterns, failed or unreadable nono output, and an old daemon.
 - Workspace directory identity: unchanged, replaced by a symlink, replaced by another directory, and missing;
   for create, start, restart, and archive routes.
 - Reply rewriting, a file without the new records, and removal order on archive.
@@ -203,7 +204,7 @@ container, and that the fixture user can write.
 
 ## Rollout
 
-- No setting and no migration. Existing agents gain Docker workspace mounts at their next launch.
+- No setting and no migration. Existing agents gain Docker workspace mounts when they are next opened.
 - README: describe Docker workspace mounts and their limits, and state that they need Docker 26 or
   newer. `docs/ARCHITECTURE.md` and the Docker access feature map: replace "no host bind mounts" and
   add the accepted risks.
@@ -218,8 +219,6 @@ ui-design: not-required
 
 ## Open questions
 
-None block planning. Two assumptions must be confirmed first in implementation, because the design
-depends on them:
-
-- Volume subpaths of a `local` bind volume behave on Linux as they did on Docker Desktop.
-- Container inspect replies contain enough to restore the original bind.
+None. The plan's "Verified facts" record the measurements for the two assumptions this design rests
+on: volume subpaths of a `local` bind volume behave on ext4 as on a Docker Desktop shared folder,
+and container inspect replies keep the subpath needed to show the original bind.

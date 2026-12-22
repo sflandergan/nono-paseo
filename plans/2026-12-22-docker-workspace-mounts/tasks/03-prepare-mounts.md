@@ -1,6 +1,6 @@
-# Task 3: Determine availability at each launch
+# Task 3: Check the mount permission when Paseo opens an agent
 
-**Objective:** Resolve the workspace scope once per launch, hand it to Docker access and profile application, and record the determined availability.
+**Objective:** Resolve the profile scope once each time Paseo opens an agent, use it for profile application and Docker workspace mounts, and record the resulting mount permission.
 
 **Dependencies:** Tasks 1 and 2.
 
@@ -8,19 +8,19 @@
 
 ```ts
 // AgentDockerObjects
-beginLaunch(): void
-recordWorkspaceDirectory(identity: WorkspaceDirectoryIdentity | null, unavailableReason: string | null): Promise<void>
-// docker-access/docker-workspace-mounts/launch-workspace-mount-availability.ts
-interface LaunchWorkspaceDirectory { workspaceDirectory: DirectoryPath; launch: PluginLaunchWrap }
-determineLaunchWorkspaceMounts(launchDirectory: LaunchWorkspaceDirectory,
-  options: { signal?: AbortSignal; deadline: number }):
-  Promise<{ identity: WorkspaceDirectoryIdentity | null; unavailableReason: string | null }>
+resetMountPermission(): void
+recordWorkspaceDirectory(identity: WorkspaceDirectoryIdentity | null, permission: MountPermission): Promise<void>
+// docker-access/docker-workspace-mounts/mount-permission-check.ts
+checkMountPermission(workspaceDirectory: DirectoryPath, nonoCommand: PluginLaunchWrap,
+  options: NonoQueryOptions): Promise<{ identity: WorkspaceDirectoryIdentity | null; permission: MountPermission }>
+// profile-application/nono-directory-access.ts
+interface NonoQueryOptions { signal?: AbortSignal; deadline: number }
 ```
 
-**Context:** Availability is determined *after* `applyProfile`, because it needs the launch command and `applyProfile` pulls a missing nono pack. It never refuses a launch. The proxy and `DockerAccess` share one cached `AgentDockerObjects` per agent, so what is recorded here is what the proxy judges with.
+**Context:** The permission is checked *after* `applyProfile`, because the check needs the nono command and `applyProfile` pulls a missing nono pack. It never prevents the agent from opening. The proxy and `DockerAccess` share one cached `AgentDockerObjects` per agent, so what is recorded here is what the proxy judges with.
 
 **Files:**
-- Create: `src/runtime-security/profile-application/launch-scope.ts`
+- Create: `src/runtime-security/profile-application/profile-scope.ts`
 - Modify: `src/runtime-security/profile-application/apply-profile.ts`
 - Modify: `src/runtime-security/docker-access/docker-access.ts`
 - Modify: `src/index.server.ts`
@@ -29,17 +29,17 @@ determineLaunchWorkspaceMounts(launchDirectory: LaunchWorkspaceDirectory,
 **Interfaces produced:**
 
 ```ts
-// profile-application/launch-scope.ts
-resolveLaunchScope(request: PluginSessionOpenRequest, context: PluginHookContext): Promise<DirectoryPath>
+// profile-application/profile-scope.ts
+resolveProfileScope(request: PluginSessionOpenRequest, context: PluginHookContext): Promise<DirectoryPath>
 // ApplyProfileOptions gains: scope?: DirectoryPath
 // DockerAccess gains:
-determineWorkspaceMounts(agentId: AgentId, launch: LaunchWorkspaceDirectory,
-  context: PluginHookContext, deadline: number): Promise<void>   // never throws
+prepareMounts(agentId: AgentId, workspaceDirectory: DirectoryPath,
+  nonoCommand: PluginLaunchWrap, options: NonoQueryOptions): Promise<void>   // never throws
 ```
 
 - [ ] **Step 1: Write the failing lifecycle tests**
 
-In `docker-access.test.ts` add these helpers after `createAccess`, with the imports `type { PluginLaunchWrap } from "@getpaseo/plugin/server"`:
+In `docker-access.test.ts` add these helpers after `createAccess`, with the import `type { PluginLaunchWrap } from "@getpaseo/plugin/server"`:
 
 ```ts
 /** A nono that answers `why` with `status` and reports no denied paths. */
@@ -48,7 +48,7 @@ async function installNono(fixture: Fixture, status: string): Promise<PluginLaun
   await writeFile(
     nono,
     `#!/bin/sh
-if [ "$1" = "why" ]; then printf '{"status":"${status}"}'; else printf '{"filesystem":{"deny":[]}}'; fi
+if [ "$1" = "why" ]; then printf '{"status":"${status}","access":"read+write"}'; else printf '{"filesystem":{"deny":[]}}'; fi
 `,
     { mode: 0o755 },
   );
@@ -56,19 +56,16 @@ if [ "$1" = "why" ]; then printf '{"status":"${status}"}'; else printf '{"filesy
   return [nono, "run", "--silent", "--profile", "nolabs-ai/opencode", "--allow", workspace, "--"];
 }
 
-async function determineWorkspaceMounts(
+async function prepareMounts(
   access: DockerAccess,
   fixture: Fixture,
   status = "allowed",
 ): Promise<void> {
   const workspaceDirectory = await resolveDirectoryPath(fixture.workspace, "workspace directory");
-  const launch = await installNono(fixture, status);
-  await access.determineWorkspaceMounts(
-    agentIdFrom("agent-1"),
-    { workspaceDirectory, launch },
-    hookContext(),
-    hookDeadlineFrom(),
-  );
+  const nonoCommand = await installNono(fixture, status);
+  await access.prepareMounts(agentIdFrom("agent-1"), workspaceDirectory, nonoCommand, {
+    deadline: hookDeadlineFrom(),
+  });
 }
 
 async function savedAgentState(fixture: Fixture): Promise<Record<string, unknown>> {
@@ -81,30 +78,24 @@ async function savedAgentState(fixture: Fixture): Promise<Record<string, unknown
 and append:
 
 ```ts
-test("each launch saves the workspace directory identity with the agent's Docker objects", async (t) => {
+test("preparing an agent's mounts saves its workspace directory identity with its Docker objects", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   await openAgent(access);
-  await determineWorkspaceMounts(access, fixture);
+  await prepareMounts(access, fixture);
   const state = await savedAgentState(fixture);
   const identity = state["workspaceDirectoryIdentity"] as { realPath: string };
   assert.equal(identity.realPath, await realpath(fixture.workspace));
-  assert.equal(
-    fixture.warnings.some((message) => message.includes("Docker workspace mounts")),
-    false,
-  );
 });
 
 test("an agent whose workspace directory nono does not grant opens with Docker access and the reason is reported", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
   assert.notEqual(await openAgent(access), null);
-  await determineWorkspaceMounts(access, fixture, "denied");
+  await prepareMounts(access, fixture, "denied");
   assert.ok(
     fixture.warnings.some((message) =>
-      message.startsWith(
-        'nono-paseo: Docker workspace mounts are unavailable for agent "agent-1": nono does not grant',
-      ),
+      message.includes('may not use Docker workspace mounts: nono grants no access'),
     ),
     fixture.warnings.join("\n"),
   );
@@ -119,7 +110,7 @@ In `plugin-entrypoint.test.ts`, change the fake nono in `createFixture` so it an
     `#!/bin/sh
 PATH=/usr/bin:/bin
 case "$*" in
-  why*) printf '{"status":"allowed"}' ;;
+  why*) printf '{"status":"allowed","access":"read+write"}' ;;
   *"--format manifest"*) printf '{"filesystem":{"deny":[]}}' ;;
   *) printf '%s' '${PROFILE_DESCRIPTION}' ;;
 esac
@@ -131,7 +122,7 @@ esac
 and append (add `agentPathKeyFor` to the imports):
 
 ```ts
-test("opening a supported provider records the identity of the directory the launch is scoped to", async (t) => {
+test("opening a supported provider records the identity of its workspace directory", async (t) => {
   const fixture = await createFixture(t);
   const installed = installContribution(t);
   await openThroughContribution(fixture, installed, openRequest(fixture), {
@@ -150,24 +141,24 @@ test("opening a supported provider records the identity of the directory the lau
 - [ ] **Step 2: Run them to verify they fail**
 
 Run: `node --test test/runtime-security/docker-access/docker-access.test.ts test/runtime-security/plugin-entrypoint.test.ts`
-Expected: FAIL, `access.determineWorkspaceMounts is not a function`
+Expected: FAIL, `access.prepareMounts is not a function`
 
 - [ ] **Step 3: Move scope resolution into its own module**
 
-`profile-application/launch-scope.ts`:
+`profile-application/profile-scope.ts`:
 
 ```ts
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { type DirectoryPath, resolveDirectoryPath } from "./directory-path.ts";
 import { resolveWorkspaceScope } from "./scope.ts";
 
-/** Resolves the directory scope of one launch from its opening request. */
+/** Resolves the directory a nono profile is applied to from Paseo's request to open an agent. */
 
 /**
  * The attached workspace's directory, or the requested directory for an agent without a
  * workspace. Rejects when the workspace reports no directory or the requested one lies outside it.
  */
-export async function resolveLaunchScope(
+export async function resolveProfileScope(
   request: PluginSessionOpenRequest,
   context: PluginHookContext,
 ): Promise<DirectoryPath> {
@@ -196,100 +187,98 @@ async function resolveWorkspaceDirectory(
 }
 ```
 
-In `apply-profile.ts`: delete `resolveWorkspaceDirectory` and the `resolveDirectoryPath` and `resolveWorkspaceScope` imports (keep `type DirectoryPath`), import `resolveLaunchScope`, add to `ApplyProfileOptions`:
+In `apply-profile.ts`: delete `resolveWorkspaceDirectory` and the `resolveDirectoryPath` and `resolveWorkspaceScope` imports (keep `type DirectoryPath`), import `resolveProfileScope`, add to `ApplyProfileOptions`:
 
 ```ts
-  /** The launch's already resolved workspace scope; resolved from the request when omitted. */
+  /** The already resolved profile scope; resolved from the request when omitted. */
   readonly scope?: DirectoryPath;
 ```
 
 and replace the three lines that compute `scope` with:
 
 ```ts
-  const scope = options.scope ?? (await resolveLaunchScope(request, context));
+  const scope = options.scope ?? (await resolveProfileScope(request, context));
 ```
 
 - [ ] **Step 4: Add the Docker access method**
 
-In `docker-access.ts` add the imports:
+In `docker-access.ts` add the imports it does not have yet, and `PluginLaunchWrap` to its type import from `@getpaseo/plugin/server`:
 
 ```ts
 import { describeError } from "../error-description.ts";
-import {
-  determineLaunchWorkspaceMounts,
-  type LaunchWorkspaceDirectory,
-} from "./docker-workspace-mounts/launch-workspace-mount-availability.ts";
+import type { DirectoryPath } from "../profile-application/directory-path.ts";
+import type { NonoQueryOptions } from "../profile-application/nono-directory-access.ts";
+import { checkMountPermission } from "./docker-workspace-mounts/mount-permission-check.ts";
 ```
 
 Add to the `DockerAccess` interface:
 
 ```ts
   /**
-   * Determines whether this launch's agent may use Docker workspace mounts and saves its workspace
-   * directory identity. Call it after `openAgent` returned access. An unavailable result is
-   * reported with its reason. Never throws.
+   * Checks whether the agent may use Docker workspace mounts and saves its workspace directory
+   * identity. Call it after `openAgent` returned access. A refusal is logged with its reason.
+   * Creates no volume. Never throws.
    */
-  determineWorkspaceMounts(
+  prepareMounts(
     agentId: AgentId,
-    launch: LaunchWorkspaceDirectory,
-    context: PluginHookContext,
-    deadline: number,
+    workspaceDirectory: DirectoryPath,
+    nonoCommand: PluginLaunchWrap,
+    options: NonoQueryOptions,
   ): Promise<void>;
 ```
 
-In `saveAgentFile`, add `objects.beginLaunch();` before `await objects.saveState();`.
+In `saveAgentFile`, add `objects.resetMountPermission();` before `await objects.saveState();`.
 
 Add inside `createDockerAccess`, after `saveAgentFile`:
 
 ```ts
-  async function determineWorkspaceMounts(
+  async function prepareMounts(
     agentId: AgentId,
-    launch: LaunchWorkspaceDirectory,
-    context: PluginHookContext,
-    deadline: number,
+    workspaceDirectory: DirectoryPath,
+    nonoCommand: PluginLaunchWrap,
+    options: NonoQueryOptions,
   ): Promise<void> {
     try {
       const files = await loadAgentDockerObjectsFiles();
       const objects = await files.getOrCreate(agentId);
-      const { identity, unavailableReason } = await determineLaunchWorkspaceMounts(launch, {
-        signal: context.signal,
-        deadline,
-      });
-      await objects.recordWorkspaceDirectory(identity, unavailableReason);
-      if (unavailableReason !== null) {
-        deps.logger.warn(
-          `nono-paseo: Docker workspace mounts are unavailable for agent "${agentId}": ${unavailableReason}`,
-        );
-      }
-    } catch (error) {
-      deps.logger.warn(
-        `nono-paseo: Docker workspace mounts are unavailable for agent "${agentId}": ${describeError(error)}`,
+      const { identity, permission } = await checkMountPermission(
+        workspaceDirectory,
+        nonoCommand,
+        options,
       );
+      await objects.recordWorkspaceDirectory(identity, permission);
+      if (!permission.allowed) warnMountsRefused(agentId, permission.reason);
+    } catch (error) {
+      warnMountsRefused(agentId, describeError(error));
     }
+  }
+
+  function warnMountsRefused(agentId: AgentId, reason: string): void {
+    deps.logger.warn(
+      `nono-paseo: agent "${agentId}" may not use Docker workspace mounts: ${reason}`,
+    );
   }
 ```
 
-and add `determineWorkspaceMounts,` to the returned object.
+and add `prepareMounts,` to the returned object.
 
 - [ ] **Step 5: Wire the entrypoint**
 
-In `index.server.ts`, import `resolveLaunchScope` and replace the `agent.open.before` handler:
+In `index.server.ts`, import `resolveProfileScope` and replace the `agent.open.before` handler:
 
 ```ts
     server.addHook("agent.open.before", async ({ request }, context) => {
       if (!isSupportedProvider(request)) return request;
       const deadline = hookDeadlineFrom();
       const agentId = agentIdFrom(request.agentId);
-      const scope = await resolveLaunchScope(request, context);
+      const scope = await resolveProfileScope(request, context);
       const docker = await dockerAccess.openAgent(agentId, context, deadline);
       const opening = await applyProfile(request, context, { docker, deadline, scope });
       if (docker !== null && opening.wrap !== undefined) {
-        await dockerAccess.determineWorkspaceMounts(
-          agentId,
-          { workspaceDirectory: scope, launch: opening.wrap },
-          context,
+        await dockerAccess.prepareMounts(agentId, scope, opening.wrap, {
+          signal: context.signal,
           deadline,
-        );
+        });
       }
       return opening;
     }),
@@ -298,11 +287,11 @@ In `index.server.ts`, import `resolveLaunchScope` and replace the `agent.open.be
 - [ ] **Step 6: Verify**
 
 Run: `pnpm run format && pnpm run typecheck && pnpm test && pnpm run format:check`
-Expected: all pass, including the four tests above
+Expected: all pass, including the three tests above
 
 - [ ] **Step 7: Commit**
 
 ```bash
 git add src test/runtime-security
-git commit -m "Determine Docker workspace mounts at each launch (#24)"
+git commit -m "Check the mount permission when Paseo opens an agent (#24)"
 ```

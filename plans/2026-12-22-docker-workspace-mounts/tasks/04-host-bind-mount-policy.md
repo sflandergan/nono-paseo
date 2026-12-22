@@ -8,7 +8,7 @@
 
 ```ts
 // AgentDockerObjectsSnapshot
-workspaceMounts: { available: true; workspaceDirectory: DirectoryPath } | { available: false; reason: string }
+mountPermission: { allowed: true; workspaceDirectory: AbsolutePath } | { allowed: false; reason: string }
 // docker-workspace-mounts/docker-workspace-volume.ts
 dockerWorkspaceVolumeName(agentId: AgentId): VolumeName
 // runtime-security/absolute-path.ts
@@ -36,7 +36,7 @@ parseResolvedPath(value: unknown): ResolvedPath | null
 type HostBindSource   // branded absolute path as the client wrote it
 parseHostBindSource(value: unknown): HostBindSource | null
 type ContainerPath    // branded normalised container path
-containerPathFrom(value: string): ContainerPath | null
+parseContainerPath(value: unknown): ContainerPath | null
 type HostBindSourceResolution =
   | { kind: "resolved"; path: ResolvedPath; exists: boolean }
   | { kind: "unresolvable"; reason: string }
@@ -84,7 +84,7 @@ import { containerCreatePolicy } from "../../../../src/runtime-security/docker-a
 import { parseResolvedPath } from "../../../../src/runtime-security/docker-access/resolved-path.ts";
 import { createDockerRequestPolicy } from "../../../../src/runtime-security/docker-access/request-policy/docker-request-policy.ts";
 import { isDeny } from "../../../../src/runtime-security/docker-access/request-policy/docker-policy-decision.ts";
-import { parseRecordedDirectoryPath } from "../../../../src/runtime-security/profile-application/directory-path.ts";
+import { parseAbsolutePath } from "../../../../src/runtime-security/absolute-path.ts";
 import {
   assertDenies,
   resolvedObjects,
@@ -95,10 +95,10 @@ import {
 /** Host bind mounts in a container create: accepted, refused, and rewritten. */
 
 const policy = createDockerRequestPolicy([containerCreatePolicy]);
-const WORKSPACE = parseRecordedDirectoryPath("/work/agent")!;
+const WORKSPACE = parseAbsolutePath("/work/agent")!;
 const VOLUME = dockerWorkspaceVolumeName(agentIdFrom("agent-1"));
-const AVAILABLE = snapshot({
-  workspaceMounts: { available: true, workspaceDirectory: WORKSPACE },
+const ALLOWED_AGENT = snapshot({
+  mountPermission: { allowed: true, workspaceDirectory: WORKSPACE },
 });
 
 function at(path: string, exists = true): HostBindSourceResolution {
@@ -117,7 +117,7 @@ const SOURCES: Record<string, HostBindSourceResolution> = {
 };
 
 interface CreateOptions {
-  readonly agent?: typeof AVAILABLE;
+  readonly agent?: typeof ALLOWED_AGENT;
   readonly resolved?: ResolvedDockerObjects;
   readonly path?: string;
   readonly daemonApiVersion?: string;
@@ -137,7 +137,7 @@ function create(
   if (isDeny(request)) return request;
   return policy.judgeDockerRequest(
     request,
-    options.agent ?? AVAILABLE,
+    options.agent ?? ALLOWED_AGENT,
     options.resolved ?? resolvedObjects({ hostBindSources: SOURCES }),
     testApiVersion(options.daemonApiVersion ?? "1.56"),
   );
@@ -232,7 +232,7 @@ test("a missing source in a Mounts bind that does not ask for it to be created i
   });
 });
 
-test("the harmless bind options are accepted", () => {
+test("bind options that Docker ignores or applies by default do not prevent a mount", () => {
   for (const option of ["rw", "rprivate", "cached", "delegated", "consistent", "z", "Z"]) {
     const decision = create({ Binds: [`/work/agent/data:/x:${option}`] });
     assert.equal(decision.decision, "allow", `${option}: ${JSON.stringify(decision)}`);
@@ -267,12 +267,12 @@ test("relabelling is refused when the daemon reports SELinux or cannot say", () 
   }
 });
 
-test("a host bind mount is refused with the launch's reason when mounts are unavailable", () => {
-  const agent = snapshot({ workspaceMounts: { available: false, reason: "a path is denied" } });
+test("a host bind mount of an agent that may not use Docker workspace mounts is refused with the reason", () => {
+  const agent = snapshot({ mountPermission: { allowed: false, reason: "a path is denied" } });
   assertDenies(create({ Binds: ["/work/agent/data:/x"] }, { agent }), {
     status: "forbidden",
     reason:
-      'host bind mount "/work/agent/data" is not allowed: Docker workspace mounts are unavailable: a path is denied',
+      'host bind mount "/work/agent/data" is not allowed: this agent may not use Docker workspace mounts: a path is denied',
   });
 });
 
@@ -466,7 +466,7 @@ export function hostBindMountOfBind(entry: unknown): HostBindMount | Deny | null
   const source = parseHostBindSource(sourcePart);
   if (source === null || targetPart === undefined) return null;
   if (extra.length > 0) return refusal(source, "a Binds entry is source:target[:options]");
-  const target = containerPathFrom(targetPart);
+  const target = parseContainerPath(targetPart);
   if (target === null) return refusal(source, `target "${targetPart}" must be absolute`);
   const options = optionList === undefined ? [] : optionList.split(",");
   const unknown = options.find((option) => !ACCEPTED_BIND_OPTIONS.includes(option));
@@ -497,7 +497,7 @@ export function hostBindMountOfMount(entry: Record<string, unknown>): HostBindMo
     );
   }
   const targetPart = entry["Target"];
-  const target = typeof targetPart === "string" ? containerPathFrom(targetPart) : null;
+  const target = parseContainerPath(targetPart);
   if (target === null) return refusal(source, `target "${String(targetPart)}" must be absolute`);
   const readOnly = entry["ReadOnly"] ?? false;
   if (typeof readOnly !== "boolean") return refusal(source, "ReadOnly must be a boolean");
@@ -517,17 +517,17 @@ export function reviewHostBindMount(
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): Deny | null {
-  const mounts = agent.workspaceMounts;
-  if (!mounts.available) {
-    return refusal(mount.source, `Docker workspace mounts are unavailable: ${mounts.reason}`);
+  const permission = agent.mountPermission;
+  if (!permission.allowed) {
+    return refusal(mount.source, `this agent may not use Docker workspace mounts: ${permission.reason}`);
   }
   const resolution = dockerObjects.hostBindSource(mount.source);
   if (resolution === null) return refusal(mount.source, "it was not resolved");
   if (resolution.kind === "unresolvable") return refusal(mount.source, resolution.reason);
-  if (!isPathWithin(mounts.workspaceDirectory, resolution.path)) {
+  if (!isPathWithin(permission.workspaceDirectory, resolution.path)) {
     return refusal(
       mount.source,
-      `it resolves outside the workspace directory "${mounts.workspaceDirectory}"`,
+      `it resolves outside the workspace directory "${permission.workspaceDirectory}"`,
     );
   }
   if (!resolution.exists && !mount.createMissingSource) {
@@ -539,9 +539,9 @@ export function reviewHostBindMount(
   return null;
 }
 
-/** Normalises a container path; `null` for a relative one. */
-export function containerPathFrom(value: string): ContainerPath | null {
-  if (!value.startsWith("/")) return null;
+/** Normalises an absolute container path; `null` for anything else. */
+export function parseContainerPath(value: unknown): ContainerPath | null {
+  if (typeof value !== "string" || !value.startsWith("/")) return null;
   const normalised = posix.normalize(value);
   const trimmed =
     normalised.length > 1 && normalised.endsWith("/") ? normalised.slice(0, -1) : normalised;
@@ -699,7 +699,7 @@ import { isJsonObject } from "../../../strict-json.ts";
 import { isDeny, type Deny } from "../../docker-policy-decision.ts";
 import type { ResolvedDockerObjects } from "../../resolved-docker-objects.ts";
 import {
-  containerPathFrom,
+  parseContainerPath,
   hostBindMountOfBind,
   hostBindMountOfMount,
   isBindMountEntry,
@@ -777,12 +777,12 @@ function volumeMount(
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): Record<string, unknown> {
-  const mounts = agent.workspaceMounts;
+  const permission = agent.mountPermission;
   const resolution = dockerObjects.hostBindSource(mount.source);
-  if (!mounts.available || resolution?.kind !== "resolved") {
+  if (!permission.allowed || resolution?.kind !== "resolved") {
     throw new Error(`Host bind mount "${mount.source}" was rewritten before it was reviewed.`);
   }
-  const subpath = posix.relative(mounts.workspaceDirectory, resolution.path);
+  const subpath = posix.relative(permission.workspaceDirectory, resolution.path);
   return {
     Type: "volume",
     Source: dockerWorkspaceVolumeName(agent.agentId),
@@ -809,7 +809,7 @@ function withoutShadowedVolumes(
   if (!isJsonObject(volumes)) return body;
   const targets = new Set<string>(hostBinds.map((mount) => mount.target));
   const kept = Object.entries(volumes).filter(
-    ([target]) => !targets.has(containerPathFrom(target) ?? target),
+    ([target]) => !targets.has(parseContainerPath(target) ?? target),
   );
   return { ...body, Volumes: Object.fromEntries(kept) };
 }
@@ -907,7 +907,7 @@ function atSubpathApiVersion(
 - [ ] **Step 9: Update the old expectations in `container-create-policy.test.ts`**
 
 - "a Binds source with a host or separator path is denied": remove the `/etc` case (it keeps `./data`, `~/data`, `evil/path`).
-- "a host directory requested as a mount is denied": expect reason `'host bind mount "/etc" is not allowed: Docker workspace mounts are unavailable: not granted'`.
+- "a host directory requested as a mount is denied": expect reason `'host bind mount "/etc" is not allowed: this agent may not use Docker workspace mounts: not granted'`.
 - "volumes-from and links naming the agent's container are forwarded by full ID" and "volumes-from without a suffix forwards only the full ID": add `CapDrop: ["MKNOD"]` to the expected `HostConfig`.
 
 - [ ] **Step 10: Verify**
