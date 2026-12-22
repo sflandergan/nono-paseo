@@ -129,7 +129,7 @@ async function assertSwappedSubpathRefused(
   assert.equal(calls.inspectMounts.output.includes("-workspace"), false);
   assert.notEqual(calls.swapAndStart.exitCode, 0, calls.swapAndStart.output);
   assert.match(calls.swapAndStart.output, /escapes the base directory/);
-  assert.equal(calls.swapAndStart.output.includes("/var/lib/docker"), false);
+  assert.ok(calls.swapAndStart.output.includes(`base: ${directory}`), calls.swapAndStart.output);
   assert.equal(calls.swapAndStart.output.includes("-workspace"), false);
 }
 
