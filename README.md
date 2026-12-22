@@ -187,13 +187,45 @@ file access nono enforces:
   `docker exec` into those containers, copying files into and out of the agent's containers
   (`docker cp`), and networks and named volumes the agent created. Anonymous volumes become
   generated agent volumes (`nono-paseo-<hash>-anon-<n>`).
-- Refused with a `nono-paseo:` error: host bind mounts of any kind, including the workspace (files
-  reach containers through the build context or `docker cp`), `--privileged`, added capabilities,
-  devices, host namespaces (`--network host`, `--pid host`, …), exec into containers the agent did
-  not create, builds from a remote context or with `--network host`, prune/commit/export/push
-  operations, plugins, swarm/services/secrets, and the daemon's own BuildKit (`/session`, `/grpc`;
-  use `--builder nono-paseo`). A test suite that itself bind-mounts a host directory into a
-  container is therefore refused.
+- Refused with a `nono-paseo:` error: host bind mounts outside the workspace directory, including
+  `/tmp` and the Docker socket, `--privileged`, added capabilities, devices, host namespaces
+  (`--network host`, `--pid host`, …), exec into containers the agent did not create, builds from a
+  remote context or with `--network host`, prune/commit/export/push operations, plugins,
+  swarm/services/secrets, and the daemon's own BuildKit (`/session`, `/grpc`; use `--builder
+  nono-paseo`). A test suite that mounts the Docker socket or `/tmp` is therefore refused.
+
+### Docker workspace mounts
+
+The agent can bind-mount its workspace directory, and files and directories inside it, with
+`docker run -v`, `--mount type=bind`, Compose (including file-backed `secrets:`), and
+Testcontainers. Clients need no changes. The proxy forwards each one as a mount of a per-agent
+Docker volume bound to the workspace directory, so Docker refuses a symlink that leaves it.
+
+- They need Docker 26 or newer.
+- They are refused when nono does not grant the workspace directory read-write, when a path the
+  profile denies lies inside it, or when either cannot be determined. The agent still opens; the
+  reason is logged and given with each refusal.
+- A source outside the workspace directory is refused. A missing source is created for `-v` and for
+  `CreateMountpoint`. SELinux relabelling (`z`, `Z`) is refused on SELinux daemons.
+- Moving or replacing the workspace directory makes Docker requests that would open it fail until
+  the original directory is restored.
+- Containers get no `MKNOD` capability. On Linux, a container running as root can still create
+  root-owned and setuid files in the workspace.
+
+Accepted risks (see [ADR 0008](docs/adr/0008-docker-workspace-mounts-through-volume-subpaths.md)):
+a hostile agent that swaps its workspace directory with precise timing can expose another
+directory; a swap left in place is not noticed when Docker restarts a container by itself; a swap
+timed against the creation of a missing source can leave empty directories outside the workspace;
+and containers created earlier keep their mounts when the agent is opened again and may no longer
+use them.
+
+To make the two swap-based risks harder, you can require approval for `ln`, or deny it, in your
+OpenCode configuration:
+
+    { "permissions": [{ "action": "shell", "resource": "ln *", "effect": "ask" }] }
+
+This is a hurdle, not protection: an agent can also create symlinks with `node`, `python`, `git`, or
+by unpacking an archive.
 
 Streaming and held responses (`docker logs`, `docker events`, `docker wait`, and `docker run`)
 are relayed as they arrive rather than buffered.
@@ -237,6 +269,8 @@ label and can be removed with
 `docker volume rm $(docker volume ls -q --filter label=nono-paseo.agent)`; generated anonymous
 volumes are named `nono-paseo-*-anon-*`. The files under
 `<PASEO_HOME>/nono-paseo/docker/agents/` that keep each agent's Docker objects can then be deleted.
+Containers that use a Docker workspace volume keep working after a rollback; remove that volume by
+hand (`docker volume ls --filter label=nono-paseo.agent`).
 
 ## Paseo home and the OpenCode runtime directory
 

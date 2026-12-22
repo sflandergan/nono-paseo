@@ -9,17 +9,19 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
 - The proxy is default-deny.
 - Request bodies are parsed strictly (every repeated key is refused, including equal values, along
   with case-variant keys and unknown fields) and re-serialised before forwarding.
-- No host bind mounts or privileged containers (nor added capabilities, devices, or host
-  namespaces).
+- Docker workspace mounts are the only host bind mounts; no privileged containers, added
+  capabilities, devices, or host namespaces. Whether an agent may use them is checked each time
+  Paseo opens it and never prevents it from opening; Docker 26 or newer is needed.
 - Every container and network reference is resolved to its full ID through the daemon before the
   check.
 - Operations are restricted to the agent's Docker objects (containers, networks, and volumes
   created through its proxy; an exec instance belongs to whoever owns its container), which persist
   across openings and are removed on archive.
 - Supported Compose lifecycle for projects built only from the agent's Docker objects:
-  `up -d --wait`, `ps`, `port`, `logs`, `build`, and `down --volumes --remove-orphans`. Host bind
-  mounts (including file-backed `secrets:` and `configs:`), privileged containers, and the other
-  refusals above still apply. Inspecting or removing a volume that does not exist answers 404
+  `up -d --wait`, `ps`, `port`, `logs`, `build`, and `down --volumes --remove-orphans`. Bind
+  mounts inside the workspace directory work, including file-backed `secrets:` and `configs:`;
+  mounts outside it, privileged containers, and the other refusals above still apply. Inspecting
+  or removing a volume that does not exist answers 404
   `no such volume`, so Compose can create named volumes.
 - When no usable daemon socket exists the launch proceeds without Docker access.
 
@@ -84,6 +86,10 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 - `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` —
   the proxy step that provisions the Docker builder when buildx inspects it or the agent lists
   containers.
+- `src/runtime-security/docker-access/docker-workspace-mounts/` — the workspace directory
+  identity, the mount permission, host bind source resolution, and the Docker workspace volume.
+- `src/runtime-security/docker-access/docker-daemon-proxy/docker-workspace-mount-requests.ts` and
+  `docker-workspace-mount-replies.ts` — the proxy's steps before forwarding and on replies.
 
 ## Non-obvious Decisions
 
@@ -129,3 +135,6 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   only replies the proxy must filter or record are read in full first.
 - For `docker exec` and `docker attach`, the proxy checks the request body before it connects the
   client to the daemon, even when the body arrives together with the request headers.
+- [ADR 0008](../adr/0008-docker-workspace-mounts-through-volume-subpaths.md) — host bind mounts
+  are limited to the workspace directory and served through volume subpaths, so a symlink inside it
+  cannot lead the daemon outside.

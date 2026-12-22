@@ -35,9 +35,9 @@ Agents may bind-mount their workspace directory and paths inside it, and no othe
 proxy rewrites each Docker workspace mount to a mount of the agent's Docker workspace volume, a
 `local` volume bound to the workspace directory, with the source as its subpath.
 
-The plugin records the workspace directory's real path and directory identity at launch, outside the
-sandbox. The proxy compares them before every request that makes the daemon open the volume, and
-refuses the request when they differ.
+The plugin records the workspace directory's real path and directory identity when Paseo opens the
+agent, outside the sandbox. The proxy compares them before every request that makes the daemon open
+the volume, and refuses the request when they differ.
 
 A Docker workspace mount never gives a container more access than nono gives the agent when the
 mount is created. Docker workspace mounts are unavailable when nono does not grant the workspace directory read-write, when a
@@ -49,11 +49,11 @@ Rejected alternatives:
   the check.
 - **Copy the files into a volume.** Container writes would not reach the workspace.
 - **Hold the volume open with a plugin container.** Docker does not open the path again while a
-  container uses the volume. Started at launch, such a container costs one idle container per agent,
-  delays the launch, and is lost when Docker restarts. Started briefly for each mount, it must be
-  combined with a check that Docker opened the right directory. Either form addresses the timed swap
-  described below, but its cost and complexity are out of proportion to an attack that needs a
-  hostile agent and precise timing.
+  container uses the volume. Started when the agent opens, such a container costs one idle
+  container per agent, delays the launch, and is lost when Docker restarts. Started briefly for each
+  mount, it must be combined with a check that Docker opened the right directory. Either form
+  addresses the timed swap described below, but its cost and complexity are out of proportion to an
+  attack that needs a hostile agent and precise timing.
 - **Prove the opened directory with a temporary file.** An agent that can read the swapped-in
   directory can copy the file and defeat the check.
 - **Compare directory identity inside a container.** Docker Desktop shows containers different inode
@@ -81,11 +81,11 @@ Rejected alternatives:
   rights. Nothing that exists can be read, changed, or removed this way, and Docker still refuses to
   mount the location. Denying `ln` to the agent would not prevent it, because many tools create
   symlinks.
-- **Accepted risk, existing containers:** when a later launch finds Docker workspace mounts
-  unavailable, for example because the profile now denies a path inside the workspace, containers
-  created earlier keep their mounts, also when inherited through `VolumesFrom`, and can still be
-  started. Only the workspace directory identity check applies to them; new host bind mounts are
-  refused.
+- **Accepted risk, existing containers:** when the agent is opened again and may no longer use
+  Docker workspace mounts, for example because the profile now denies a path inside the workspace,
+  containers created earlier keep their mounts, also when inherited through `VolumesFrom`, and can
+  still be started. Only the workspace directory identity check applies to them; new host bind
+  mounts are refused.
 - On Linux, a container running as root can create root-owned and setuid files in the workspace, as
   with any Docker bind mount. Device files are prevented by dropping the `MKNOD` capability.
 - Docker workspace mounts need Docker API 1.45 (Docker 26) for volume subpaths. Older daemons keep

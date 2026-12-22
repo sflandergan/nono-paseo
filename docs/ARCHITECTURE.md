@@ -16,9 +16,10 @@ context](contexts/runtime-security/CONTEXT.md).
   OpenCode runtime directory, git access for linked worktrees (git common directory read-write),
   and read-only access to the GitHub CLI configuration directory; checking prerequisites;
   pulling the missing official pack once; running the
-  per-agent Docker daemon proxy and its Docker request policy; creating, starting, idling, and
-  removing each agent's Docker builder, writing its buildx builder definition, and preparing its
-  Docker client configuration directory.
+  per-agent Docker daemon proxy and its Docker request policy; determining and serving each
+  agent's Docker workspace mounts; creating, starting, idling, and removing each agent's Docker
+  builder, writing its buildx builder definition, and preparing its Docker client configuration
+  directory.
 
 ## Hook boundary
 
@@ -47,6 +48,16 @@ the raw daemon socket, so the proxy is the only path to Docker. On Linux, nono d
 pathname unix-socket connects by default, so a sandbox whose user can reach the daemon socket can
 bypass the proxy; that gap predates Docker access and is out of scope (see
 [ADR 0003](adr/0003-docker-access-through-filtering-proxy.md)).
+
+The Docker daemon opens mount sources itself, so nono does not limit what a host bind mount
+exposes. The only host bind mounts allowed are Docker workspace mounts, served as subpaths of a
+per-agent volume bound to the workspace directory, so the daemon refuses a symlink that leaves it.
+Each time Paseo opens an agent, nono's answers about that directory decide whether the agent may
+use them, and the workspace directory identity is checked before requests that open the volume.
+Accepted risks: a precisely timed swap of the workspace directory, a swap left in place when Docker
+restarts a container itself, empty directories created outside the workspace by a swap timed
+against the creation of a missing source, and mounts kept by containers created before the agent
+lost the permission (see [ADR 0008](adr/0008-docker-workspace-mounts-through-volume-subpaths.md)).
 
 The Docker builder is a plugin-created container with `seccomp=unconfined` and
 `apparmor=unconfined`; a build step that escapes BuildKit lands in that unprivileged container,
