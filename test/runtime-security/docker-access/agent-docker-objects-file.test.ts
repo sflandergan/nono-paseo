@@ -3,6 +3,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { parseAbsolutePath } from "../../../src/runtime-security/absolute-path.ts";
 import { agentIdFrom, type AgentId } from "../../../src/runtime-security/agent-id.ts";
 import {
   agentDockerObjectsFiles,
@@ -15,6 +16,7 @@ import {
   type ContainerId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+import { dockerWorkspaceVolumeName } from "../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
 import {
   parseVolumeName,
   type VolumeName,
@@ -316,6 +318,54 @@ test("a Docker objects file written before Docker builders existed loads with no
     const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
     assert.equal(objects.dockerBuilder(), null);
     assert.deepEqual(objects.containers(), [CONTAINER_ID]);
+    assert.deepEqual(fixture.warnings, []);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("the workspace directory identity and Docker workspace volume survive a plugin restart", async (t) => {
+  const home = await mkdtemp(join(tmpdir(), "nono-paseo-records-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const paseoHome = await resolveDirectoryPath(home, "Paseo home directory");
+  const agentId = agentIdFrom("agent-1");
+  const workspaceDirectory = parseAbsolutePath("/work/agent")!;
+  const identity = { realPath: workspaceDirectory, device: "1", inode: "2" };
+  const volume = { name: dockerWorkspaceVolumeName(agentId), workspaceDirectory };
+  const before = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
+    agentId,
+  );
+  await before.recordWorkspaceDirectory(identity, { allowed: true, workspaceDirectory });
+  await before.recordDockerWorkspaceVolume(volume);
+
+  const after = await agentDockerObjectsFiles(paseoHome, { warn: () => undefined }).getOrCreate(
+    agentId,
+  );
+  assert.deepEqual(after.workspaceDirectoryIdentity(), identity);
+  assert.deepEqual(after.dockerWorkspaceVolume(), volume);
+  assert.equal(after.mountPermission().allowed, false);
+});
+
+test("a Docker objects file saved without workspace records loads with no identity and no Docker workspace volume", async () => {
+  const fixture = await createFileFixture();
+  try {
+    await mkdir(fixture.directory, { recursive: true });
+    const stored = {
+      agentId: "agent-1",
+      containers: [CONTAINER_ID],
+      networks: [],
+      volumes: [],
+      anonymousVolumeCount: 0,
+    };
+    await writeFile(
+      join(fixture.directory, `${AGENT_PATH_KEY}.json`),
+      JSON.stringify(stored),
+      "utf8",
+    );
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
+    assert.deepEqual(objects.containers(), [CONTAINER_ID]);
+    assert.equal(objects.workspaceDirectoryIdentity(), null);
+    assert.equal(objects.dockerWorkspaceVolume(), null);
     assert.deepEqual(fixture.warnings, []);
   } finally {
     await fixture.cleanup();

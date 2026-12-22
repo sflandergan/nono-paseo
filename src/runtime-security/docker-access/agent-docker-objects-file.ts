@@ -10,6 +10,8 @@ import {
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
+import { parseDockerWorkspaceVolume } from "./docker-workspace-mounts/docker-workspace-volume.ts";
+import { parseWorkspaceDirectoryIdentity } from "./docker-workspace-mounts/workspace-directory-identity.ts";
 import { describeError } from "../error-description.ts";
 import { parseVolumeName } from "./volume-name.ts";
 
@@ -185,7 +187,18 @@ function parseState(text: string): AgentDockerObjectsState | null {
   const anonymousVolumeCount =
     typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : 0;
   const dockerBuilder = parseContainerId(candidate["dockerBuilder"]);
-  return { agentId, containers, networks, volumes, anonymousVolumeCount, dockerBuilder };
+  return {
+    agentId,
+    containers,
+    networks,
+    volumes,
+    anonymousVolumeCount,
+    dockerBuilder,
+    workspaceDirectoryIdentity: parseWorkspaceDirectoryIdentity(
+      candidate["workspaceDirectoryIdentity"],
+    ),
+    dockerWorkspaceVolume: parseDockerWorkspaceVolume(candidate["dockerWorkspaceVolume"]),
+  };
 }
 
 function parseAgentId(value: unknown): AgentId | null {
@@ -211,6 +224,8 @@ function emptyState(agentId: AgentId): AgentDockerObjectsState {
     volumes: [],
     anonymousVolumeCount: 0,
     dockerBuilder: null,
+    workspaceDirectoryIdentity: null,
+    dockerWorkspaceVolume: null,
   };
 }
 

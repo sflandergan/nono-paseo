@@ -53,6 +53,8 @@ function emptyObjects(agent = AGENT_ID): AgentDockerObjects {
       volumes: [],
       anonymousVolumeCount: 0,
       dockerBuilder: null,
+      workspaceDirectoryIdentity: null,
+      dockerWorkspaceVolume: null,
     },
     async () => {},
   );
