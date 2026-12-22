@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
+import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
 import { setTrustedContainerUser, stopModelServerQuietly } from "./commands.ts";
+import { hostDocker } from "./host-docker.ts";
 import {
   DAEMON_CONFIG,
   DAEMON_PORT,
@@ -12,6 +15,9 @@ import {
   PASEO_HOME_VARIABLE,
   USER_HOME,
 } from "./paseo-daemon.ts";
+
+// Starts and stops the disposable integration container, sharing the Docker socket and a
+// workspace directory with it.
 
 export const INTEGRATION_DIR = fileURLToPath(new URL("..", import.meta.url));
 export const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -29,6 +35,8 @@ export const DOCKER_BUILDER_IDLE_MS = 5_000;
 export interface ContainerHandle {
   readonly container: StartedTestContainer;
   readonly logs: string[];
+  /** A directory at the same path on the Docker host and in the Paseo container. */
+  readonly mountsDirectory: string;
 }
 
 /** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
@@ -77,7 +85,14 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   const socketPath = hostDockerSocket();
   const socketGroup = await dockerSocketGroup(socketPath);
   setTrustedContainerUser(`paseo:${socketGroup}`);
-  const container = await configureContainer(image, logs, socketPath, socketGroup).start();
+  const mountsDirectory = await createSharedDirectory();
+  const container = await configureContainer(
+    image,
+    logs,
+    socketPath,
+    socketGroup,
+    mountsDirectory,
+  ).start();
   const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], {
     user: `paseo:${socketGroup}`,
   });
@@ -89,8 +104,9 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   t.after(async () => {
     await stopModelServerQuietly(container);
     await container.stop();
+    await removeSharedDirectory(mountsDirectory);
   });
-  return { container, logs };
+  return { container, logs, mountsDirectory };
 }
 
 function configureContainer(
@@ -98,6 +114,7 @@ function configureContainer(
   logs: string[],
   socketPath: string,
   socketGroup: string,
+  mountsDirectory: string,
 ): GenericContainer {
   return image
     .withUser(`paseo:${socketGroup}`)
@@ -122,7 +139,10 @@ function configureContainer(
     .withWaitStrategy(
       Wait.forHttp("/api/health", DAEMON_PORT).forStatusCode(200).withStartupTimeout(180_000),
     )
-    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
+    .withBindMounts([
+      { source: socketPath, target: "/var/run/docker.sock", mode: "rw" },
+      { source: mountsDirectory, target: mountsDirectory, mode: "rw" },
+    ])
     .withDroppedCapabilities("ALL")
     .withSecurityOpt("no-new-privileges")
     .withCopyFilesToContainer(fixtureCopies())
@@ -132,6 +152,32 @@ function configureContainer(
         if (logs.length > 2000) logs.shift();
       });
     });
+}
+
+async function createSharedDirectory(): Promise<string> {
+  const parent = join(tmpdir(), "nono-paseo");
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const directory = await realpath(await mkdtemp(join(parent, "mounts-")));
+  // The container's fixture user has another uid than the user running the suite.
+  await chmod(directory, 0o777);
+  return directory;
+}
+
+/** Containers write root-owned files, so a container empties the directory before its removal. */
+async function removeSharedDirectory(directory: string): Promise<void> {
+  await hostDocker([
+    "run",
+    "--rm",
+    "-v",
+    `${directory}:/shared`,
+    "alpine:3.20",
+    "find",
+    "/shared",
+    "-mindepth",
+    "1",
+    "-delete",
+  ]).catch(() => undefined);
+  await rm(directory, { recursive: true, force: true });
 }
 
 function materializeHomeCommand(): string {
