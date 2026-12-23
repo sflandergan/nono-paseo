@@ -1,4 +1,4 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** Absolute, normalised host paths and containment between them. */
 
@@ -10,6 +10,11 @@ export type AbsolutePath = string & { readonly [absolutePathBrand]: "AbsolutePat
 /** Normalises an absolute path; `null` for anything else. */
 export function parseAbsolutePath(path: unknown): AbsolutePath | null {
   return typeof path === "string" && isAbsolute(path) ? (resolve(path) as AbsolutePath) : null;
+}
+
+/** Names a path below an absolute one; it need not exist. */
+export function joinAbsolutePath(base: AbsolutePath, ...segments: string[]): AbsolutePath {
+  return resolve(join(base, ...segments)) as AbsolutePath;
 }
 
 /** Reports whether `candidate` is `scope` itself or lies beneath it; neither has to exist. */
