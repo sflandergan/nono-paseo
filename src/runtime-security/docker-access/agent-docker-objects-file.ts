@@ -11,7 +11,7 @@ import {
   type AgentDockerObjectsState,
 } from "./agent-docker-objects.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import { parseSavedAgentDockerObjects } from "./saved-agent-docker-objects.ts";
 import { describeError } from "../error-description.ts";
 
@@ -43,7 +43,7 @@ export interface AgentDockerObjectsFiles {
  */
 export function agentDockerObjectsFiles(
   paseoHome: DirectoryPath,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): AgentDockerObjectsFiles {
   const directory = joinAbsolutePath(paseoHome, "nono-paseo", "docker", "agents");
   const cachedAgentDockerObjects = new Map<AgentId, Promise<AgentDockerObjects>>();
@@ -78,7 +78,7 @@ export function agentDockerObjectsFiles(
 async function readState(
   path: string,
   agentId: AgentId,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): Promise<AgentDockerObjectsState> {
   let text: string;
   try {
@@ -95,10 +95,7 @@ async function readState(
   return state;
 }
 
-async function listAgentIds(
-  directory: string,
-  logger: DockerAccessLogger,
-): Promise<readonly AgentId[]> {
+async function listAgentIds(directory: string, logger: PluginLogger): Promise<readonly AgentId[]> {
   let entries: string[];
   try {
     entries = await readdir(directory);
@@ -137,7 +134,7 @@ async function listAgentIds(
  */
 function saveQueue(
   path: AbsolutePath,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): (state: AgentDockerObjectsState) => Promise<void> {
   let tail: Promise<void> = Promise.resolve();
   return (state) => {

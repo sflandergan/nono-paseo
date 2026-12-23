@@ -4,7 +4,7 @@ import { describeError } from "../error-description.ts";
 import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import type { AgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 
 /**
  * The plugin-start clean-up that removes archived and missing agents' Docker objects and starts the
@@ -25,7 +25,7 @@ export interface ArchivedAgentCleanUp {
 /** What the plugin-start clean-up needs from the plugin process. */
 export interface ArchivedAgentCleanUpDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** Returns the shared files that keep agents' Docker objects. */
   readonly loadAgentDockerObjectsFiles: () => Promise<AgentDockerObjectsFiles>;
   /** Removes an archived agent's Docker objects from the daemon. */
@@ -84,7 +84,7 @@ async function cleanUpArchivedAgents(
 async function isArchivedOrMissing(
   agentId: AgentId,
   context: PluginHookContext,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): Promise<boolean> {
   try {
     const result = await context.paseo.agents.ref(agentId).refresh();

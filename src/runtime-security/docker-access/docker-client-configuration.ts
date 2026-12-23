@@ -5,7 +5,7 @@ import { describeError } from "../error-description.ts";
 import { resolveDirectoryPath, type DirectoryPath } from "../profile-application/directory-path.ts";
 import type { FilePath } from "../profile-application/file-path.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import type { DockerDaemonSocket } from "./docker-daemon-socket.ts";
 import {
   discoverDockerCliPlugins,
@@ -33,7 +33,7 @@ export interface DockerClientConfigurationDirectory {
 /** What setting up an agent's Docker client configuration directory needs from the plugin process. */
 interface DockerClientConfigurationDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /**
    * The environment host `docker` runs in; `PATH` locates it. It stays the host's own
    * environment: preparation never adds a per-agent `DOCKER_CONFIG`.
@@ -151,7 +151,7 @@ async function linkDockerCliPlugins(
 }
 
 function warnDockerCliPluginNotLinked(
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
   agentId: AgentId,
   name: DockerCliPluginName,
   cause: string,

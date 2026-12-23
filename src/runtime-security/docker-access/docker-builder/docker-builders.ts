@@ -1,7 +1,7 @@
 import type { AgentId } from "../../agent-id.ts";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import type { PluginLogger } from "../../plugin-logger.ts";
 import { createDockerDaemonClient, type DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { DockerDaemonSocket } from "../docker-daemon-socket.ts";
 import type { ContainerId } from "../docker-object-id.ts";
@@ -69,7 +69,7 @@ export interface DockerBuilders {
 
 /** What the Docker builders need from the plugin process. */
 export interface DockerBuildersDependencies {
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** The host's Docker daemon socket check. */
   readonly daemonSocket: DockerDaemonSocket;
   /** How long a Docker builder may have no exec connection before it is stopped. */

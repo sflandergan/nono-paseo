@@ -6,7 +6,7 @@ import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import { removeBuildxDirectory } from "./docker-builder/buildx-builder-definition.ts";
 import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
 import { removeDockerClientConfigurationDirectory } from "./docker-client-configuration.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import { createDockerDaemonClient, type DockerDaemonClient } from "./docker-daemon-client.ts";
 import type { DockerDaemonSocket } from "./docker-daemon-socket.ts";
 import type { ContainerId, NetworkId } from "./docker-object-id.ts";
@@ -35,7 +35,7 @@ export interface AgentDockerObjectsRemoval {
 /** What removing an agent's Docker objects needs from the plugin process. */
 export interface AgentDockerObjectsRemovalDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** The host's Docker daemon socket check. */
   readonly daemonSocket: DockerDaemonSocket;
   /** Returns the shared files that keep agents' Docker objects. */
@@ -111,7 +111,7 @@ async function removeEach<Id>(
   daemon: DockerDaemonClient,
   ids: readonly Id[],
   pathOf: (id: Id) => string,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
   remove: (id: Id) => Promise<void>,
 ): Promise<void> {
   for (const id of ids) {
@@ -123,7 +123,7 @@ async function removeEach<Id>(
 async function removeDockerWorkspaceVolume(
   daemon: DockerDaemonClient,
   objects: AgentDockerObjects,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): Promise<void> {
   const volume = objects.dockerWorkspaceVolume();
   if (volume === null) return;
@@ -152,7 +152,7 @@ function volumePath(name: VolumeName): string {
 async function removeFromDaemon(
   daemon: DockerDaemonClient,
   path: string,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): Promise<boolean> {
   const result = await daemon.requestJson("DELETE", path);
   if (result.reachable && (result.status < 300 || result.status === 404)) return true;

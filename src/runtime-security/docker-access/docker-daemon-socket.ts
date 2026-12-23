@@ -1,4 +1,4 @@
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import { resolveDockerEndpoint } from "./docker-endpoint.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
@@ -20,7 +20,7 @@ export interface DockerDaemonSocket {
  */
 export function createDockerDaemonSocket(
   env: NodeJS.ProcessEnv,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): DockerDaemonSocket {
   let reportedUnavailable = false;
   return {

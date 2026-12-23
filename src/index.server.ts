@@ -3,7 +3,7 @@ import { agentIdFrom } from "./runtime-security/agent-id.ts";
 import { hookDeadlineFrom } from "./runtime-security/hook-budget.ts";
 import { isSupportedProvider } from "./runtime-security/supported-provider.ts";
 import { createDockerAccess } from "./runtime-security/docker-access/docker-access.ts";
-import type { DockerAccessLogger } from "./runtime-security/docker-access/docker-access-logger.ts";
+import type { PluginLogger } from "./runtime-security/plugin-logger.ts";
 import { applyProfile } from "./runtime-security/profile-application/apply-profile.ts";
 import { resolveProfileScope } from "./runtime-security/profile-application/profile-scope.ts";
 
@@ -19,7 +19,7 @@ import { resolveProfileScope } from "./runtime-security/profile-application/prof
  * listener, and waits for the plugin-start clean-up; agent Docker objects are kept.
  */
 const contribution: PluginServerContribution = (server) => {
-  const consoleLogger: DockerAccessLogger = {
+  const consoleLogger: PluginLogger = {
     warn: (message) => console.warn(message),
   };
   const dockerAccess = createDockerAccess({ logger: consoleLogger });

@@ -7,6 +7,7 @@ import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
 import { type FilePath, resolveFilePath } from "./file-path.ts";
 import type { GitDirectories } from "./git-directory.ts";
 import { runNono, type NonoOutput } from "./nono-command.ts";
+import { OPENCODE_PACK } from "./opencode-profile.ts";
 
 /**
  * Builds the nono launch command for an OpenCode agent: locates nono, ensures its official
@@ -68,7 +69,6 @@ export interface BuildNonoLaunchCommandOptions {
   readonly deadline?: number;
 }
 
-export const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PACK_PULL_TIMEOUT_MS = 20_000;

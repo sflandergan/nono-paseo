@@ -1,6 +1,6 @@
 import type { AgentId } from "../../agent-id.ts";
 import { describeError } from "../../error-description.ts";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import type { PluginLogger } from "../../plugin-logger.ts";
 
 /**
  * Stops an agent's Docker builder after it has had no open exec connection for the idle time.
@@ -27,7 +27,7 @@ export interface DockerBuilderIdleWatchdogOptions {
   readonly idleMs: number;
   /** Stops the agent's Docker builder; a rejection is reported and the stop is tried again. */
   readonly stopDockerBuilder: (agentId: AgentId) => Promise<void>;
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
 }
 
 export const DEFAULT_DOCKER_BUILDER_IDLE_MS = 15 * 60_000;

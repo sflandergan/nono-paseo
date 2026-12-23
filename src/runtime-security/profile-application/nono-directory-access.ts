@@ -4,7 +4,7 @@ import { isJsonObject } from "../json-object.ts";
 import type { DirectoryPath } from "./directory-path.ts";
 import { resolveFilePath } from "./file-path.ts";
 import { runNono } from "./nono-command.ts";
-import { OPENCODE_PACK } from "./nono.ts";
+import { OPENCODE_PACK } from "./opencode-profile.ts";
 
 /** Asks nono what a sandboxed agent may do in a directory and which paths its profile denies. */
 
