@@ -8,7 +8,6 @@
 - Modify: `docs/ARCHITECTURE.md`
 - Modify: `docs/features/profile-application.md`
 - Modify: `docs/features/index.md`
-- Modify: `docs/TESTING.md`
 - Modify: `README.md`
 - Test: `test/integration/profile-application.test.ts` through `pnpm test:integration`
 
@@ -16,7 +15,7 @@
 
 **Interfaces:**
 - Consumes: production `prepareOpenCodeProfile`, profile-aware launch construction, and same-profile mount checks; existing `containerPathExists(container, path): Promise<boolean>` and `PASEO_HOME` integration helpers.
-- Produces: a Linux integration assertion that `${PASEO_HOME}/nono-paseo/profiles/opencode-playwright.json` does not exist, current architecture/feature/testing documentation, and PR evidence for macOS browser launches and Docker workspace mounts. No production API changes.
+- Produces: a Linux integration assertion that `${PASEO_HOME}/nono-paseo/profiles/opencode-playwright.json` does not exist, current architecture/feature documentation, and PR evidence for macOS browser launches and Docker workspace mounts. No production API changes.
 
 ## Constraints
 
@@ -209,9 +208,9 @@ On macOS:
 - WebKit and other browsers are not covered.
 ```
 
-- [ ] **Step 4: Document the manual macOS acceptance procedure**
+- [ ] **Step 4: Read the manual macOS acceptance procedure**
 
-Append this complete section to `docs/TESTING.md`:
+Step 6 runs this procedure. This file holds its only copy:
 
 ````markdown
 ## Manual macOS Playwright acceptance
@@ -320,7 +319,7 @@ do not call the gate passed or substitute a narrower run.
 
 - [ ] **Step 6: Perform the real-agent macOS acceptance and capture PR evidence**
 
-Follow `docs/TESTING.md` → `Manual macOS Playwright acceptance` exactly as inserted in Step 4. Confirm
+Follow the `Manual macOS Playwright acceptance` procedure in Step 4 exactly. Confirm
 that both Playwright runs report `1 passed` and that the Docker workspace mount prints the fixture's
 `package.json`. Record the actual versions and outputs in the existing PR for this branch.
 
@@ -332,10 +331,10 @@ record the cause, and return to the user rather than widening permissions.
 
 ```bash
 git diff --check
-git add test/integration/scenarios/nono-server.ts test/integration/profile-application.test.ts docs/ARCHITECTURE.md docs/features/profile-application.md docs/features/index.md docs/TESTING.md README.md
+git add test/integration/scenarios/nono-server.ts test/integration/profile-application.test.ts docs/ARCHITECTURE.md docs/features/profile-application.md docs/features/index.md README.md
 git diff --cached --check
 git commit -m "test: cover Linux profile selection and document macOS acceptance (#48)"
 ```
 
-Expected: only the seven owned files are committed, all feature-map links resolve, no UI artifacts
+Expected: only the six owned files are committed, all feature-map links resolve, no UI artifacts
 were introduced, and the PR contains both the automated gate results and real-agent macOS evidence.

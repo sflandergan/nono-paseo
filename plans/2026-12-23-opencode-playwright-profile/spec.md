@@ -165,10 +165,10 @@ Manual acceptance on a Mac, recorded in the PR, using a real sandboxed OpenCode 
 
 ## Documentation
 
-With the implementation, update `docs/ARCHITECTURE.md`, `docs/features/profile-application.md`,
-`docs/features/index.md`, and `docs/TESTING.md` (the manual macOS check). The feature map states the
-two project-side requirements: Chromium runs with `--no-sandbox`, which Playwright passes by default,
-and the full Chrome for Testing build needs `--disable-gpu`.
+With the implementation, update `docs/ARCHITECTURE.md`, `docs/features/profile-application.md`, and
+`docs/features/index.md`. The feature map states the two project-side requirements: Chromium runs
+with `--no-sandbox`, which Playwright passes by default, and the full Chrome for Testing build needs
+`--disable-gpu`.
 
 ## Rollout
 
