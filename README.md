@@ -220,8 +220,10 @@ timed against the creation of a missing source can leave empty directories outsi
 and containers created earlier keep their mounts when the agent is opened again and may no longer
 use them.
 
-To make the two swap-based risks harder, you can require approval for `ln`, or deny it, in your
-OpenCode configuration:
+Docker already refuses a symlink inside the workspace that leads out of it. The remaining risk is an
+agent replacing the workspace directory, or a parent of a missing source, with a symlink. To make
+that harder, have OpenCode ask before running `ln`. Put this rule after broader shell rules, because
+the last match wins:
 
     { "permissions": [{ "action": "shell", "resource": "ln *", "effect": "ask" }] }
 

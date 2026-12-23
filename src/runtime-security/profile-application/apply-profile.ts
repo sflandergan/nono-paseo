@@ -27,7 +27,11 @@ export interface ApplyProfileOptions {
   readonly docker: AgentLaunchDockerAccess | null;
   /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
   readonly deadline: number;
-  /** The already resolved profile scope; resolved from the request when omitted. */
+  /**
+   * The directory the profile is applied to: the workspace directory, or the requested directory
+   * for an agent without a workspace. The agent may start in a subdirectory of it. Resolved from
+   * the request when omitted.
+   */
   readonly scope?: DirectoryPath;
 }
 
