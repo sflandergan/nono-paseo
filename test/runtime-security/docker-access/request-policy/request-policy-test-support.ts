@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { agentIdFrom, type AgentId } from "../../../../src/runtime-security/agent-id.ts";
 import type { AgentDockerObjectsSnapshot } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
-import type { DockerWorkspaceVolume } from "../../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
 import type { MountPermission } from "../../../../src/runtime-security/docker-access/docker-workspace-mounts/mount-permission.ts";
 import {
   parseDockerApiVersion,
@@ -98,7 +97,6 @@ export interface SnapshotOptions {
   readonly networks?: readonly NetworkId[];
   readonly volumes?: readonly VolumeName[];
   readonly mountPermission?: MountPermission;
-  readonly dockerWorkspaceVolume?: DockerWorkspaceVolume | null;
 }
 
 /** The agent's objects: one container, the "agent-net" network, and the "agent-data" volume. */
@@ -109,7 +107,6 @@ export function snapshot(options: SnapshotOptions = {}): AgentDockerObjectsSnaps
     networks: new Set(options.networks ?? [AGENT_NETWORK_ID]),
     volumes: new Set(options.volumes ?? [AGENT_VOLUME_NAME]),
     mountPermission: options.mountPermission ?? { allowed: false, reason: "not granted" },
-    dockerWorkspaceVolume: options.dockerWorkspaceVolume ?? null,
   };
 }
 

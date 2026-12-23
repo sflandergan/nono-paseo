@@ -29,8 +29,6 @@ export interface AgentDockerObjectsSnapshot {
   readonly networks: ReadonlySet<NetworkId>;
   readonly volumes: ReadonlySet<VolumeName>;
   readonly mountPermission: MountPermission;
-  /** Kept apart from `volumes`, so the agent cannot reach it by name. */
-  readonly dockerWorkspaceVolume: DockerWorkspaceVolume | null;
 }
 
 /** The saved contents of the file that keeps one agent's Docker objects. */
@@ -77,6 +75,7 @@ export interface AgentDockerObjects {
    */
   recordDockerBuilder(id: ContainerId): Promise<void>;
   workspaceDirectoryIdentity(): WorkspaceDirectoryIdentity | null;
+  /** Kept apart from `volumes()`, so the agent cannot reach it by name. */
   dockerWorkspaceVolume(): DockerWorkspaceVolume | null;
   mountPermission(): MountPermission;
   /** Refuses Docker workspace mounts until the permission is checked again; nothing is saved. */
@@ -207,7 +206,6 @@ function snapshotObjects(objects: MutableObjects): AgentDockerObjectsSnapshot {
     networks: new Set(objects.networks),
     volumes: new Set(objects.volumes),
     mountPermission: objects.mountPermission,
-    dockerWorkspaceVolume: objects.dockerWorkspaceVolume,
   };
 }
 

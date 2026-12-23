@@ -15,8 +15,8 @@ export async function findDeniedPathInWorkspace(
   deniedPaths: readonly string[],
   workspaceDirectory: AbsolutePath,
 ): Promise<string | null> {
-  for (const denied of deniedPaths) {
-    if (await reachesInto(denied, workspaceDirectory)) return denied;
+  for (const deniedPath of deniedPaths) {
+    if (await reachesInto(deniedPath, workspaceDirectory)) return deniedPath;
   }
   return null;
 }
@@ -27,10 +27,10 @@ export async function findDeniedPathInWorkspace(
  * when it lies inside the workspace directory or is one of its parents. A relative entry cannot be
  * judged and counts as reaching in.
  */
-async function reachesInto(denied: string, workspaceDirectory: AbsolutePath): Promise<boolean> {
-  const wildcard = denied.search(FIRST_WILDCARD);
+async function reachesInto(deniedPath: string, workspaceDirectory: AbsolutePath): Promise<boolean> {
+  const wildcard = deniedPath.search(FIRST_WILDCARD);
   const judged = parseAbsolutePath(
-    wildcard === -1 ? denied : denied.slice(0, denied.lastIndexOf("/", wildcard) + 1),
+    wildcard === -1 ? deniedPath : deniedPath.slice(0, deniedPath.lastIndexOf("/", wildcard) + 1),
   );
   if (judged === null) return true;
   const forms = await writtenAndResolved(judged);

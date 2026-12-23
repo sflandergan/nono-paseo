@@ -27,12 +27,12 @@ const NONO_QUERY_TIMEOUT_MS = 10_000;
 
 /** Rejects when either answer cannot be obtained or understood. */
 export async function readNonoDirectoryAccess(
-  nonoCommand: PluginLaunchWrap,
+  launchWrap: PluginLaunchWrap,
   directory: DirectoryPath,
   options: NonoQueryOptions,
 ): Promise<NonoDirectoryAccess> {
-  const grants = grantArguments(nonoCommand);
-  const executable = await resolveFilePath(nonoCommand[0], "nono executable");
+  const grants = grantArguments(launchWrap);
+  const executable = await resolveFilePath(launchWrap[0], "nono executable");
   const run = (args: readonly string[]) =>
     runNono(executable, args, {
       signal: options.signal,
@@ -50,11 +50,11 @@ export async function readNonoDirectoryAccess(
 }
 
 /** The profile and grant arguments of a `nono run --silent ... --` command. */
-function grantArguments(nonoCommand: PluginLaunchWrap): readonly string[] {
-  if (nonoCommand[1] !== "run" || nonoCommand[2] !== "--silent" || nonoCommand.at(-1) !== "--") {
+function grantArguments(launchWrap: PluginLaunchWrap): readonly string[] {
+  if (launchWrap[1] !== "run" || launchWrap[2] !== "--silent" || launchWrap.at(-1) !== "--") {
     throw new Error("the agent is not started through nono run");
   }
-  return nonoCommand.slice(3, -1);
+  return launchWrap.slice(3, -1);
 }
 
 /** An answer that names no known level is not understood, so it cannot pass as granted. */

@@ -8,6 +8,7 @@ import {
   agentDockerObjectsFiles,
   type AgentDockerObjectsFiles,
 } from "./agent-docker-objects-file.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
@@ -65,7 +66,7 @@ export interface DockerAccess {
   prepareMounts(
     agentId: AgentId,
     workspaceDirectory: DirectoryPath,
-    nonoCommand: PluginLaunchWrap,
+    launchWrap: PluginLaunchWrap,
     options: NonoQueryOptions,
   ): Promise<void>;
   /**
@@ -124,25 +125,22 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     removal,
     dockerBuilders,
   });
-  async function saveAgentFile(agentId: AgentId): Promise<void> {
+  async function agentDockerObjectsOf(agentId: AgentId): Promise<AgentDockerObjects> {
     const files = await loadAgentDockerObjectsFiles();
-    const objects = await files.getOrCreate(agentId);
-    objects.resetMountPermission();
-    await objects.saveState();
+    return files.getOrCreate(agentId);
   }
 
   async function prepareMounts(
     agentId: AgentId,
     workspaceDirectory: DirectoryPath,
-    nonoCommand: PluginLaunchWrap,
+    launchWrap: PluginLaunchWrap,
     options: NonoQueryOptions,
   ): Promise<void> {
     try {
-      const files = await loadAgentDockerObjectsFiles();
-      const objects = await files.getOrCreate(agentId);
+      const objects = await agentDockerObjectsOf(agentId);
       const { identity, permission } = await checkMountPermission(
         workspaceDirectory,
-        nonoCommand,
+        launchWrap,
         options,
       );
       await objects.recordWorkspaceDirectory(identity, permission);
@@ -162,7 +160,9 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
-      await saveAgentFile(agentId);
+      const objects = await agentDockerObjectsOf(agentId);
+      objects.resetMountPermission();
+      await objects.saveState();
       const [buildx, dockerClientConfigurationDirectory] = await Promise.all([
         setupBuildxBuilderDefinition(agentId, {
           logger: deps.logger,

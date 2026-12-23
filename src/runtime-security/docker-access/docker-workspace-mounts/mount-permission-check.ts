@@ -17,7 +17,7 @@ import {
 /** Never rejects: whatever cannot be determined becomes the reason mounts are refused. */
 export async function checkMountPermission(
   workspaceDirectory: DirectoryPath,
-  nonoCommand: PluginLaunchWrap,
+  launchWrap: PluginLaunchWrap,
   options: NonoQueryOptions,
 ): Promise<{
   readonly identity: WorkspaceDirectoryIdentity | null;
@@ -27,7 +27,7 @@ export async function checkMountPermission(
   const reason =
     identity === null
       ? `the workspace directory "${workspaceDirectory}" could not be identified`
-      : await refusalReason(workspaceDirectory, nonoCommand, options);
+      : await refusalReason(workspaceDirectory, launchWrap, options);
   return {
     identity,
     permission:
@@ -37,12 +37,12 @@ export async function checkMountPermission(
 
 async function refusalReason(
   workspaceDirectory: DirectoryPath,
-  nonoCommand: PluginLaunchWrap,
+  launchWrap: PluginLaunchWrap,
   options: NonoQueryOptions,
 ): Promise<string | null> {
   try {
     const { access, deniedPaths } = await readNonoDirectoryAccess(
-      nonoCommand,
+      launchWrap,
       workspaceDirectory,
       options,
     );

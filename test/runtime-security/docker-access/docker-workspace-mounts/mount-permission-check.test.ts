@@ -32,7 +32,7 @@ async function createFixture(t: TestContext) {
   const workspace = await resolveDirectoryPath(join(root, "workspace"), "workspace directory");
   const nono = join(root, "nono");
   await writeFile(nono, FAKE_NONO, { mode: 0o755 });
-  const nonoCommand: PluginLaunchWrap = [
+  const launchWrap: PluginLaunchWrap = [
     nono,
     "run",
     "--silent",
@@ -58,8 +58,7 @@ async function createFixture(t: TestContext) {
     );
   };
   await answer();
-  const check = () =>
-    checkMountPermission(workspace, nonoCommand, { deadline: hookDeadlineFrom() });
+  const check = () => checkMountPermission(workspace, launchWrap, { deadline: hookDeadlineFrom() });
   return { root, workspace, answer, check };
 }
 

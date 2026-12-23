@@ -49,7 +49,7 @@ import {
 import type { DockerDaemonProxy } from "../../../src/runtime-security/docker-access/docker-daemon-proxy/docker-daemon-proxy.ts";
 import { dockerWorkspaceVolumeName } from "../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
-import { eventually, send } from "./docker-daemon-proxy/proxy-test-support.ts";
+import { eventually, messageOf, send } from "./docker-daemon-proxy/proxy-test-support.ts";
 
 /** The Docker access lifecycle: proxy sockets, buildx definitions, Docker objects, and idle builders. */
 
@@ -161,8 +161,8 @@ async function prepareMounts(
   status = "allowed",
 ): Promise<void> {
   const workspaceDirectory = await resolveDirectoryPath(fixture.workspace, "workspace directory");
-  const nonoCommand = await installNono(fixture, status);
-  await access.prepareMounts(agentIdFrom("agent-1"), workspaceDirectory, nonoCommand, {
+  const launchWrap = await installNono(fixture, status);
+  await access.prepareMounts(agentIdFrom("agent-1"), workspaceDirectory, launchWrap, {
     deadline: hookDeadlineFrom(),
   });
 }
@@ -713,17 +713,18 @@ test("preparing an agent's mounts saves its workspace directory identity with it
   assert.equal(identity.realPath, await realpath(fixture.workspace));
 });
 
-test("an agent whose workspace directory nono does not grant opens with Docker access and the reason is reported", async (t) => {
+test("an agent whose workspace directory nono does not grant opens with Docker access and its host bind mounts are refused with the reason", async (t) => {
   const fixture = await createFixture(t);
   const access = createAccess(t, fixture);
-  assert.notEqual(await openAgent(access), null);
+  const socketPath = await openAgent(access);
+  assert.ok(socketPath !== null);
   await prepareMounts(access, fixture, "denied");
-  assert.ok(
-    fixture.warnings.some((message) =>
-      message.includes("may not use Docker workspace mounts: nono grants no access"),
-    ),
-    fixture.warnings.join("\n"),
-  );
+  const proxy = { socketPath } as DockerDaemonProxy;
+  const workspace = await realpath(fixture.workspace);
+  const body = JSON.stringify({ Image: "alpine", HostConfig: { Binds: [`${workspace}:/w`] } });
+  const reply = await send({ proxy }, "POST", "/v1.56/containers/create?name=app", body);
+  assert.equal(reply.status, 403, reply.text);
+  assert.match(messageOf(reply), /may not use Docker workspace mounts: nono grants no access/);
 });
 
 test("archiving removes the Docker workspace volume after the containers and leaves workspace files", async (t) => {
