@@ -4,7 +4,6 @@ import { isJsonObject } from "../json-object.ts";
 import type { DirectoryPath } from "./directory-path.ts";
 import { resolveFilePath } from "./file-path.ts";
 import { runNono } from "./nono-command.ts";
-import { OPENCODE_PACK } from "./opencode-profile.ts";
 
 /** Asks nono what a sandboxed agent may do in a directory and which paths its profile denies. */
 
@@ -32,6 +31,7 @@ export async function readNonoDirectoryAccess(
   options: NonoQueryOptions,
 ): Promise<NonoDirectoryAccess> {
   const grants = grantArguments(launchWrap);
+  const profile = profileArgument(grants);
   const executable = await resolveFilePath(launchWrap[0], "nono executable");
   const run = (args: readonly string[]) =>
     runNono(executable, args, {
@@ -41,7 +41,7 @@ export async function readNonoDirectoryAccess(
     });
   const [why, manifest] = await Promise.all([
     run(["why", "--json", ...grants, "--path", directory, "--op", "readwrite"]),
-    run(["profile", "show", OPENCODE_PACK, "--format", "manifest"]),
+    run(["profile", "show", profile, "--format", "manifest"]),
   ]);
   return {
     access: parseAccessLevel(why.stdout),
@@ -55,6 +55,16 @@ function grantArguments(launchWrap: PluginLaunchWrap): readonly string[] {
     throw new Error("the agent is not started through nono run");
   }
   return launchWrap.slice(3, -1);
+}
+
+/** The one profile shared by the launch's why and manifest queries. */
+function profileArgument(grants: readonly string[]): string {
+  const index = grants.indexOf("--profile");
+  const profile = index === -1 ? undefined : grants[index + 1];
+  if (profile === undefined || profile === "" || profile.startsWith("--")) {
+    throw new Error("the agent launch has no nono profile");
+  }
+  return profile;
 }
 
 /** An answer that names no known level is not understood, so it cannot pass as granted. */

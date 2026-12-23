@@ -1,11 +1,14 @@
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { isSupportedProvider } from "../supported-provider.ts";
 import type { AgentLaunchDockerAccess } from "../docker-access/agent-launch-docker-access.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
+import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { resolveGitHubCliConfigurationDirectory } from "./github-cli-configuration-directory.ts";
 import type { DirectoryPath } from "./directory-path.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
+import { prepareOpenCodeProfile } from "./prepare-opencode-profile.ts";
 import { resolveProfileScope } from "./profile-scope.ts";
 
 /**
@@ -27,6 +30,10 @@ export interface ApplyProfileOptions {
   readonly docker: AgentLaunchDockerAccess | null;
   /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
   readonly deadline: number;
+  /** Receives the single warning when macOS profile-file preparation falls back to the official pack. */
+  readonly logger: PluginLogger;
+  /** Overrides the host platform in tests. */
+  readonly platform?: NodeJS.Platform;
   /**
    * The directory the profile is applied to: the workspace directory, or the requested directory
    * for an agent without a workspace. The agent may start in a subdirectory of it. Resolved from
@@ -36,7 +43,9 @@ export interface ApplyProfileOptions {
 }
 
 /**
- * Applies nono's official OpenCode profile to an `agent.open.before` request.
+ * Applies nono's profile for the current platform to an `agent.open.before` request: the OpenCode
+ * Playwright profile on macOS and the official OpenCode profile elsewhere, falling back to the
+ * official pack after a warned profile-file preparation failure.
  *
  * Only openings of a supported provider are changed. The workspace attached to the request supplies
  * the filesystem scope, or the requested directory does when the agent has no workspace. The
@@ -68,12 +77,15 @@ export async function applyProfile(
   }
 
   const scope = options.scope ?? (await resolveProfileScope(request, context));
+  const paseoHome = await resolvePaseoHomeDirectory();
+  const profile = await prepareOpenCodeProfile(paseoHome, options.logger, options.platform);
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
   const gitHubCliConfigurationDirectory = await resolveGitHubCliConfigurationDirectory();
   const launch = await buildNonoLaunchCommand(
     {
       scope,
+      profile,
       openCodeRuntimeDirectory,
       gitDirectories,
       gitHubCliConfigurationDirectory,

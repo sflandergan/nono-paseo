@@ -19,7 +19,7 @@ if [ "$1" = "why" ]; then
   cat "$directory/why.json"
 else
   pwd -P > "$directory/manifest-directory"
-  cat "$directory/manifest.json"
+  if [ -f "$3.manifest" ]; then cat "$3.manifest"; else cat "$directory/manifest.json"; fi
 fi
 `;
 
@@ -32,12 +32,11 @@ async function createFixture(t: TestContext) {
   const workspace = await resolveDirectoryPath(join(root, "workspace"), "workspace directory");
   const nono = join(root, "nono");
   await writeFile(nono, FAKE_NONO, { mode: 0o755 });
-  const launchWrap: PluginLaunchWrap = [
+  const launchWrapFor = (profile: string | null): PluginLaunchWrap => [
     nono,
     "run",
     "--silent",
-    "--profile",
-    "nolabs-ai/opencode",
+    ...(profile === null ? [] : ["--profile", profile]),
     "--workdir",
     workspace,
     "--allow",
@@ -58,7 +57,8 @@ async function createFixture(t: TestContext) {
     );
   };
   await answer();
-  const check = () => checkMountPermission(workspace, launchWrap, { deadline: hookDeadlineFrom() });
+  const check = (profile: string | null = "nolabs-ai/opencode") =>
+    checkMountPermission(workspace, launchWrapFor(profile), { deadline: hookDeadlineFrom() });
   return { root, workspace, answer, check };
 }
 
@@ -93,6 +93,23 @@ test("nono is asked about the workspace directory with the profile and grants th
     "readwrite",
   ]);
   assert.equal((await readFile(join(root, "manifest-directory"), "utf8")).trim(), workspace);
+});
+
+test("a workspace path denied only by the profile the agent runs with refuses Docker workspace mounts", async (t) => {
+  const { root, workspace, check } = await createFixture(t);
+  const profile = join(root, "opencode-playwright.json");
+  await writeFile(
+    `${profile}.manifest`,
+    JSON.stringify({ filesystem: { deny: [{ path: `${workspace}/.env` }] } }),
+  );
+
+  assert.match(refusalReason(await check(profile)), /denies ".*\.env"/);
+});
+
+test("an agent launched without a nono profile may not use Docker workspace mounts", async (t) => {
+  const { check } = await createFixture(t);
+
+  assert.match(refusalReason(await check(null)), /the agent launch has no nono profile/);
 });
 
 test("an agent with read-only access to its workspace directory may not use Docker workspace mounts", async (t) => {

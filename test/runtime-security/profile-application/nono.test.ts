@@ -19,6 +19,8 @@ import {
 import { resolveFilePath } from "../../../src/runtime-security/profile-application/file-path.ts";
 import type { GitDirectories } from "../../../src/runtime-security/profile-application/git-directory.ts";
 import { buildNonoLaunchCommand } from "../../../src/runtime-security/profile-application/nono.ts";
+import { OPENCODE_PACK } from "../../../src/runtime-security/profile-application/opencode-profile.ts";
+import { writeOpenCodePlaywrightProfile } from "../../../src/runtime-security/profile-application/opencode-playwright-profile-file.ts";
 import { withPluginEnvironment } from "./plugin-environment.ts";
 
 /** The nono executable lookup, profile check, and automatic official pack pull before a launch. */
@@ -129,6 +131,7 @@ function launchWithGitDirectories(
   return withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
     buildNonoLaunchCommand({
       scope,
+      profile: OPENCODE_PACK,
       openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
       gitDirectories,
       gitHubCliConfigurationDirectory: null,
@@ -310,6 +313,7 @@ test("discovering nono on the daemon PATH yields its canonical absolute path", a
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -335,6 +339,7 @@ test("checking the official OpenCode profile runs nono profile show", async () =
     await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -356,6 +361,40 @@ test("checking the official OpenCode profile runs nono profile show", async () =
   }
 });
 
+test("a launch with the OpenCode Playwright profile still checks that the official pack is installed", async () => {
+  const fixture = await createFixture({ stdout: usableProfileDescription });
+  try {
+    const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
+    const profile = await writeOpenCodePlaywrightProfile(
+      await resolveDirectoryPath(fixture.root, "Paseo home directory"),
+    );
+
+    const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
+      buildNonoLaunchCommand({
+        scope,
+        profile,
+        openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
+        gitDirectories: null,
+        gitHubCliConfigurationDirectory: null,
+        dockerProxySocketPath: null,
+        buildxDirectory: null,
+        dockerClientConfigurationDirectory: null,
+        dockerCliPluginFiles: [],
+      }),
+    );
+
+    assert.deepEqual(argumentsAfter(launch, "--profile"), [profile]);
+    assert.deepEqual(await readArgumentLog(fixture.argumentLog), [
+      "profile",
+      "show",
+      "nolabs-ai/opencode",
+      "--json",
+    ]);
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("the OpenCode launch vector keeps each path as one literal argument", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   const scopeDirectory = join(fixture.root, "work tree $draft; & cache");
@@ -365,6 +404,7 @@ test("the OpenCode launch vector keeps each path as one literal argument", async
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -408,6 +448,7 @@ test("a Docker client configuration directory is an --allow grant and each Docke
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -531,6 +572,7 @@ test("a workspace without git directories keeps the launch vector unchanged", as
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -573,6 +615,7 @@ test("a launch with a GitHub CLI configuration directory grants read access to i
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory,
@@ -611,6 +654,7 @@ test("a GitHub CLI configuration directory inside the workspace launches without
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory,
@@ -643,6 +687,7 @@ test("a missing nono installation prevents an OpenCode launch", async () => {
       withPluginEnvironment({ PATH: join(fixture.root, "empty-bin") }, () =>
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -676,6 +721,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -706,6 +752,7 @@ test("an unparsable profile description prevents an OpenCode launch", async () =
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -738,6 +785,7 @@ test("an unresolved profile description prevents an OpenCode launch", async () =
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -770,6 +818,7 @@ test("cancelling an OpenCode launch stops the prerequisite check", async () => {
       buildNonoLaunchCommand(
         {
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -801,6 +850,7 @@ test("a missing official pack is pulled and rechecked before the launch of a sup
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -837,6 +887,7 @@ test("an installed official pack is not pulled", async () => {
     await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
       buildNonoLaunchCommand({
         scope,
+        profile: OPENCODE_PACK,
         openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
         gitDirectories: null,
         gitHubCliConfigurationDirectory: null,
@@ -864,6 +915,7 @@ test("a failed automatic pull refuses the launch with a manual repair action", a
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -899,6 +951,7 @@ test("concurrent openings of a supported provider share one automatic pack pull"
       Promise.all([
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -909,6 +962,7 @@ test("concurrent openings of a supported provider share one automatic pack pull"
         }),
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -937,6 +991,7 @@ test("cancelling during the automatic pack pull stops the prerequisite check", a
       buildNonoLaunchCommand(
         {
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -972,6 +1027,7 @@ test("an installed but unusable profile is not pulled", async () => {
       withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
         buildNonoLaunchCommand({
           scope,
+          profile: OPENCODE_PACK,
           openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
           gitDirectories: null,
           gitHubCliConfigurationDirectory: null,
@@ -998,6 +1054,7 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     // @ts-expect-error Raw scope strings must be validated with resolveDirectoryPath.
     scope: directory,
+    profile: OPENCODE_PACK,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: null,
     gitHubCliConfigurationDirectory: null,
@@ -1011,6 +1068,7 @@ function assertUncheckedScopeStringIsRejected(directory: string): void {
 function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     scope: directory as DirectoryPath,
+    profile: OPENCODE_PACK,
     // @ts-expect-error Raw OpenCode runtime directory strings must be validated with resolveDirectoryPath.
     openCodeRuntimeDirectory: directory,
     gitDirectories: null,
@@ -1025,6 +1083,7 @@ function assertUncheckedOpenCodeRuntimeStringIsRejected(directory: string): void
 function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     scope: directory as DirectoryPath,
+    profile: OPENCODE_PACK,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: {
       worktree: "main",
@@ -1042,6 +1101,7 @@ function assertUncheckedGitDirectoryStringIsRejected(directory: string): void {
 function assertUncheckedGitHubCliConfigurationStringIsRejected(directory: string): void {
   void buildNonoLaunchCommand({
     scope: directory as DirectoryPath,
+    profile: OPENCODE_PACK,
     openCodeRuntimeDirectory: directory as DirectoryPath,
     gitDirectories: null,
     // @ts-expect-error Raw GitHub CLI configuration directory strings must be validated with resolveDirectoryPath.

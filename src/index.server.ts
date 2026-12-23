@@ -30,7 +30,12 @@ const contribution: PluginServerContribution = (server) => {
       const agentId = agentIdFrom(request.agentId);
       const scope = await resolveProfileScope(request, context);
       const docker = await dockerAccess.openAgent(agentId, context, deadline);
-      const opening = await applyProfile(request, context, { docker, deadline, scope });
+      const opening = await applyProfile(request, context, {
+        docker,
+        deadline,
+        scope,
+        logger: consoleLogger,
+      });
       if (docker !== null && opening.wrap !== undefined) {
         await dockerAccess.prepareMounts(agentId, scope, opening.wrap, {
           signal: context.signal,
