@@ -1,8 +1,8 @@
 import { posix } from "node:path";
+import { isJsonObject } from "../../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../../agent-docker-objects.ts";
 import { dockerWorkspaceVolumeName } from "../../../docker-workspace-mounts/docker-workspace-volume.ts";
 import type { ResolvedPath } from "../../../resolved-path.ts";
-import { isJsonObject } from "../../../strict-json.ts";
 import { isDeny, type Deny } from "../../docker-policy-decision.ts";
 import type { ResolvedDockerObjects } from "../../resolved-docker-objects.ts";
 import {

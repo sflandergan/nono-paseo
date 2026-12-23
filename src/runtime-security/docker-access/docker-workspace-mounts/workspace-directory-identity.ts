@@ -1,6 +1,6 @@
 import { lstat, realpath } from "node:fs/promises";
 import { parseAbsolutePath, type AbsolutePath } from "../../absolute-path.ts";
-import { isJsonObject } from "../strict-json.ts";
+import { isJsonObject } from "../../json-object.ts";
 
 /**
  * The Workspace directory identity: what tells one workspace directory apart from another put at

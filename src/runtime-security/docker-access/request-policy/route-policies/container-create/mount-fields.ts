@@ -1,5 +1,5 @@
+import { isJsonObject } from "../../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../../agent-docker-objects.ts";
-import { isJsonObject } from "../../../strict-json.ts";
 import { parseVolumeName } from "../../../volume-name.ts";
 import {
   listOf,

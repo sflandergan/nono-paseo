@@ -1,5 +1,5 @@
+import { isJsonObject } from "../../json-object.ts";
 import type { DockerWorkspaceVolume } from "../docker-workspace-mounts/docker-workspace-volume.ts";
-import { isJsonObject } from "../strict-json.ts";
 
 /**
  * Keeps the Docker workspace volume out of replies: its path on the daemon and its name are

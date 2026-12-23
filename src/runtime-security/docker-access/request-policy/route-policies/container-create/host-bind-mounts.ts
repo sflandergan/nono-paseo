@@ -1,11 +1,11 @@
 import { posix } from "node:path";
 import { isPathWithin } from "../../../../absolute-path.ts";
+import { isJsonObject } from "../../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../../agent-docker-objects.ts";
 import {
   parseHostBindSource,
   type HostBindSource,
 } from "../../../docker-workspace-mounts/host-bind-source.ts";
-import { isJsonObject } from "../../../strict-json.ts";
 import { deny, type Deny } from "../../docker-policy-decision.ts";
 import type { ResolvedDockerObjects } from "../../resolved-docker-objects.ts";
 
@@ -123,9 +123,9 @@ export function reviewHostBindMount(
 }
 
 /** Normalises an absolute container path; `null` for anything else. */
-export function parseContainerPath(value: unknown): ContainerPath | null {
-  if (typeof value !== "string" || !value.startsWith("/")) return null;
-  const normalised = posix.normalize(value);
+export function parseContainerPath(path: unknown): ContainerPath | null {
+  if (typeof path !== "string" || !path.startsWith("/")) return null;
+  const normalised = posix.normalize(path);
   const trimmed =
     normalised.length > 1 && normalised.endsWith("/") ? normalised.slice(0, -1) : normalised;
   return trimmed as ContainerPath;

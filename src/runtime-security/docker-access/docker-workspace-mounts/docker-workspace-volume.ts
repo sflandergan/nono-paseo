@@ -1,7 +1,7 @@
 import { parseAbsolutePath, type AbsolutePath } from "../../absolute-path.ts";
 import type { AgentId } from "../../agent-id.ts";
+import { isJsonObject } from "../../json-object.ts";
 import { agentPathKeyFor } from "../agent-path-key.ts";
-import { isJsonObject } from "../strict-json.ts";
 import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "../volume-name.ts";
 
 /**

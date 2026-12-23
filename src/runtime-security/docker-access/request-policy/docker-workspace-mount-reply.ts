@@ -1,6 +1,6 @@
 import { posix } from "node:path";
+import { isJsonObject } from "../../json-object.ts";
 import type { DockerWorkspaceVolume } from "../docker-workspace-mounts/docker-workspace-volume.ts";
-import { isJsonObject } from "../strict-json.ts";
 
 /**
  * Shows each Docker workspace mount in a container reply as the host bind mount the client asked

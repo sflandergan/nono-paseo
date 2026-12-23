@@ -8,8 +8,8 @@ declare const absolutePathBrand: unique symbol;
 export type AbsolutePath = string & { readonly [absolutePathBrand]: "AbsolutePath" };
 
 /** Normalises an absolute path; `null` for anything else. */
-export function parseAbsolutePath(value: unknown): AbsolutePath | null {
-  return typeof value === "string" && isAbsolute(value) ? (resolve(value) as AbsolutePath) : null;
+export function parseAbsolutePath(path: unknown): AbsolutePath | null {
+  return typeof path === "string" && isAbsolute(path) ? (resolve(path) as AbsolutePath) : null;
 }
 
 /** Reports whether `candidate` is `scope` itself or lies beneath it; neither has to exist. */

@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { HOST_COMMAND_OUTPUT_LIMIT_BYTES } from "../host-command-limits.ts";
 import type { DirectoryPath } from "./directory-path.ts";
+import type { FilePath } from "./file-path.ts";
 
 /** Runs one nono command on the host and captures its output. */
 
@@ -18,7 +19,7 @@ export interface NonoCommandOptions {
 
 /** Rejects when the command fails; the error carries the command's `stderr`. */
 export function runNono(
-  executable: string,
+  executable: FilePath,
   args: readonly string[],
   options: NonoCommandOptions,
 ): Promise<NonoOutput> {

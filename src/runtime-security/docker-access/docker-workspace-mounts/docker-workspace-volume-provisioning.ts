@@ -1,11 +1,11 @@
 import { mkdir } from "node:fs/promises";
 import type { AgentId } from "../../agent-id.ts";
+import { isJsonObject } from "../../json-object.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
 import type { DockerWorkspaceMountPreparation } from "../request-policy/docker-policy-decision.ts";
 import { OWNER_LABEL } from "../request-policy/owner-label.ts";
-import { isJsonObject } from "../strict-json.ts";
 import {
   dockerWorkspaceVolumeName,
   type DockerWorkspaceVolume,

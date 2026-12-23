@@ -1,5 +1,5 @@
+import { isJsonObject } from "../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
-import { isJsonObject } from "../../strict-json.ts";
 import { denyUnlessAgentContainer, isAgentContainer } from "../agent-docker-object-checks.ts";
 import { unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";

@@ -1,3 +1,4 @@
+import { isJsonObject } from "../../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../../agent-docker-objects.ts";
 import {
   compareDockerApiVersions,
@@ -7,7 +8,6 @@ import {
   type DockerApiVersion,
 } from "../../../docker-api-version.ts";
 import { parseContainerId } from "../../../docker-object-id.ts";
-import { isJsonObject } from "../../../strict-json.ts";
 import { unrestricted } from "../../docker-field-policy-expressions.ts";
 import { forwardPath } from "../../docker-forward-path.ts";
 import { deny, type DockerPolicyDecision } from "../../docker-policy-decision.ts";

@@ -1,6 +1,8 @@
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { hostCommandTimeoutMs } from "../host-command-limits.ts";
+import { isJsonObject } from "../json-object.ts";
 import type { DirectoryPath } from "./directory-path.ts";
+import { resolveFilePath } from "./file-path.ts";
 import { runNono } from "./nono-command.ts";
 import { OPENCODE_PACK } from "./nono.ts";
 
@@ -30,8 +32,9 @@ export async function readNonoDirectoryAccess(
   options: NonoQueryOptions,
 ): Promise<NonoDirectoryAccess> {
   const grants = grantArguments(nonoCommand);
+  const executable = await resolveFilePath(nonoCommand[0], "nono executable");
   const run = (args: readonly string[]) =>
-    runNono(nonoCommand[0], args, {
+    runNono(executable, args, {
       signal: options.signal,
       cwd: directory,
       timeout: hostCommandTimeoutMs(NONO_QUERY_TIMEOUT_MS, options.deadline),
@@ -57,13 +60,13 @@ function grantArguments(nonoCommand: PluginLaunchWrap): readonly string[] {
 /** An answer that names no known level is not understood, so it cannot pass as granted. */
 function parseAccessLevel(stdout: string): NonoAccessLevel {
   const answer: unknown = JSON.parse(stdout);
-  if (!isRecord(answer)) throw new Error("nono why did not answer with an object");
+  if (!isJsonObject(answer)) throw new Error("nono why did not answer with an object");
   if (answer["status"] === "allowed") return knownAccessLevel(answer["access"]);
   if (answer["status"] !== "denied") {
     throw new Error("nono why reported no allowed or denied status");
   }
   const capability = answer["matching_capability"];
-  if (!isRecord(capability)) return "none";
+  if (!isJsonObject(capability)) return "none";
   const access = knownAccessLevel(capability["access"]);
   if (access === "read+write") throw new Error("nono why denied access it reports as granted");
   return access;
@@ -77,18 +80,14 @@ function knownAccessLevel(access: unknown): NonoAccessLevel {
 /** A manifest without a `deny` list is not understood, so a renamed field cannot pass as empty. */
 function parseDeniedPaths(stdout: string): readonly string[] {
   const manifest: unknown = JSON.parse(stdout);
-  const filesystem = isRecord(manifest) ? manifest["filesystem"] : undefined;
-  const deny = isRecord(filesystem) ? filesystem["deny"] : undefined;
+  const filesystem = isJsonObject(manifest) ? manifest["filesystem"] : undefined;
+  const deny = isJsonObject(filesystem) ? filesystem["deny"] : undefined;
   if (!Array.isArray(deny)) throw new Error("the nono manifest has no filesystem.deny list");
   return deny.map((entry) => {
-    const path = isRecord(entry) ? entry["path"] : undefined;
+    const path = isJsonObject(entry) ? entry["path"] : undefined;
     if (typeof path !== "string" || path === "") {
       throw new Error("a denied path in the nono manifest has no path");
     }
     return path;
   });
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }

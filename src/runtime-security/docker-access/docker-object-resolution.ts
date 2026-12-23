@@ -1,3 +1,4 @@
+import { isJsonObject } from "../json-object.ts";
 import type { DockerDaemonClient } from "./docker-daemon-client.ts";
 import {
   parseContainerId,
@@ -8,7 +9,6 @@ import {
   type NetworkId,
 } from "./docker-object-id.ts";
 import type { ContainerReference, NetworkReference } from "./docker-object-reference.ts";
-import { isJsonObject } from "./strict-json.ts";
 import type { DockerObjectReferences } from "./request-policy/docker-object-references.ts";
 import type {
   ExecInstanceIdentity,

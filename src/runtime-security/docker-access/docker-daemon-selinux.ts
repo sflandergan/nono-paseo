@@ -1,5 +1,5 @@
+import { isJsonObject } from "../json-object.ts";
 import type { DockerDaemonClient } from "./docker-daemon-client.ts";
-import { isJsonObject } from "./strict-json.ts";
 
 /** Asks the daemon whether it confines containers with SELinux. */
 

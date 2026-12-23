@@ -1,4 +1,5 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
+import { isJsonObject } from "../../json-object.ts";
 import { parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
 import { parseContainerId } from "../docker-object-id.ts";
 import type { DockerWorkspaceVolume } from "../docker-workspace-mounts/docker-workspace-volume.ts";
@@ -12,7 +13,6 @@ import {
   redactVolume,
   redactVolumeText,
 } from "../request-policy/docker-workspace-volume-redaction.ts";
-import { isJsonObject } from "../strict-json.ts";
 import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import { BUFFERED_RESPONSE_LIMIT_BYTES } from "./proxy-body.ts";
 

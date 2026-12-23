@@ -5,8 +5,8 @@ declare const hostBindSourceBrand: unique symbol;
 export type HostBindSource = string & { readonly [hostBindSourceBrand]: "HostBindSource" };
 
 /** An absolute path without NUL, or `null`. */
-export function parseHostBindSource(value: unknown): HostBindSource | null {
-  return typeof value === "string" && value.startsWith("/") && !value.includes("\0")
-    ? (value as HostBindSource)
+export function parseHostBindSource(source: unknown): HostBindSource | null {
+  return typeof source === "string" && source.startsWith("/") && !source.includes("\0")
+    ? (source as HostBindSource)
     : null;
 }

@@ -1,7 +1,8 @@
 import type { AgentId } from "../../../agent-id.ts";
+import { isJsonObject } from "../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
 import { olderDockerApiVersion, REVIEWED_DOCKER_API_VERSION } from "../../docker-api-version.ts";
-import { isJsonObject, parseStrictJson } from "../../strict-json.ts";
+import { parseStrictJson } from "../../strict-json.ts";
 import { unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicy } from "../docker-field-policy.ts";
 import {
