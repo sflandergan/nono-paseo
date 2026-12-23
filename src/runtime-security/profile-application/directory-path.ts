@@ -1,6 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { isPathWithin, type AbsolutePath } from "../absolute-path.ts";
+import { hasErrorCode } from "../error-code.ts";
 import { describeError } from "../error-description.ts";
 
 /**
@@ -59,7 +60,7 @@ export async function resolveDirectoryPath(
   try {
     canonical = await realpath(directory);
   } catch (error) {
-    if (isMissingPathError(error)) {
+    if (hasErrorCode(error, "ENOENT") || hasErrorCode(error, "ENOTDIR")) {
       throw new Error(
         `The ${directoryRole} "${directory}" does not exist. Choose an existing directory.`,
       );
@@ -90,11 +91,4 @@ export async function resolveDirectoryPath(
  */
 export function isWithinDirectory({ scope, candidate }: DirectoryContainment): boolean {
   return isPathWithin(scope, candidate);
-}
-
-function isMissingPathError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  return error.code === "ENOENT" || error.code === "ENOTDIR";
 }

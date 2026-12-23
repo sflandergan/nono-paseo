@@ -1,6 +1,7 @@
 import { parseAbsolutePath } from "../absolute-path.ts";
 import { agentIdFrom, type AgentId } from "../agent-id.ts";
 import { isJsonObject } from "../json-object.ts";
+import { parseJsonOrNull } from "../parse-json.ts";
 import type { AgentDockerObjectsState } from "./agent-docker-objects.ts";
 import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
 import type { DockerWorkspaceVolume } from "./docker-workspace-mounts/docker-workspace-volume.ts";
@@ -14,7 +15,7 @@ import { parseVolumeName } from "./volume-name.ts";
  * `null` or zero when they are missing or invalid, so older files stay valid.
  */
 export function parseSavedAgentDockerObjects(text: string): AgentDockerObjectsState | null {
-  const savedState = parseJson(text);
+  const savedState = parseJsonOrNull(text);
   if (!isJsonObject(savedState)) return null;
   const agentId = parseAgentId(savedState["agentId"]);
   const containers = parseList(savedState["containers"], parseContainerId);
@@ -31,14 +32,6 @@ export function parseSavedAgentDockerObjects(text: string): AgentDockerObjectsSt
     workspaceDirectoryIdentity: parseIdentity(savedState["workspaceDirectoryIdentity"]),
     dockerWorkspaceVolume: parseWorkspaceVolume(savedState["dockerWorkspaceVolume"]),
   };
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
 }
 
 function parseAgentId(savedId: unknown): AgentId | null {

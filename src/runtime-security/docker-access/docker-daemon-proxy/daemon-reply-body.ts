@@ -1,4 +1,4 @@
-import { parseJsonOrNull } from "../docker-daemon-client.ts";
+import { parseJsonOrNull } from "../../parse-json.ts";
 
 /** Reads a buffered daemon reply body as JSON once, and writes it back as text once. */
 

@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type AgentId } from "../agent-id.ts";
+import { hasErrorCode } from "../error-code.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import {
   createAgentDockerObjects,
@@ -83,7 +84,7 @@ async function readState(
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (!isMissingPath(error)) logger.warn(unreadableFileMessage(agentId));
+    if (!hasErrorCode(error, "ENOENT")) logger.warn(unreadableFileMessage(agentId));
     return emptyState(agentId);
   }
   const state = parseSavedAgentDockerObjects(text);
@@ -102,7 +103,7 @@ async function listAgentIds(
   try {
     entries = await readdir(directory);
   } catch (error) {
-    if (isMissingPath(error)) return [];
+    if (hasErrorCode(error, "ENOENT")) return [];
     throw error;
   }
   const agentIds: AgentId[] = [];
@@ -181,10 +182,4 @@ function emptyState(agentId: AgentId): AgentDockerObjectsState {
 
 function unreadableFileMessage(agentId: AgentId): string {
   return `nono-paseo: the file that keeps the Docker objects of agent "${agentId}" is unreadable; treating it as empty`;
-}
-
-function isMissingPath(error: unknown): boolean {
-  return (
-    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT"
-  );
 }

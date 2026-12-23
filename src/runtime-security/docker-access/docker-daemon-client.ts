@@ -6,6 +6,7 @@ import {
 } from "node:http";
 import { parseDockerApiVersion, type DockerApiVersion } from "./docker-api-version.ts";
 import { describeError } from "../error-description.ts";
+import { parseJsonOrNull } from "../parse-json.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 /**
@@ -110,16 +111,6 @@ export async function readBody(stream: AsyncIterable<unknown>, limit: number): P
     chunks.push(buffer);
   }
   return Buffer.concat(chunks).toString("utf8");
-}
-
-/** Parses daemon output; `null` for an empty or non-JSON body. */
-export function parseJsonOrNull(text: string): unknown {
-  if (text === "") return null;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return null;
-  }
 }
 
 function requestJson(
