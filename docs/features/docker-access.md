@@ -70,10 +70,13 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 - `src/runtime-security/docker-access/request-policy/` — the default-deny Docker request policy and
   its route and field policies.
 - `src/runtime-security/docker-access/agent-docker-objects.ts` — an agent's Docker objects and the
-  anonymous volume names it reserved.
+  anonymous volume names it reserved, outside the agent's reach: its workspace directory identity
+  and Docker workspace volume.
 - `src/runtime-security/docker-access/agent-docker-objects-file.ts` — saves each agent's Docker
   objects under `<PASEO_HOME>/nono-paseo/docker/agents/` so they survive openings and plugin
   restarts.
+- `src/runtime-security/docker-access/saved-agent-docker-objects.ts` — the format of that saved
+  file.
 - `src/runtime-security/docker-access/docker-builder/` — the Docker builder: its name and pinned
   image, container configuration and daemon calls, provisioning it, the idle watchdog, the
   plugin-wide `DockerBuilders`, and the per-agent buildx builder definition written at launch.
@@ -83,6 +86,8 @@ documented in [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
   plugins through `docker info` and selects compose and buildx.
 - `src/runtime-security/profile-application/file-path.ts` — the `FilePath` value object for
   Docker CLI plugin files.
+- `src/runtime-security/profile-application/profile-scope.ts` — resolves the directory scope
+  shared by profile application and the mount permission check.
 - `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` —
   the proxy step that provisions the Docker builder when buildx inspects it or the agent lists
   containers.
