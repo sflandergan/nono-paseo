@@ -49,15 +49,9 @@ pathname unix-socket connects by default, so a sandbox whose user can reach the 
 bypass the proxy; that gap predates Docker access and is out of scope (see
 [ADR 0003](adr/0003-docker-access-through-filtering-proxy.md)).
 
-The Docker daemon opens mount sources itself, so nono does not limit what a host bind mount
-exposes. The only host bind mounts allowed are Docker workspace mounts, served as subpaths of a
-per-agent volume bound to the workspace directory, so the daemon refuses a symlink that leaves it.
-Each time Paseo opens an agent, nono's answers about that directory decide whether the agent may
-use them, and the workspace directory identity is checked before requests that open the volume.
-Accepted risks: a precisely timed swap of the workspace directory, a swap left in place when Docker
-restarts a container itself, empty directories created outside the workspace by a swap timed
-against the creation of a missing source, and mounts kept by containers created before the agent
-lost the permission (see [ADR 0008](adr/0008-docker-workspace-mounts-through-volume-subpaths.md)).
+The only host bind mounts an agent may use are Docker workspace mounts;
+[ADR 0008](adr/0008-docker-workspace-mounts-through-volume-subpaths.md) records how they are
+confined and which risks are accepted.
 
 The Docker builder is a plugin-created container with `seccomp=unconfined` and
 `apparmor=unconfined`; a build step that escapes BuildKit lands in that unprivileged container,

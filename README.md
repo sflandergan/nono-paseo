@@ -209,8 +209,9 @@ Docker volume bound to the workspace directory, so Docker refuses a symlink that
   `CreateMountpoint`. SELinux relabelling (`z`, `Z`) is refused on SELinux daemons.
 - Moving or replacing the workspace directory makes Docker requests that would open it fail until
   the original directory is restored.
-- Containers get no `MKNOD` capability. On Linux, a container running as root can still create
-  root-owned and setuid files in the workspace.
+- Containers with a Docker workspace mount, or with volumes taken from another container, get no
+  `MKNOD` capability. On Linux, a container running as root can still create root-owned and setuid
+  files in the workspace.
 
 Accepted risks (see [ADR 0008](docs/adr/0008-docker-workspace-mounts-through-volume-subpaths.md)):
 a hostile agent that swaps its workspace directory with precise timing can expose another
