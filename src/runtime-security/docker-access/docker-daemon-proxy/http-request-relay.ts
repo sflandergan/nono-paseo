@@ -166,9 +166,8 @@ async function relayDaemonReply(
   const volume = volumeToHide(routeName, status, context);
   if (handling?.body === undefined && handling?.changes === undefined) {
     if (volume !== null) {
-      return relayHidingVolume(daemonResponse, res, { status, headers }, (body) =>
-        hideVolume(body, routeName, volume, context),
-      );
+      const reply = { status, headers, routeName, volume };
+      return relayHidingVolume(daemonResponse, res, reply, context);
     }
     res.writeHead(status, headers);
     // A held response (for example `POST /containers/{id}/wait`) sends its headers long before its

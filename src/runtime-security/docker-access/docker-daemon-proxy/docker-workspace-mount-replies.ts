@@ -39,7 +39,7 @@ export function volumeToHide(
   status: number,
   context: DockerProxyContext,
 ): DockerWorkspaceVolume | null {
-  const shows = status >= 400 || ROUTES_SHOWING_VOLUMES.includes(routeName);
+  const shows = isErrorReply(status) || ROUTES_SHOWING_VOLUMES.includes(routeName);
   return shows ? context.objects.dockerWorkspaceVolume() : null;
 }
 
@@ -68,14 +68,27 @@ export function redactReplyBody(
 export async function relayHidingVolume(
   daemonResponse: IncomingMessage,
   res: ServerResponse,
-  head: { readonly status: number; readonly headers: OutgoingHttpHeaders },
-  rewrite: (body: DaemonReplyBody) => Promise<DaemonReplyBody>,
+  reply: {
+    readonly status: number;
+    readonly headers: OutgoingHttpHeaders;
+    readonly routeName: string;
+    readonly volume: DockerWorkspaceVolume;
+  },
+  context: DockerProxyContext,
 ): Promise<void> {
-  const { "content-length": _length, ...headers } = head.headers;
-  res.writeHead(head.status, headers);
+  const { "content-length": _length, ...headers } = reply.headers;
+  res.writeHead(reply.status, headers);
   res.flushHeaders();
-  const text = await readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
-  res.end(daemonReplyBodyText(await rewrite(parseDaemonReplyBody(text))));
+  const received = parseDaemonReplyBody(
+    await readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES),
+  );
+  const shown = await hideVolume(received, reply.routeName, reply.volume, context);
+  res.end(daemonReplyBodyText(shown));
+}
+
+/** Docker answers 4xx and 5xx with an error message, which can quote the volume on any route. */
+function isErrorReply(status: number): boolean {
+  return status >= 400;
 }
 
 async function withHostBinds(
