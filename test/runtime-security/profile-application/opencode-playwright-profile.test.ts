@@ -6,15 +6,16 @@ import { OPENCODE_PLAYWRIGHT_PROFILE } from "../../../src/runtime-security/profi
 /** The OpenCode Playwright profile's inheritance and narrowly scoped Mach registration rule. */
 
 test("the OpenCode Playwright profile adds a single rule to the official OpenCode profile", () => {
-  assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.name, "opencode-playwright");
+  assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.meta.name, "opencode-playwright");
   assert.deepEqual(OPENCODE_PLAYWRIGHT_PROFILE.extends, [OPENCODE_PACK]);
   assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.unsafe_macos_seatbelt_rules.length, 1);
   assert.deepEqual(Object.keys(OPENCODE_PLAYWRIGHT_PROFILE).sort(), [
-    "description",
     "extends",
-    "name",
+    "meta",
     "unsafe_macos_seatbelt_rules",
   ]);
+  // nono rejects a profile with unknown fields, so the name and description belong in `meta`.
+  assert.deepEqual(Object.keys(OPENCODE_PLAYWRIGHT_PROFILE.meta).sort(), ["description", "name"]);
 });
 
 function allowedServiceNames(): RegExp {
