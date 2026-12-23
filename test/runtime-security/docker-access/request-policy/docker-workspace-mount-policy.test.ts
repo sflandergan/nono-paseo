@@ -156,7 +156,7 @@ test("a missing source in Binds, or in a Mounts bind asking for it to be created
   }
 });
 
-test("a missing source in a Mounts bind that does not ask for it to be created is refused and names the path", () => {
+test("a Mounts bind with a missing source is refused and names the path unless it sets CreateMountpoint", () => {
   assertDenies(create({ Mounts: [{ Type: "bind", Source: "/work/agent/new", Target: "/x" }] }), {
     status: "forbidden",
     reason: /the path "\/work\/agent\/new" does not exist/,
@@ -170,7 +170,9 @@ test("bind options that Docker ignores or applies by default do not prevent a mo
   }
 });
 
-test("shared and slave propagation, unknown options, and ro with rw are refused", () => {
+// `shared` and `slave` are Docker's mount propagation modes: they pass mounts made later on one
+// side of the bind on to the other.
+test("bind options that share later mounts between host and container, unknown options, and ro with rw are refused", () => {
   for (const options of ["shared", "rshared", "slave", "rslave", "nocopy", "ro,rw", "ro:extra"]) {
     assertDenies(create({ Binds: [`/work/agent/data:/x:${options}`] }), {
       status: "forbidden",

@@ -727,6 +727,18 @@ test("an agent whose workspace directory nono does not grant opens with Docker a
   assert.match(messageOf(reply), /may not use Docker workspace mounts: nono grants no access/);
 });
 
+test("an agent opened again may not mount its workspace directory until nono is asked again", async (t) => {
+  const { fixture, access } = await openWithWorkspaceMount(t);
+  const socketPath = await openAgent(access);
+  assert.ok(socketPath !== null);
+  const proxy = { socketPath } as DockerDaemonProxy;
+  const workspace = await realpath(fixture.workspace);
+  const body = JSON.stringify({ Image: "alpine", HostConfig: { Binds: [`${workspace}:/w`] } });
+  const reply = await send({ proxy }, "POST", "/v1.56/containers/create?name=again", body);
+  assert.equal(reply.status, 403, reply.text);
+  assert.match(messageOf(reply), /permission has not been checked yet/);
+});
+
 test("archiving removes the Docker workspace volume after the containers and leaves workspace files", async (t) => {
   const { fixture, access, volume } = await openWithWorkspaceMount(t);
   await archiveAgent(access, "agent-1");

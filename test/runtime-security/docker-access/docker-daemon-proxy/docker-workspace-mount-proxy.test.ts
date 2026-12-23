@@ -102,6 +102,16 @@ test("a host bind mount whose parent segments stay inside the workspace director
   assert.equal(body.HostConfig.Mounts[0].VolumeOptions.Subpath, "b");
 });
 
+test("a host bind mount of a symlink that stays inside the workspace directory mounts the directory it leads to", async (t) => {
+  const fixture = await startWorkspaceFixture(t);
+  await mkdir(join(fixture.workspace, "data"));
+  await symlink(join(fixture.workspace, "data"), join(fixture.workspace, "link"));
+  const reply = await createBinding(fixture, "app", `${fixture.workspace}/link`);
+  assert.equal(reply.status, 201, reply.text);
+  const body = JSON.parse(fixture.daemon.forwarded.at(-1)!.body);
+  assert.equal(body.HostConfig.Mounts[0].VolumeOptions.Subpath, "data");
+});
+
 test("after the workspace directory is replaced by a symlink, create, start, restart, and docker cp are refused", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   assert.equal((await createBinding(fixture, "app", fixture.workspace)).status, 201);
