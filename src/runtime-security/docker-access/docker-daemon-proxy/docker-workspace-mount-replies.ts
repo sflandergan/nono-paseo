@@ -1,7 +1,7 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { isJsonObject } from "../../json-object.ts";
 import { isOk } from "../docker-daemon-answer.ts";
-import { parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
+import { readBody } from "../docker-daemon-client.ts";
 import { parseContainerId } from "../docker-object-id.ts";
 import type { DockerWorkspaceVolume } from "../docker-workspace-mounts/docker-workspace-volume.ts";
 import { isAgentContainer } from "../request-policy/agent-docker-object-checks.ts";
@@ -14,6 +14,11 @@ import {
   redactVolume,
   redactVolumeText,
 } from "../request-policy/docker-workspace-volume-redaction.ts";
+import {
+  daemonReplyBodyText,
+  parseDaemonReplyBody,
+  type DaemonReplyBody,
+} from "./daemon-reply-body.ts";
 import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import { BUFFERED_RESPONSE_LIMIT_BYTES } from "./proxy-body.ts";
 
@@ -39,15 +44,24 @@ export function volumeToHide(
 }
 
 export async function hideVolume(
-  text: string,
+  body: DaemonReplyBody,
   routeName: string,
   volume: DockerWorkspaceVolume,
   context: DockerProxyContext,
-): Promise<string> {
-  const json = parseJsonOrNull(text);
-  if (json === null) return redactVolumeText(text, volume);
-  const shown = await withHostBinds(json, routeName, volume, context);
-  return JSON.stringify(redactVolume(shown, volume));
+): Promise<DaemonReplyBody> {
+  if (body.kind === "text") return redactReplyBody(body, volume);
+  const json = await withHostBinds(body.json, routeName, volume, context);
+  return redactReplyBody({ kind: "json", json }, volume);
+}
+
+/** The body with the volume's name and path replaced by the workspace directory. */
+export function redactReplyBody(
+  body: DaemonReplyBody,
+  volume: DockerWorkspaceVolume,
+): DaemonReplyBody {
+  return body.kind === "json"
+    ? { kind: "json", json: redactVolume(body.json, volume) }
+    : { kind: "text", text: redactVolumeText(body.text, volume) };
 }
 
 /** Sends the headers at once, then the whole rewritten body; a held wait needs its headers first. */
@@ -55,12 +69,13 @@ export async function relayHidingVolume(
   daemonResponse: IncomingMessage,
   res: ServerResponse,
   head: { readonly status: number; readonly headers: OutgoingHttpHeaders },
-  rewrite: (text: string) => Promise<string>,
+  rewrite: (body: DaemonReplyBody) => Promise<DaemonReplyBody>,
 ): Promise<void> {
   const { "content-length": _length, ...headers } = head.headers;
   res.writeHead(head.status, headers);
   res.flushHeaders();
-  res.end(await rewrite(await readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES)));
+  const text = await readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES);
+  res.end(daemonReplyBodyText(await rewrite(parseDaemonReplyBody(text))));
 }
 
 async function withHostBinds(

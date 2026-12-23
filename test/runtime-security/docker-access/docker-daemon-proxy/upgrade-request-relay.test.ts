@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseAbsolutePath } from "../../../../src/runtime-security/absolute-path.ts";
+import { agentIdFrom } from "../../../../src/runtime-security/agent-id.ts";
+import { dockerWorkspaceVolumeName } from "../../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
 import {
   UPGRADE_HEADERS,
   createAgentContainer,
@@ -280,6 +283,36 @@ test("a client that leaves while its exec start is being checked never opens a d
   await new Promise((resolve) => setTimeout(resolve, 100));
   assert.deepEqual(fixture.daemon.upgrades, []);
   assert.equal(uncaughtError, null);
+});
+
+test("an exec start the daemon refuses with the Docker workspace volume's name shows the workspace directory instead", async (t) => {
+  const fixture = await startFixture(t);
+  await createAgentContainer(fixture, "web");
+  const name = dockerWorkspaceVolumeName(agentIdFrom("agent-1"));
+  const workspaceDirectory = parseAbsolutePath("/work/agent")!;
+  await fixture.resources.recordDockerWorkspaceVolume({ name, workspaceDirectory });
+  const exec = await send(
+    fixture,
+    "POST",
+    "/v1.56/containers/web/exec",
+    '{"Cmd":["true"],"AttachStdout":true}',
+  );
+  const execId = (exec.json as { Id: string }).Id;
+  fixture.daemon.upgradeReply = { status: 500, body: { message: `volume ${name} failed` } };
+  const socket = await openRawConnection(fixture);
+  socket.write(
+    rawRequest(
+      "POST",
+      `/v1.56/exec/${execId}/start`,
+      '{"Detach":false,"Tty":false}',
+      UPGRADE_HEADERS,
+    ),
+  );
+  const reply = await textUntil(socket, (text) => text.includes("failed"));
+  socket.destroy();
+  assert.match(reply, /^HTTP\/1\.1 500/);
+  assert.ok(reply.includes("volume /work/agent failed"), reply);
+  assert.equal(reply.includes(name), false);
 });
 
 test("a stream into another container is refused before anything is piped", async (t) => {

@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import { DaemonReplyTooLargeError, parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
+import { DaemonReplyTooLargeError, readBody } from "../docker-daemon-client.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import { matchDockerRoute } from "../request-policy/docker-request-policy.ts";
 import type {
@@ -9,6 +9,11 @@ import type {
   DaemonResponseContext,
   DockerRequestBody,
 } from "../request-policy/docker-route-policy.ts";
+import {
+  daemonReplyBodyText,
+  parseDaemonReplyBody,
+  type DaemonReplyBody,
+} from "./daemon-reply-body.ts";
 import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import {
   decideRequest,
@@ -161,8 +166,8 @@ async function relayDaemonReply(
   const volume = volumeToHide(routeName, status, context);
   if (handling?.body === undefined && handling?.changes === undefined) {
     if (volume !== null) {
-      return relayHidingVolume(daemonResponse, res, { status, headers }, (text) =>
-        hideVolume(text, routeName, volume, context),
+      return relayHidingVolume(daemonResponse, res, { status, headers }, (body) =>
+        hideVolume(body, routeName, volume, context),
       );
     }
     res.writeHead(status, headers);
@@ -173,14 +178,15 @@ async function relayDaemonReply(
     return;
   }
   const text = await readReplyBody(daemonResponse, status, inFlight, context);
-  const json = parseJsonOrNull(text);
+  const received = parseDaemonReplyBody(text);
+  const json = received.kind === "json" ? received.json : null;
   await applyReplyObjectChanges(status, text, json, inFlight, context);
-  const shaped =
-    handling?.body === undefined
-      ? json
-      : handling.body(json, context.objects.snapshot(), responseContext);
-  const shown = json === null ? text : JSON.stringify(shaped);
-  const body = volume === null ? shown : await hideVolume(shown, routeName, volume, context);
+  const shaped: DaemonReplyBody =
+    received.kind === "text" || handling?.body === undefined
+      ? received
+      : { kind: "json", json: handling.body(json, context.objects.snapshot(), responseContext) };
+  const shown = volume === null ? shaped : await hideVolume(shaped, routeName, volume, context);
+  const body = daemonReplyBodyText(shown);
   res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body, "utf8") });
   res.end(body);
 }

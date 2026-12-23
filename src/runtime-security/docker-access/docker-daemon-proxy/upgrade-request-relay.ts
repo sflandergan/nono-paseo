@@ -5,12 +5,12 @@ import { readBody } from "../docker-daemon-client.ts";
 import type { ContainerId } from "../docker-object-id.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import { targetExecId } from "../request-policy/docker-route-path.ts";
-import { redactVolumeText } from "../request-policy/docker-workspace-volume-redaction.ts";
 import {
   matchDockerRoute,
   MAX_STRICT_JSON_BODY_BYTES,
 } from "../request-policy/docker-request-policy.ts";
 import type { DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
+import { daemonReplyBodyText, parseDaemonReplyBody } from "./daemon-reply-body.ts";
 import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import {
   decideRequest,
@@ -18,6 +18,7 @@ import {
   forwardedBodyText,
   type ForwardedDockerRequest,
 } from "./docker-request-decision.ts";
+import { redactReplyBody } from "./docker-workspace-mount-replies.ts";
 import { BUFFERED_RESPONSE_LIMIT_BYTES, readStrictJsonBodyBytes } from "./proxy-body.ts";
 import { forwardRequestHeaders, rawResponseHead } from "./proxy-headers.ts";
 import {
@@ -187,7 +188,10 @@ function joinUpgradedStreams(
     readBody(daemonResponse, BUFFERED_RESPONSE_LIMIT_BYTES).then(
       (text) => {
         const volume = context.objects.dockerWorkspaceVolume();
-        const body = volume === null ? text : redactVolumeText(text, volume);
+        const body =
+          volume === null
+            ? text
+            : daemonReplyBodyText(redactReplyBody(parseDaemonReplyBody(text), volume));
         writeRawErrorReply(socket, daemonResponse.statusCode ?? 502, body);
       },
       (error: unknown) => failUpgrade(socket, context, error),
