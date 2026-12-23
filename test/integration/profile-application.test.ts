@@ -12,6 +12,7 @@ import { scenarioDockerBuilds } from "./scenarios/docker-builds.ts";
 import { scenarioDockerCompose } from "./scenarios/docker-compose.ts";
 import { scenarioDockerWorkspaceMounts } from "./scenarios/docker-workspace-mounts.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
+import { scenarioOpenCodePlaywrightProfile } from "./scenarios/opencode-playwright-profile.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
 import { scenarioGitHubCliConfiguration } from "./scenarios/github-cli-configuration.ts";
@@ -57,6 +58,9 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
     t,
     "an OpenCode agent on Linux runs under the official OpenCode profile and no OpenCode Playwright profile is written",
     () => scenarioNonoServer(t, environment, agent, marker),
+  );
+  await runStep(t, "nono loads the OpenCode Playwright profile written for macOS agents", () =>
+    scenarioOpenCodePlaywrightProfile(environment),
   );
   await runStep(t, "the Paseo OpenCode plugin loads inside the sandbox", () =>
     scenarioPaseoOpenCodePluginLoads(t, environment, agent, marker),
