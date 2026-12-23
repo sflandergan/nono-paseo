@@ -14,7 +14,7 @@ import type { VolumeName } from "../volume-name.ts";
 import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import {
   provisionRequestedMounts,
-  refuseReplacedWorkspace,
+  refuseChangedWorkspace,
   resolveHostBindAnswers,
 } from "./docker-workspace-mount-requests.ts";
 import {
@@ -67,17 +67,17 @@ export async function decideRequest(
   if (resolution.kind === "daemon-error") {
     return daemonLookupErrorReply(resolution, context.logger);
   }
-  const resolved = await resolveHostBindAnswers(request, resolution.resolved, context);
-  if ("kind" in resolved) return resolved;
+  const hostBinds = await resolveHostBindAnswers(request, resolution.resolved, context);
+  if (hostBinds.kind === "refused") return hostBinds.reply;
   const judged = judgeDockerRequest(
     request,
     context.objects.snapshot(),
-    resolved,
+    hostBinds.dockerObjects,
     daemonApiVersion,
   );
   if (isDeny(judged)) return deniedReply(judged);
   const failure =
-    (await refuseReplacedWorkspace(matched, context)) ??
+    (await refuseChangedWorkspace(matched, context)) ??
     (await provisionRequestedMounts(judged, context));
   if (failure !== null) return failure;
   const completed = reserveAnonymousVolumeNames(judged, context.objects);
@@ -85,7 +85,7 @@ export async function decideRequest(
     kind: "forward",
     allowed: completed.allowed,
     request,
-    resolved,
+    resolved: hostBinds.dockerObjects,
     daemonApiVersion,
     reservedVolumeNames: completed.reservedVolumeNames,
   };

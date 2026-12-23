@@ -128,6 +128,28 @@ test("after the workspace directory is replaced by a symlink, create, start, res
   assert.equal(fixture.daemon.forwarded.length, forwardedBefore);
 });
 
+test("an agent opened with another workspace directory than its Docker workspace volume is bound to is refused with both paths", async (t) => {
+  const fixture = await startWorkspaceFixture(t);
+  assert.equal((await createBinding(fixture, "app", fixture.workspace)).status, 201);
+  await mkdir(join(fixture.root, "other"));
+  const other = await resolveDirectoryPath(join(fixture.root, "other"), "workspace directory");
+  await fixture.resources.recordWorkspaceDirectory(await readWorkspaceDirectoryIdentity(other), {
+    allowed: true,
+    workspaceDirectory: other,
+  });
+  const forwardedBefore = fixture.daemon.forwarded.length;
+  for (const reply of [
+    await createBinding(fixture, "second", other),
+    await send(fixture, "POST", "/v1.56/containers/app/start"),
+  ]) {
+    assert.equal(reply.status, 403, reply.text);
+    const message = messageOf(reply);
+    assert.ok(message.includes(`opened with the workspace directory "${other}"`), message);
+    assert.ok(message.includes(`volume is bound to "${fixture.workspace}"`), message);
+  }
+  assert.equal(fixture.daemon.forwarded.length, forwardedBefore);
+});
+
 test("a container of an agent without a Docker workspace volume starts without an identity check", async (t) => {
   const fixture = await startFixture(t);
   await createAgentContainer(fixture, "app");
@@ -159,6 +181,17 @@ test("a relabel option is dropped without SELinux and refused with SELinux or an
   const fixture = await startWorkspaceFixture(t);
   const bind = { Binds: [`${fixture.workspace}:/w:z`] };
   assert.equal((await createWith(fixture, "plain", bind)).status, 201);
+  const { HostConfig } = JSON.parse(fixture.daemon.forwarded.at(-1)!.body);
+  assert.deepEqual(HostConfig.Binds, []);
+  assert.deepEqual(HostConfig.Mounts, [
+    {
+      Type: "volume",
+      Source: VOLUME,
+      Target: "/w",
+      ReadOnly: false,
+      VolumeOptions: { NoCopy: true },
+    },
+  ]);
   for (const info of [{ SecurityOptions: ["name=selinux"] }, {}]) {
     fixture.daemon.info = info;
     const reply = await createWith(fixture, "labelled", bind);

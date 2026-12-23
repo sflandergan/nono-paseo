@@ -2,10 +2,7 @@ import { describeError } from "../../error-description.ts";
 import { readDaemonSelinux } from "../docker-daemon-selinux.ts";
 import { provisionMounts } from "../docker-workspace-mounts/docker-workspace-volume-provisioning.ts";
 import { resolveHostBindSources } from "../docker-workspace-mounts/resolve-host-bind-sources.ts";
-import {
-  canOpenWorkspace,
-  replacedReason,
-} from "../docker-workspace-mounts/workspace-directory-check.ts";
+import { workspaceDirectoryRefusal } from "../docker-workspace-mounts/workspace-directory-check.ts";
 import { deny, type Allow } from "../request-policy/docker-policy-decision.ts";
 import type { DockerRequest, DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
 import { redactVolumeText } from "../request-policy/docker-workspace-volume-redaction.ts";
@@ -18,40 +15,48 @@ import { deniedReply, type ProxyErrorReply } from "./proxy-error-reply.ts";
  * for host bind sources before it judges, and guards and provisions the volume after it allows.
  */
 
+/** The daemon's answers completed for host bind mounts, or the refusal to send. */
+export type HostBindAnswers =
+  | { readonly kind: "resolved"; readonly dockerObjects: ResolvedDockerObjects }
+  | { readonly kind: "refused"; readonly reply: ProxyErrorReply };
+
 /** The daemon's answers completed with the host bind sources and SELinux, or the refusal. */
 export async function resolveHostBindAnswers(
   request: DockerRequest,
   resolved: ResolvedDockerObjects,
   context: DockerProxyContext,
-): Promise<ResolvedDockerObjects | ProxyErrorReply> {
+): Promise<HostBindAnswers> {
   const sources = await resolveHostBindSources(request.references.hostBindSources, context.objects);
-  if (sources.kind === "replaced") {
+  if (sources.kind === "refused") {
     const reason = `host bind mount "${sources.source}" is not allowed: ${sources.reason}`;
-    return deniedReply(deny(reason, "forbidden"));
+    return { kind: "refused", reply: deniedReply(deny(reason, "forbidden")) };
   }
   const selinux = request.references.selinuxRelabel
     ? await readDaemonSelinux(context.daemon)
     : null;
   return {
-    ...resolved,
-    hostBindSource: (source) => sources.resolutions.get(source) ?? null,
-    daemonReportsSelinux: () => selinux,
+    kind: "resolved",
+    dockerObjects: {
+      ...resolved,
+      hostBindSource: (source) => sources.resolutions.get(source) ?? null,
+      daemonReportsSelinux: () => selinux,
+    },
   };
 }
 
 /**
- * Refuses a request that would make the daemon open the Docker workspace volume after the
- * workspace directory was moved or replaced; `null` lets the request continue.
+ * Refuses a request that would make the daemon open the Docker workspace volume when the workspace
+ * directory it is bound to may not be opened; `null` lets the request continue.
  */
-export async function refuseReplacedWorkspace(
+export async function refuseChangedWorkspace(
   matched: DockerRouteMatch,
   context: DockerProxyContext,
 ): Promise<ProxyErrorReply | null> {
   if (matched.policy.opensVolumes !== true || context.objects.dockerWorkspaceVolume() === null) {
     return null;
   }
-  if (await canOpenWorkspace(context.objects)) return null;
-  return deniedReply(deny(replacedReason(context.objects), "forbidden"));
+  const refusal = await workspaceDirectoryRefusal(context.objects);
+  return refusal === null ? null : deniedReply(deny(refusal, "forbidden"));
 }
 
 /**

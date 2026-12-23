@@ -160,6 +160,8 @@ Agent Docker objects.
 - A failed identity check says that the workspace directory was moved or replaced since the agent was
   opened, and asks to restore the original directory. It does not suggest reopening the agent,
   because opening follows a symlink left at that path.
+- An agent opened with another workspace directory than its Docker workspace volume is bound to is
+  refused with both paths. The volume is not recreated.
 - Docker's own subpath errors are relayed, with the Docker workspace volume's name and its path on
   the daemon replaced by the workspace directory.
 - A failure to create the Docker workspace volume or a missing source directory fails that create

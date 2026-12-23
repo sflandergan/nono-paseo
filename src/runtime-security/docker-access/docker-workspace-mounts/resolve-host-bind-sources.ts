@@ -4,12 +4,12 @@ import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import type { HostBindSourceResolution } from "../request-policy/resolved-docker-objects.ts";
 import { resolveSymlinks } from "../symlink-resolution.ts";
 import type { HostBindSource } from "./host-bind-source.ts";
-import { canOpenWorkspace, replacedReason } from "./workspace-directory-check.ts";
+import { workspaceDirectoryRefusal } from "./workspace-directory-check.ts";
 
 /** Resolves the host bind sources of one request after checking the workspace directory. */
 
 export type HostBindSourcesResolution =
-  | { readonly kind: "replaced"; readonly source: HostBindSource; readonly reason: string }
+  | { readonly kind: "refused"; readonly source: HostBindSource; readonly reason: string }
   | {
       readonly kind: "resolved";
       readonly resolutions: ReadonlyMap<HostBindSource, HostBindSourceResolution>;
@@ -24,9 +24,8 @@ export async function resolveHostBindSources(
   if (first === undefined || !objects.mountPermission().allowed) {
     return { kind: "resolved", resolutions: new Map() };
   }
-  if (!(await canOpenWorkspace(objects))) {
-    return { kind: "replaced", source: first, reason: replacedReason(objects) };
-  }
+  const refusal = await workspaceDirectoryRefusal(objects);
+  if (refusal !== null) return { kind: "refused", source: first, reason: refusal };
   const resolutions = await Promise.all(
     [...new Set(sources)].map(async (source) => [source, await resolve(source)] as const),
   );

@@ -8,7 +8,6 @@ import { type AbsolutePath } from "../../absolute-path.ts";
 
 /** A workspace directory's real path and the device and inode numbers of the directory itself. */
 export interface WorkspaceDirectoryIdentity {
-  /** The directory may be gone since it was recorded. */
   readonly realPath: AbsolutePath;
   /** A decimal string, because device and inode numbers can exceed 2^53. */
   readonly device: string;
