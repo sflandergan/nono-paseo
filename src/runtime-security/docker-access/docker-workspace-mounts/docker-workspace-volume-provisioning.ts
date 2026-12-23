@@ -7,10 +7,7 @@ import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
 import type { DockerWorkspaceMountPreparation } from "../request-policy/docker-policy-decision.ts";
 import { OWNER_LABEL } from "../request-policy/owner-label.ts";
-import {
-  dockerWorkspaceVolumeName,
-  type DockerWorkspaceVolume,
-} from "./docker-workspace-volume.ts";
+import { dockerWorkspaceVolumeFor, type DockerWorkspaceVolume } from "./docker-workspace-volume.ts";
 
 /** Creates what a create with Docker workspace mounts needs on the host before it is forwarded. */
 
@@ -35,10 +32,7 @@ async function ensureDockerWorkspaceVolume(
 ): Promise<void> {
   const identity = objects.workspaceDirectoryIdentity();
   if (identity === null) throw new Error("the workspace directory is not recorded");
-  const volume: DockerWorkspaceVolume = {
-    name: dockerWorkspaceVolumeName(objects.agentId),
-    workspaceDirectory: identity.realPath,
-  };
+  const volume = dockerWorkspaceVolumeFor(objects.agentId, identity.realPath);
   const existing = await daemon.requestJson("GET", `/volumes/${volume.name}`);
   if (isOk(existing)) {
     requireBoundTo(existing.json, volume);

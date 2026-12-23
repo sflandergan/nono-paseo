@@ -165,6 +165,15 @@ test("a volume of the reserved name with other options is refused", async (t) =>
   assert.equal(messageOf(reply).includes(VOLUME), false);
 });
 
+test("a failed first lookup of the Docker workspace volume names the workspace directory instead of the volume", async (t) => {
+  const fixture = await startWorkspaceFixture(t);
+  fixture.daemon.failLookup(`/volumes/${VOLUME}`, 500, { message: `get ${VOLUME}: broken` });
+  const reply = await createBinding(fixture, "app", fixture.workspace);
+  assert.equal(reply.status, 500, reply.text);
+  assert.equal(reply.text.includes(VOLUME), false, reply.text);
+  assert.ok(messageOf(reply).includes(`get ${fixture.workspace}: broken`), reply.text);
+});
+
 test("the agent cannot mount, inspect, or remove its Docker workspace volume by name", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   assert.equal((await createBinding(fixture, "app", fixture.workspace)).status, 201);

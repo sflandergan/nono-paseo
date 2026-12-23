@@ -1,5 +1,6 @@
 import { describeError } from "../../error-description.ts";
 import { daemonUsesSelinux } from "../docker-daemon-selinux.ts";
+import { dockerWorkspaceVolumeFor } from "../docker-workspace-mounts/docker-workspace-volume.ts";
 import { provisionMounts } from "../docker-workspace-mounts/docker-workspace-volume-provisioning.ts";
 import { resolveHostBindSources } from "../docker-workspace-mounts/resolve-host-bind-sources.ts";
 import { workspaceDirectoryRefusal } from "../docker-workspace-mounts/workspace-directory-check.ts";
@@ -76,10 +77,17 @@ export async function provisionRequestedMounts(
   }
 }
 
+/** Hides the volume by its derived name, because the failure can precede recording it. */
 function provisioningFailureReply(error: unknown, context: DockerProxyContext): ProxyErrorReply {
   const described = `nono-paseo: could not prepare the Docker workspace mount: ${describeError(error)}`;
-  const volume = context.objects.dockerWorkspaceVolume();
-  const message = volume === null ? described : redactVolumeText(described, volume);
+  const identity = context.objects.workspaceDirectoryIdentity();
+  const message =
+    identity === null
+      ? described
+      : redactVolumeText(
+          described,
+          dockerWorkspaceVolumeFor(context.objects.agentId, identity.realPath),
+        );
   context.logger.warn(message);
   return { kind: "error", status: 500, message };
 }

@@ -14,6 +14,14 @@ export interface DockerWorkspaceVolume {
   readonly workspaceDirectory: AbsolutePath;
 }
 
+/** The volume that stands for this workspace directory, whether or not it exists yet. */
+export function dockerWorkspaceVolumeFor(
+  agentId: AgentId,
+  workspaceDirectory: AbsolutePath,
+): DockerWorkspaceVolume {
+  return { name: dockerWorkspaceVolumeName(agentId), workspaceDirectory };
+}
+
 /** The agent's volume name; its reserved prefix keeps any client from creating it. */
 export function dockerWorkspaceVolumeName(agentId: AgentId): VolumeName {
   const name = parseVolumeName(
