@@ -1,5 +1,6 @@
 import { realpath, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { hasErrorCode } from "../error-code.ts";
 import { describeError } from "../error-description.ts";
 
 /**
@@ -18,7 +19,7 @@ declare const filePathBrand: unique symbol;
 export type FilePath = string & { readonly [filePathBrand]: "FilePath" };
 
 /** Names the file in diagnostics produced while resolving it. */
-export type FileRole = "Docker CLI plugin";
+export type FileRole = "Docker CLI plugin" | "nono executable";
 
 /**
  * Resolves an existing regular file into its canonical `FilePath`.
@@ -37,7 +38,7 @@ export async function resolveFilePath(file: string, fileRole: FileRole): Promise
   try {
     canonical = await realpath(file);
   } catch (error) {
-    if (isMissingPathError(error)) {
+    if (hasErrorCode(error, "ENOENT") || hasErrorCode(error, "ENOTDIR")) {
       throw new Error(`The ${fileRole} "${file}" does not exist. Choose an existing file.`);
     }
     throw new Error(
@@ -56,11 +57,4 @@ export async function resolveFilePath(file: string, fileRole: FileRole): Promise
     throw new Error(`The ${fileRole} "${file}" is not a file. Choose a file.`);
   }
   return canonical as FilePath;
-}
-
-function isMissingPathError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  return error.code === "ENOENT" || error.code === "ENOTDIR";
 }

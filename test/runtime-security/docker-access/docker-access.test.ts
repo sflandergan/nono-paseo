@@ -14,7 +14,7 @@ import {
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
-import type { PluginHookContext } from "@getpaseo/plugin/server";
+import type { PluginHookContext, PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { agentIdFrom } from "../../../src/runtime-security/agent-id.ts";
 import {
   agentDockerObjectsFiles,
@@ -46,8 +46,10 @@ import {
   type DirectoryPath,
   resolveDirectoryPath,
 } from "../../../src/runtime-security/profile-application/directory-path.ts";
+import type { DockerDaemonProxy } from "../../../src/runtime-security/docker-access/docker-daemon-proxy/docker-daemon-proxy.ts";
+import { dockerWorkspaceVolumeName } from "../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
 import { startFakeDockerDaemon, type FakeDockerDaemon } from "./fake-docker-daemon.ts";
-import { eventually } from "./docker-daemon-proxy/proxy-test-support.ts";
+import { eventually, messageOf, send } from "./docker-daemon-proxy/proxy-test-support.ts";
 
 /** The Docker access lifecycle: proxy sockets, buildx definitions, Docker objects, and idle builders. */
 
@@ -137,6 +139,38 @@ function createAccess(t: TestContext, fixture: Fixture, env?: NodeJS.ProcessEnv)
   });
   t.after(() => access.shutdown());
   return access;
+}
+
+/** A nono that answers `why` with `status` and reports no denied paths. */
+async function installNono(fixture: Fixture, status: string): Promise<PluginLaunchWrap> {
+  const nono = join(fixture.binDirectory, "nono");
+  await writeFile(
+    nono,
+    `#!/bin/sh
+if [ "$1" = "why" ]; then printf '{"status":"${status}","access":"read+write"}'; else printf '{"filesystem":{"deny":[]}}'; fi
+`,
+    { mode: 0o755 },
+  );
+  const workspace = await realpath(fixture.workspace);
+  return [nono, "run", "--silent", "--profile", "nolabs-ai/opencode", "--allow", workspace, "--"];
+}
+
+async function prepareMounts(
+  access: DockerAccess,
+  fixture: Fixture,
+  status = "allowed",
+): Promise<void> {
+  const workspaceDirectory = await resolveDirectoryPath(fixture.workspace, "workspace directory");
+  const launchWrap = await installNono(fixture, status);
+  await access.prepareMounts(agentIdFrom("agent-1"), workspaceDirectory, launchWrap, {
+    deadline: hookDeadlineFrom(),
+  });
+}
+
+async function savedAgentState(fixture: Fixture): Promise<Record<string, unknown>> {
+  const key = agentPathKeyFor(agentIdFrom("agent-1"));
+  const path = join(fixture.canonicalHome, "nono-paseo", "docker", "agents", `${key}.json`);
+  return JSON.parse(await readFile(path, "utf8")) as Record<string, unknown>;
 }
 
 function hookContext(agents: Readonly<Record<string, AgentState>> = {}): PluginHookContext {
@@ -263,6 +297,23 @@ function removals(fixture: Fixture): string[] {
   return fixture.daemon.received
     .filter((entry) => entry.method === "DELETE")
     .map((entry) => entry.path);
+}
+
+/** Opens an agent and creates one container that mounts its workspace directory. */
+async function openWithWorkspaceMount(t: TestContext) {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  const socketPath = await openAgent(access);
+  assert.ok(socketPath !== null);
+  await prepareMounts(access, fixture);
+  await writeFile(join(fixture.workspace, "kept.txt"), "kept");
+  const proxy = { socketPath } as DockerDaemonProxy;
+  const workspace = await realpath(fixture.workspace);
+  const body = JSON.stringify({ Image: "alpine", HostConfig: { Binds: [`${workspace}:/w`] } });
+  const reply = await send({ proxy }, "POST", "/v1.56/containers/create?name=app", body);
+  assert.equal(reply.status, 201, reply.text);
+  const volume = dockerWorkspaceVolumeName(agentIdFrom("agent-1"));
+  return { fixture, access, volume };
 }
 
 test("the Docker daemon proxy socket lies under the Paseo home and outside the agent's workspace", async (t) => {
@@ -650,4 +701,68 @@ test("the plugin-start clean-up removes the Docker builder and buildx directory 
   assert.ok(removals(fixture).includes(`/containers/${builderId}?force=1&v=1`));
   await assert.rejects(stat(directory), { code: "ENOENT" });
   assert.deepEqual(stopRequests(fixture), []);
+});
+
+test("preparing an agent's mounts saves its workspace directory identity with its Docker objects", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  await openAgent(access);
+  await prepareMounts(access, fixture);
+  const state = await savedAgentState(fixture);
+  const identity = state["workspaceDirectoryIdentity"] as { realPath: string };
+  assert.equal(identity.realPath, await realpath(fixture.workspace));
+});
+
+test("an agent whose workspace directory nono does not grant opens with Docker access and its host bind mounts are refused with the reason", async (t) => {
+  const fixture = await createFixture(t);
+  const access = createAccess(t, fixture);
+  const socketPath = await openAgent(access);
+  assert.ok(socketPath !== null);
+  await prepareMounts(access, fixture, "denied");
+  const proxy = { socketPath } as DockerDaemonProxy;
+  const workspace = await realpath(fixture.workspace);
+  const body = JSON.stringify({ Image: "alpine", HostConfig: { Binds: [`${workspace}:/w`] } });
+  const reply = await send({ proxy }, "POST", "/v1.56/containers/create?name=app", body);
+  assert.equal(reply.status, 403, reply.text);
+  assert.match(messageOf(reply), /may not use Docker workspace mounts: nono grants no access/);
+});
+
+test("an agent opened again may not mount its workspace directory until nono is asked again", async (t) => {
+  const { fixture, access } = await openWithWorkspaceMount(t);
+  const socketPath = await openAgent(access);
+  assert.ok(socketPath !== null);
+  const proxy = { socketPath } as DockerDaemonProxy;
+  const workspace = await realpath(fixture.workspace);
+  const body = JSON.stringify({ Image: "alpine", HostConfig: { Binds: [`${workspace}:/w`] } });
+  const reply = await send({ proxy }, "POST", "/v1.56/containers/create?name=again", body);
+  assert.equal(reply.status, 403, reply.text);
+  assert.match(messageOf(reply), /permission has not been checked yet/);
+});
+
+test("archiving removes the Docker workspace volume after the containers and leaves workspace files", async (t) => {
+  const { fixture, access, volume } = await openWithWorkspaceMount(t);
+  await archiveAgent(access, "agent-1");
+  // `removals` is this file's existing list of the daemon's DELETE paths.
+  const removed = removals(fixture).map((path) => path.split("?")[0]!);
+  assert.equal(removed.at(-1), `/volumes/${volume}`);
+  assert.equal(removed.filter((path) => path.startsWith("/containers/")).length, 1);
+  assert.equal(fixture.daemon.volume(volume), undefined);
+  assert.equal(await readFile(join(fixture.workspace, "kept.txt"), "utf8"), "kept");
+  await assert.rejects(savedAgentState(fixture));
+});
+
+test("archiving removes the Docker workspace volume when the workspace directory no longer exists", async (t) => {
+  const { fixture, access, volume } = await openWithWorkspaceMount(t);
+  await rm(fixture.workspace, { recursive: true });
+  await archiveAgent(access, "agent-1");
+  assert.equal(fixture.daemon.volume(volume), undefined);
+  await assert.rejects(savedAgentState(fixture));
+});
+
+test("a Docker workspace volume the daemon refuses to remove keeps the agent's file for the next plugin start", async (t) => {
+  const { fixture, access, volume } = await openWithWorkspaceMount(t);
+  fixture.daemon.volumeRemoveStatus = 409;
+  await archiveAgent(access, "agent-1");
+  const state = await savedAgentState(fixture);
+  assert.equal((state["dockerWorkspaceVolume"] as { name: string }).name, volume);
 });

@@ -1,6 +1,12 @@
 import type { AgentId } from "../agent-id.ts";
 import { agentPathKeyFor, type AgentPathKey } from "./agent-path-key.ts";
 import type { ContainerId, NetworkId } from "./docker-object-id.ts";
+import {
+  MOUNT_PERMISSION_NOT_CHECKED,
+  type MountPermission,
+} from "./docker-workspace-mounts/mount-permission.ts";
+import type { DockerWorkspaceVolume } from "./docker-workspace-mounts/docker-workspace-volume.ts";
+import type { WorkspaceDirectoryIdentity } from "./docker-workspace-mounts/workspace-directory-identity.ts";
 import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "./volume-name.ts";
 
 /**
@@ -22,6 +28,7 @@ export interface AgentDockerObjectsSnapshot {
   readonly containers: ReadonlySet<ContainerId>;
   readonly networks: ReadonlySet<NetworkId>;
   readonly volumes: ReadonlySet<VolumeName>;
+  readonly mountPermission: MountPermission;
 }
 
 /** The saved contents of the file that keeps one agent's Docker objects. */
@@ -34,6 +41,10 @@ export interface AgentDockerObjectsState {
   readonly anonymousVolumeCount: number;
   /** The container that is the agent's Docker builder, or `null`; always one of `containers`. */
   readonly dockerBuilder: ContainerId | null;
+  /** The identity recorded when Paseo last opened the agent. */
+  readonly workspaceDirectoryIdentity: WorkspaceDirectoryIdentity | null;
+  /** Recorded before the volume is created, so clean-up always finds it. */
+  readonly dockerWorkspaceVolume: DockerWorkspaceVolume | null;
 }
 
 /**
@@ -63,6 +74,19 @@ export interface AgentDockerObjects {
    * resolves when the new state is saved. Removing that container clears the record.
    */
   recordDockerBuilder(id: ContainerId): Promise<void>;
+  workspaceDirectoryIdentity(): WorkspaceDirectoryIdentity | null;
+  /** Kept apart from `volumes()`, so the agent cannot reach it by name. */
+  dockerWorkspaceVolume(): DockerWorkspaceVolume | null;
+  mountPermission(): MountPermission;
+  /** Refuses Docker workspace mounts until the permission is checked again; nothing is saved. */
+  resetMountPermission(): void;
+  /** Saves the identity and keeps the permission in memory. */
+  recordWorkspaceDirectory(
+    identity: WorkspaceDirectoryIdentity | null,
+    permission: MountPermission,
+  ): Promise<void>;
+  recordDockerWorkspaceVolume(volume: DockerWorkspaceVolume): Promise<void>;
+  forgetDockerWorkspaceVolume(): Promise<void>;
   /** Returns a read-only copy of the objects at this moment for the request policy. */
   snapshot(): AgentDockerObjectsSnapshot;
   /** Saves the current state even when nothing changed; resolves when saved. Never rejects. */
@@ -101,6 +125,25 @@ export function createAgentDockerObjects(
         current.containers.add(id);
         current.dockerBuilder = id;
       }),
+    workspaceDirectoryIdentity: () => objects.workspaceDirectoryIdentity,
+    dockerWorkspaceVolume: () => objects.dockerWorkspaceVolume,
+    mountPermission: () => objects.mountPermission,
+    resetMountPermission: () => {
+      objects.mountPermission = MOUNT_PERMISSION_NOT_CHECKED;
+    },
+    recordWorkspaceDirectory: (identity, permission) =>
+      change((current) => {
+        current.workspaceDirectoryIdentity = identity;
+        current.mountPermission = permission;
+      }),
+    recordDockerWorkspaceVolume: (volume) =>
+      change((current) => {
+        current.dockerWorkspaceVolume = volume;
+      }),
+    forgetDockerWorkspaceVolume: () =>
+      change((current) => {
+        current.dockerWorkspaceVolume = null;
+      }),
     snapshot: () => snapshotObjects(objects),
     saveState: () => save(snapshotOf(objects)),
     reserveAnonymousVolumeName: () => {
@@ -119,6 +162,10 @@ interface MutableObjects {
   readonly volumes: Set<VolumeName>;
   anonymousVolumeCount: number;
   dockerBuilder: ContainerId | null;
+  workspaceDirectoryIdentity: WorkspaceDirectoryIdentity | null;
+  dockerWorkspaceVolume: DockerWorkspaceVolume | null;
+  /** Not saved: it is checked each time Paseo opens the agent. */
+  mountPermission: MountPermission;
 }
 
 function mutableObjects(state: AgentDockerObjectsState): MutableObjects {
@@ -133,6 +180,9 @@ function mutableObjects(state: AgentDockerObjectsState): MutableObjects {
       state.dockerBuilder !== null && state.containers.includes(state.dockerBuilder)
         ? state.dockerBuilder
         : null,
+    workspaceDirectoryIdentity: state.workspaceDirectoryIdentity,
+    dockerWorkspaceVolume: state.dockerWorkspaceVolume,
+    mountPermission: MOUNT_PERMISSION_NOT_CHECKED,
   };
 }
 
@@ -144,6 +194,8 @@ function snapshotOf(objects: MutableObjects): AgentDockerObjectsState {
     volumes: [...objects.volumes],
     anonymousVolumeCount: objects.anonymousVolumeCount,
     dockerBuilder: objects.dockerBuilder,
+    workspaceDirectoryIdentity: objects.workspaceDirectoryIdentity,
+    dockerWorkspaceVolume: objects.dockerWorkspaceVolume,
   };
 }
 
@@ -153,6 +205,7 @@ function snapshotObjects(objects: MutableObjects): AgentDockerObjectsSnapshot {
     containers: new Set(objects.containers),
     networks: new Set(objects.networks),
     volumes: new Set(objects.volumes),
+    mountPermission: objects.mountPermission,
   };
 }
 

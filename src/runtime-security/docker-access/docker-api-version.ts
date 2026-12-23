@@ -27,6 +27,14 @@ if (reviewedDockerApiVersion === null) {
  */
 export const REVIEWED_DOCKER_API_VERSION: DockerApiVersion = reviewedDockerApiVersion;
 
+const volumeSubpathApiVersion = parseDockerApiVersion("1.45");
+if (volumeSubpathApiVersion === null) {
+  throw new Error("The volume subpath Docker API version must have the major.minor form.");
+}
+
+/** The oldest Docker API version with volume subpaths (Docker 26). */
+export const VOLUME_SUBPATH_API_VERSION: DockerApiVersion = volumeSubpathApiVersion;
+
 /** Returns a `major.minor` Docker API version, or `null` for anything else. */
 export function parseDockerApiVersion(value: unknown): DockerApiVersion | null {
   return typeof value === "string" && DOCKER_API_VERSION_PATTERN.test(value)

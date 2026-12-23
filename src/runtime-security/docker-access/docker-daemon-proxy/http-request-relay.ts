@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { describeError } from "../../error-description.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import { DaemonReplyTooLargeError, parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
+import { DaemonReplyTooLargeError, readBody } from "../docker-daemon-client.ts";
 import { isDeny } from "../request-policy/docker-policy-decision.ts";
 import { matchDockerRoute } from "../request-policy/docker-request-policy.ts";
 import type {
@@ -10,12 +10,18 @@ import type {
   DockerRequestBody,
 } from "../request-policy/docker-route-policy.ts";
 import {
+  daemonReplyBodyText,
+  parseDaemonReplyBody,
+  type DaemonReplyBody,
+} from "./daemon-reply-body.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
+import {
   decideRequest,
   forwardTarget,
   forwardedBodyText,
-  type DockerProxyContext,
   type ForwardedDockerRequest,
 } from "./docker-request-decision.ts";
+import { hideVolume, relayHidingVolume, volumeToHide } from "./docker-workspace-mount-replies.ts";
 import { BUFFERED_RESPONSE_LIMIT_BYTES, readStrictJsonBodyBytes } from "./proxy-body.ts";
 import { daemonReplyHeaders, forwardRequestHeaders } from "./proxy-headers.ts";
 import {
@@ -156,7 +162,13 @@ async function relayDaemonReply(
   const handling = inFlight.request.routeMatch.policy.daemonResponse;
   const responseContext = daemonResponseContext(inFlight);
   const headers = daemonReplyHeaders(daemonResponse.headers, handling, responseContext);
+  const routeName = inFlight.request.routeMatch.policy.route.name;
+  const volume = volumeToHide(routeName, status, context);
   if (handling?.body === undefined && handling?.changes === undefined) {
+    if (volume !== null) {
+      const reply = { status, headers, routeName, volume };
+      return relayHidingVolume(daemonResponse, res, reply, context);
+    }
     res.writeHead(status, headers);
     // A held response (for example `POST /containers/{id}/wait`) sends its headers long before its
     // body; without flushing, Node holds them until the first body chunk and the client deadlocks.
@@ -165,13 +177,15 @@ async function relayDaemonReply(
     return;
   }
   const text = await readReplyBody(daemonResponse, status, inFlight, context);
-  const json = parseJsonOrNull(text);
+  const received = parseDaemonReplyBody(text);
+  const json = received.kind === "json" ? received.json : null;
   await applyReplyObjectChanges(status, text, json, inFlight, context);
-  const shaped =
-    handling?.body === undefined
-      ? json
-      : handling.body(json, context.objects.snapshot(), responseContext);
-  const body = json === null ? text : JSON.stringify(shaped);
+  const shaped: DaemonReplyBody =
+    received.kind === "text" || handling?.body === undefined
+      ? received
+      : { kind: "json", json: handling.body(json, context.objects.snapshot(), responseContext) };
+  const shown = volume === null ? shaped : await hideVolume(shaped, routeName, volume, context);
+  const body = daemonReplyBodyText(shown);
   res.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body, "utf8") });
   res.end(body);
 }

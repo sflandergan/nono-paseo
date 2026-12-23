@@ -16,9 +16,10 @@ context](contexts/runtime-security/CONTEXT.md).
   OpenCode runtime directory, git access for linked worktrees (git common directory read-write),
   and read-only access to the GitHub CLI configuration directory; checking prerequisites;
   pulling the missing official pack once; running the
-  per-agent Docker daemon proxy and its Docker request policy; creating, starting, idling, and
-  removing each agent's Docker builder, writing its buildx builder definition, and preparing its
-  Docker client configuration directory.
+  per-agent Docker daemon proxy and its Docker request policy; determining and serving each
+  agent's Docker workspace mounts; creating, starting, idling, and removing each agent's Docker
+  builder, writing its buildx builder definition, and preparing its Docker client configuration
+  directory.
 
 ## Hook boundary
 
@@ -47,6 +48,10 @@ the raw daemon socket, so the proxy is the only path to Docker. On Linux, nono d
 pathname unix-socket connects by default, so a sandbox whose user can reach the daemon socket can
 bypass the proxy; that gap predates Docker access and is out of scope (see
 [ADR 0003](adr/0003-docker-access-through-filtering-proxy.md)).
+
+The only host bind mounts an agent may use are Docker workspace mounts;
+[ADR 0008](adr/0008-docker-workspace-mounts-through-volume-subpaths.md) records how they are
+confined and which risks are accepted.
 
 The Docker builder is a plugin-created container with `seccomp=unconfined` and
 `apparmor=unconfined`; a build step that escapes BuildKit lands in that unprivileged container,

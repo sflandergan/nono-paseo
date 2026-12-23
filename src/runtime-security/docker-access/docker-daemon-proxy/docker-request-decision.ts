@@ -1,8 +1,6 @@
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
-import type { AgentDockerBuilder } from "../docker-builder/docker-builders.ts";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
 import type { DockerApiVersion } from "../docker-api-version.ts";
-import type { DockerApiVersionLookup, DockerDaemonClient } from "../docker-daemon-client.ts";
+import type { DockerApiVersionLookup } from "../docker-daemon-client.ts";
 import { resolveDockerObjectReferences } from "../docker-object-resolution.ts";
 import {
   isDeny,
@@ -13,6 +11,12 @@ import { judgeDockerRequest, readDockerRequest } from "../request-policy/docker-
 import type { DockerRequest, DockerRouteMatch } from "../request-policy/docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../request-policy/resolved-docker-objects.ts";
 import type { VolumeName } from "../volume-name.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
+import {
+  provisionRequestedMounts,
+  refuseChangedWorkspace,
+  resolveHostBindAnswers,
+} from "./docker-workspace-mount-requests.ts";
 import {
   daemonLookupErrorReply,
   deniedReply,
@@ -25,17 +29,6 @@ import {
  * daemon's API version, resolves its references, judges it, and reserves anonymous volume names.
  * Derives the daemon target path and body text for an allowed request.
  */
-
-/** The daemon, agent objects, logger, and cached API version of one running Docker daemon proxy. */
-export interface DockerProxyContext {
-  readonly daemon: DockerDaemonClient;
-  readonly objects: AgentDockerObjects;
-  /** The agent's Docker builder: provisioned on its inspect or on a container list, and busy while an exec stream into it is open. */
-  readonly dockerBuilder: AgentDockerBuilder;
-  readonly logger: DockerAccessLogger;
-  /** The daemon's API version once a lookup succeeds; `null` retries it on the next request. */
-  knownApiVersion: DockerApiVersion | null;
-}
 
 /** An allowed request in flight to the daemon, with what its route's response handling inspects. */
 export interface ForwardedDockerRequest {
@@ -74,19 +67,25 @@ export async function decideRequest(
   if (resolution.kind === "daemon-error") {
     return daemonLookupErrorReply(resolution, context.logger);
   }
+  const hostBinds = await resolveHostBindAnswers(request, resolution.resolved, context);
+  if (hostBinds.kind === "refused") return hostBinds.reply;
   const judged = judgeDockerRequest(
     request,
     context.objects.snapshot(),
-    resolution.resolved,
+    hostBinds.dockerObjects,
     daemonApiVersion,
   );
   if (isDeny(judged)) return deniedReply(judged);
+  const failure =
+    (await refuseChangedWorkspace(matched, context)) ??
+    (await provisionRequestedMounts(judged, context));
+  if (failure !== null) return failure;
   const completed = reserveAnonymousVolumeNames(judged, context.objects);
   return {
     kind: "forward",
     allowed: completed.allowed,
     request,
-    resolved: resolution.resolved,
+    resolved: hostBinds.dockerObjects,
     daemonApiVersion,
     reservedVolumeNames: completed.reservedVolumeNames,
   };

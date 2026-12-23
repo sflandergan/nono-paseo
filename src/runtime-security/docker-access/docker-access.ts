@@ -1,11 +1,14 @@
-import type { PluginHookContext } from "@getpaseo/plugin/server";
+import type { PluginHookContext, PluginLaunchWrap } from "@getpaseo/plugin/server";
 import type { AgentId } from "../agent-id.ts";
+import { describeError } from "../error-description.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
+import type { NonoQueryOptions } from "../profile-application/nono-directory-access.ts";
 import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import {
   agentDockerObjectsFiles,
   type AgentDockerObjectsFiles,
 } from "./agent-docker-objects-file.ts";
+import type { AgentDockerObjects } from "./agent-docker-objects.ts";
 import { createAgentDockerObjectsRemoval } from "./agent-docker-objects-removal.ts";
 import { createAgentProxyRegistry } from "./agent-proxy-registry.ts";
 import { createArchivedAgentCleanUp } from "./archived-agent-clean-up.ts";
@@ -16,6 +19,7 @@ import { setupDockerClientConfiguration } from "./docker-client-configuration.ts
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
 import type { AgentLaunchDockerAccess } from "./agent-launch-docker-access.ts";
 import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
+import { checkMountPermission } from "./docker-workspace-mounts/mount-permission-check.ts";
 
 /**
  * The Docker access lifecycle for one plugin process: composes the daemon socket, buildx builder
@@ -55,11 +59,22 @@ export interface DockerAccess {
     deadline: number,
   ): Promise<AgentLaunchDockerAccess | null>;
   /**
+   * Checks whether the agent may use Docker workspace mounts and saves its workspace directory
+   * identity. Call it after `openAgent` returned access. A refusal is logged with its reason.
+   * Creates no volume. Never throws.
+   */
+  prepareMounts(
+    agentId: AgentId,
+    workspaceDirectory: DirectoryPath,
+    launchWrap: PluginLaunchWrap,
+    options: NonoQueryOptions,
+  ): Promise<void>;
+  /**
    * Stops the agent's proxy and forgets its Docker builder, waiting for its provisioning, then
-   * removes its Docker objects from the daemon, containers first, then networks, then volumes;
-   * once nothing is left its buildx and Docker client configuration directories are deleted before
-   * its file; a directory that cannot be removed is reported and keeps the agent's file for the
-   * next plugin start.
+   * removes its Docker objects from the daemon, containers first, then networks, then volumes,
+   * then the Docker workspace volume; once nothing is left its buildx and Docker client
+   * configuration directories are deleted before its file; a directory that cannot be removed is
+   * reported and keeps the agent's file for the next plugin start.
    */
   archiveAgent(agentId: AgentId, context: PluginHookContext): Promise<void>;
   /**
@@ -110,17 +125,44 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
     removal,
     dockerBuilders,
   });
-  async function saveAgentFile(agentId: AgentId): Promise<void> {
+  async function agentDockerObjectsOf(agentId: AgentId): Promise<AgentDockerObjects> {
     const files = await loadAgentDockerObjectsFiles();
-    const objects = await files.getOrCreate(agentId);
-    await objects.saveState();
+    return files.getOrCreate(agentId);
+  }
+
+  async function prepareMounts(
+    agentId: AgentId,
+    workspaceDirectory: DirectoryPath,
+    launchWrap: PluginLaunchWrap,
+    options: NonoQueryOptions,
+  ): Promise<void> {
+    try {
+      const objects = await agentDockerObjectsOf(agentId);
+      const { identity, permission } = await checkMountPermission(
+        workspaceDirectory,
+        launchWrap,
+        options,
+      );
+      await objects.recordWorkspaceDirectory(identity, permission);
+      if (!permission.allowed) warnMountsRefused(agentId, permission.reason);
+    } catch (error) {
+      warnMountsRefused(agentId, describeError(error));
+    }
+  }
+
+  function warnMountsRefused(agentId: AgentId, reason: string): void {
+    deps.logger.warn(
+      `nono-paseo: agent "${agentId}" may not use Docker workspace mounts: ${reason}`,
+    );
   }
   return {
     async openAgent(agentId, context, deadline) {
       cleanUp.start(context);
       const proxy = await proxyRegistry.open(agentId);
       if (proxy === null) return null;
-      await saveAgentFile(agentId);
+      const objects = await agentDockerObjectsOf(agentId);
+      objects.resetMountPermission();
+      await objects.saveState();
       const [buildx, dockerClientConfigurationDirectory] = await Promise.all([
         setupBuildxBuilderDefinition(agentId, {
           logger: deps.logger,
@@ -142,6 +184,7 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
       ]);
       return { socketPath: proxy.socketPath, buildx, dockerClientConfigurationDirectory };
     },
+    prepareMounts,
     async archiveAgent(agentId, context) {
       cleanUp.start(context);
       await proxyRegistry.stop(agentId);

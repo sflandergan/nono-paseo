@@ -32,6 +32,10 @@ the host daemon. On Ubuntu 24.04 hosts that requires allowing unprivileged user 
 (`kernel.apparmor_restrict_unprivileged_userns=0`, as CI sets on its runner, or an AppArmor profile
 granting `userns` to rootlesskit); without it the builder exits at start and builds fail.
 
+The Docker workspace mount scenario uses a Docker volume as its workspace. The suite mounts the
+volume into its container at the volume's own mountpoint path on the Docker host, because the host's
+Docker daemon opens mount sources, and removes it at the end.
+
 A gate passes only when its commands run and pass. An unavailable command, install, Docker, kernel
 enforcement, or artifact is reported as unavailable or failed with the exact command and exit code;
 it is never a skip or a substitute run.

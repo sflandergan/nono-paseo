@@ -3,15 +3,18 @@ import { withTimeout } from "./commands.ts";
 import type { Environment } from "./environment.ts";
 import { PROVIDER, WORKTREE } from "./fixture-worktree.ts";
 
-/** Creates a scripted-model OpenCode agent in the fixture worktree and tracks it for cleanup. */
+// Creates, archives, and tracks the sandboxed agents integration scenarios run.
+
+/** Creates a scripted-model OpenCode agent in `cwd` and tracks it for cleanup. */
 export async function createAgent(
   environment: Environment,
   marker: string,
   title: string,
+  cwd: string = WORKTREE,
 ): Promise<PaseoAgentHandle> {
   const agent = await environment.client.agents.create({
     config: { provider: PROVIDER },
-    cwd: WORKTREE,
+    cwd,
     env: { PASEO_NONO_TEST_MARKER: marker },
     title,
   });

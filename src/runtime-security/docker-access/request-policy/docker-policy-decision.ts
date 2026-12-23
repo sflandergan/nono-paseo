@@ -1,3 +1,4 @@
+import type { ResolvedPath } from "../resolved-path.ts";
 import type { VolumeName } from "../volume-name.ts";
 
 /**
@@ -25,10 +26,17 @@ export interface DockerRequestToForward {
 /** The category a denial reports to the Docker client. */
 export type DenialStatus = "forbidden" | "malformed" | "not-found";
 
+/** What the proxy must do before it forwards a create with Docker workspace mounts. */
+export interface DockerWorkspaceMountPreparation {
+  /** Missing sources inside the workspace directory. */
+  readonly directoriesToCreate: readonly ResolvedPath[];
+}
+
 /** An allowed request, as the proxy will forward it. */
 export interface Allow {
   readonly decision: "allow";
   readonly request: DockerRequestToForward;
+  readonly dockerWorkspaceMounts?: DockerWorkspaceMountPreparation;
 }
 
 /** A denied request: the reported category and the reason the policy refused it. */

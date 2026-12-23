@@ -5,8 +5,8 @@ import {
   HOST_COMMAND_OUTPUT_LIMIT_BYTES,
   hostCommandTimeoutMs,
 } from "../host-command-limits.ts";
+import { isJsonObject } from "../json-object.ts";
 import { type FilePath, resolveFilePath } from "../profile-application/file-path.ts";
-import { isJsonObject } from "./strict-json.ts";
 import type { UnixSocketPath } from "./unix-socket-path.ts";
 
 /**

@@ -5,6 +5,8 @@ import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
 import { setTrustedContainerUser, stopModelServerQuietly } from "./commands.ts";
+import { uniqueName } from "./fixture-worktree.ts";
+import { hostDocker } from "./host-docker.ts";
 import {
   DAEMON_CONFIG,
   DAEMON_PORT,
@@ -12,6 +14,9 @@ import {
   PASEO_HOME_VARIABLE,
   USER_HOME,
 } from "./paseo-daemon.ts";
+
+// Starts and stops the disposable integration container, sharing the Docker socket and a
+// workspace directory with it.
 
 export const INTEGRATION_DIR = fileURLToPath(new URL("..", import.meta.url));
 export const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -29,6 +34,15 @@ export const DOCKER_BUILDER_IDLE_MS = 5_000;
 export interface ContainerHandle {
   readonly container: StartedTestContainer;
   readonly logs: string[];
+  /** A directory at the same path on the Docker host and in the Paseo container. */
+  readonly mountsDirectory: string;
+}
+
+/** A Docker volume mounted at its daemon mountpoint path inside the Paseo container. */
+interface SharedMount {
+  readonly volumeName: string;
+  /** The volume's daemon mountpoint, which is also its path in the container. */
+  readonly directory: string;
 }
 
 /** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
@@ -77,7 +91,14 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   const socketPath = hostDockerSocket();
   const socketGroup = await dockerSocketGroup(socketPath);
   setTrustedContainerUser(`paseo:${socketGroup}`);
-  const container = await configureContainer(image, logs, socketPath, socketGroup).start();
+  const sharedMount = await createSharedMount();
+  const container = await configureContainer(
+    image,
+    logs,
+    socketPath,
+    socketGroup,
+    sharedMount,
+  ).start();
   const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], {
     user: `paseo:${socketGroup}`,
   });
@@ -89,8 +110,9 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   t.after(async () => {
     await stopModelServerQuietly(container);
     await container.stop();
+    await removeSharedMount(sharedMount);
   });
-  return { container, logs };
+  return { container, logs, mountsDirectory: sharedMount.directory };
 }
 
 function configureContainer(
@@ -98,6 +120,7 @@ function configureContainer(
   logs: string[],
   socketPath: string,
   socketGroup: string,
+  sharedMount: SharedMount,
 ): GenericContainer {
   return image
     .withUser(`paseo:${socketGroup}`)
@@ -122,7 +145,10 @@ function configureContainer(
     .withWaitStrategy(
       Wait.forHttp("/api/health", DAEMON_PORT).forStatusCode(200).withStartupTimeout(180_000),
     )
-    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
+    .withBindMounts([
+      { source: socketPath, target: "/var/run/docker.sock", mode: "rw" },
+      { source: sharedMount.volumeName, target: sharedMount.directory, mode: "rw" },
+    ])
     .withDroppedCapabilities("ALL")
     .withSecurityOpt("no-new-privileges")
     .withCopyFilesToContainer(fixtureCopies())
@@ -132,6 +158,41 @@ function configureContainer(
         if (logs.length > 2000) logs.shift();
       });
     });
+}
+
+/**
+ * Creates a Docker volume and mounts it into the container at the daemon's mountpoint path, so
+ * both sides see the same path and contents on a filesystem the nono sandbox can grant.
+ */
+async function createSharedMount(): Promise<SharedMount> {
+  const volumeName = uniqueName("nono-paseo-mounts");
+  await hostDocker(["volume", "create", volumeName]);
+  const mountpoint = await hostDocker([
+    "volume",
+    "inspect",
+    "--format",
+    "{{.Mountpoint}}",
+    volumeName,
+  ]);
+  const directory = mountpoint.trim();
+  // The daemon mounts a fresh volume root-owned; the fixture user writes the workspace.
+  await hostDocker([
+    "run",
+    "--rm",
+    "--user",
+    "root",
+    "-v",
+    `${volumeName}:/shared`,
+    "alpine:3.20",
+    "chmod",
+    "777",
+    "/shared",
+  ]);
+  return { volumeName, directory };
+}
+
+async function removeSharedMount(sharedMount: SharedMount): Promise<void> {
+  await hostDocker(["volume", "rm", "-f", sharedMount.volumeName]).catch(() => undefined);
 }
 
 function materializeHomeCommand(): string {

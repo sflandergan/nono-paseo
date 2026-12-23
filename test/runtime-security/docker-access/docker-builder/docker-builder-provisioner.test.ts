@@ -42,6 +42,8 @@ async function createFixture(t: TestContext): Promise<Fixture> {
       volumes: [],
       anonymousVolumeCount: 0,
       dockerBuilder: null,
+      workspaceDirectoryIdentity: null,
+      dockerWorkspaceVolume: null,
     },
     async () => {},
   );

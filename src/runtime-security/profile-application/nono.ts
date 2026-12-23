@@ -1,13 +1,12 @@
-import { execFile } from "node:child_process";
 import { constants } from "node:fs";
-import { access, realpath, stat } from "node:fs/promises";
+import { access, stat } from "node:fs/promises";
 import { delimiter, join } from "node:path";
 import type { PluginLaunchWrap } from "@getpaseo/plugin/server";
 import { hookDeadlineFrom } from "../hook-budget.ts";
-import { HOST_COMMAND_OUTPUT_LIMIT_BYTES } from "../host-command-limits.ts";
 import { type DirectoryPath, isWithinDirectory } from "./directory-path.ts";
-import type { FilePath } from "./file-path.ts";
+import { type FilePath, resolveFilePath } from "./file-path.ts";
 import type { GitDirectories } from "./git-directory.ts";
+import { runNono, type NonoOutput } from "./nono-command.ts";
 
 /**
  * Builds the nono launch command for an OpenCode agent: locates nono, ensures its official
@@ -69,7 +68,7 @@ export interface BuildNonoLaunchCommandOptions {
   readonly deadline?: number;
 }
 
-const OPENCODE_PACK = "nolabs-ai/opencode";
+export const OPENCODE_PACK = "nolabs-ai/opencode";
 const NONO_EXECUTABLE = "nono";
 const PROFILE_CHECK_TIMEOUT_MS = 20_000;
 const PACK_PULL_TIMEOUT_MS = 20_000;
@@ -100,11 +99,6 @@ export async function buildNonoLaunchCommand(
   return buildNonoArguments(executable, input);
 }
 
-interface NonoOutput {
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
 type ProfileInspection =
   | { readonly status: "usable" }
   | { readonly status: "missing" }
@@ -114,7 +108,7 @@ type ProfileInspection =
 let packPull: Promise<void> | undefined;
 
 function buildNonoArguments(
-  executable: string,
+  executable: FilePath,
   input: BuildNonoLaunchCommandInput,
 ): PluginLaunchWrap {
   const { scope, openCodeRuntimeDirectory, gitDirectories, gitHubCliConfigurationDirectory } =
@@ -204,7 +198,7 @@ function grantOutsideScope(
   return isWithinDirectory({ scope, candidate: directory }) ? [] : [flag, directory];
 }
 
-async function findNonoExecutable(): Promise<string> {
+async function findNonoExecutable(): Promise<FilePath> {
   for (const directory of (process.env.PATH ?? "").split(delimiter)) {
     if (directory === "") {
       continue;
@@ -216,7 +210,7 @@ async function findNonoExecutable(): Promise<string> {
         continue;
       }
       await access(candidate, constants.X_OK);
-      return await realpath(candidate);
+      return await resolveFilePath(candidate, "nono executable");
     } catch {
       // This PATH entry does not contain a usable nono executable.
     }
@@ -228,7 +222,7 @@ async function findNonoExecutable(): Promise<string> {
 }
 
 async function ensureOpenCodePack(
-  executable: string,
+  executable: FilePath,
   signal: AbortSignal | undefined,
   deadline: number,
 ): Promise<void> {
@@ -259,19 +253,17 @@ async function ensureOpenCodePack(
 }
 
 async function inspectOpenCodeProfile(
-  executable: string,
+  executable: FilePath,
   signal: AbortSignal | undefined,
   deadline: number,
 ): Promise<ProfileInspection> {
   const timeout = remainingTimeout(PROFILE_CHECK_TIMEOUT_MS, deadline);
   let output: NonoOutput;
   try {
-    output = await runNono(
-      executable,
-      ["profile", "show", OPENCODE_PACK, "--json"],
+    output = await runNono(executable, ["profile", "show", OPENCODE_PACK, "--json"], {
       signal,
       timeout,
-    );
+    });
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) {
       throw error;
@@ -314,7 +306,7 @@ function isMissingPackMessage(stderr: unknown): boolean {
 }
 
 function pullOpenCodePackOnce(
-  executable: string,
+  executable: FilePath,
   signal: AbortSignal | undefined,
   deadline: number,
 ): Promise<void> {
@@ -325,14 +317,14 @@ function pullOpenCodePackOnce(
 }
 
 async function runPackPull(
-  executable: string,
+  executable: FilePath,
   signal: AbortSignal | undefined,
   deadline: number,
 ): Promise<void> {
   signal?.throwIfAborted();
   const timeout = remainingTimeout(PACK_PULL_TIMEOUT_MS, deadline);
   try {
-    await runNono(executable, ["pull", OPENCODE_PACK], signal, timeout);
+    await runNono(executable, ["pull", OPENCODE_PACK], { signal, timeout });
   } catch (error) {
     if (signal?.aborted || isAbortError(error)) {
       throw error;
@@ -382,36 +374,6 @@ function remainingTimeout(maximum: number, deadline: number): number {
     );
   }
   return Math.min(maximum, remaining);
-}
-
-function runNono(
-  executable: string,
-  args: readonly string[],
-  signal: AbortSignal | undefined,
-  timeout: number,
-): Promise<NonoOutput> {
-  return new Promise((resolve, reject) => {
-    execFile(
-      executable,
-      [...args],
-      {
-        encoding: "utf8",
-        timeout,
-        maxBuffer: HOST_COMMAND_OUTPUT_LIMIT_BYTES,
-        signal,
-      },
-      (error, stdout, stderr) => {
-        if (error) {
-          if (typeof (error as Error & { stderr?: unknown }).stderr !== "string") {
-            (error as Error & { stderr?: string }).stderr = stderr;
-          }
-          reject(error);
-          return;
-        }
-        resolve({ stdout, stderr });
-      },
-    );
-  });
 }
 
 function describeProfileProblem(stdout: string): string | null {

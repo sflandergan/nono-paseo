@@ -8,7 +8,7 @@ import type { AgentDockerBuilder } from "../docker-builder/docker-builders.ts";
 import type { DockerAccessLogger } from "../docker-access-logger.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { UnixSocketPath } from "../unix-socket-path.ts";
-import type { DockerProxyContext } from "./docker-request-decision.ts";
+import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import { failRequest, relayHttpRequest } from "./http-request-relay.ts";
 import { failUpgrade, relayUpgradeRequest } from "./upgrade-request-relay.ts";
 

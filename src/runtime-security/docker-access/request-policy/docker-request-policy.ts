@@ -1,3 +1,4 @@
+import { isJsonObject } from "../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../agent-docker-objects.ts";
 import {
   compareDockerApiVersions,
@@ -6,7 +7,7 @@ import {
   type DockerApiVersion,
 } from "../docker-api-version.ts";
 import { BUILDX_BUILDER_NAME } from "../docker-builder/buildx-builder-name.ts";
-import { isJsonObject, parseStrictJson } from "../strict-json.ts";
+import { parseStrictJson } from "../strict-json.ts";
 import { parseDockerApiPath } from "./docker-api-path.ts";
 import type { DockerFieldPolicies } from "./docker-field-policy.ts";
 import { forwardPath } from "./docker-forward-path.ts";
@@ -193,7 +194,7 @@ function judgeRequestIn(
   const reviewed: ReviewedDockerRequest = { routeMatch: request.routeMatch, body, query, forward };
   return policy.decide === undefined
     ? allow(forward)
-    : policy.decide(reviewed, agent, dockerObjects);
+    : policy.decide(reviewed, agent, dockerObjects, daemonApiVersion);
 }
 
 function parseRequestBody(

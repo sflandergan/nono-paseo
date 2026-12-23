@@ -1,4 +1,4 @@
-import { isJsonObject } from "../../../strict-json.ts";
+import { isJsonObject } from "../../../../json-object.ts";
 import type { VolumeName } from "../../../volume-name.ts";
 import { allow, type Allow, type BodyNeedingVolumeNames } from "../../docker-policy-decision.ts";
 import type { ReviewedDockerRequest } from "../../docker-route-policy.ts";

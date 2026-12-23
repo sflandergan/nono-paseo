@@ -1,5 +1,7 @@
 import { realpath, stat } from "node:fs/promises";
-import { isAbsolute, relative, sep } from "node:path";
+import { isAbsolute } from "node:path";
+import { isPathWithin, type AbsolutePath } from "../absolute-path.ts";
+import { hasErrorCode } from "../error-code.ts";
 import { describeError } from "../error-description.ts";
 
 /**
@@ -16,7 +18,7 @@ declare const directoryPathBrand: unique symbol;
  * nono and the OS still enforce access. Raw SDK directory strings must pass through
  * `resolveDirectoryPath` before internal scope, containment, or launch APIs accept them.
  */
-export type DirectoryPath = string & { readonly [directoryPathBrand]: "DirectoryPath" };
+export type DirectoryPath = AbsolutePath & { readonly [directoryPathBrand]: "DirectoryPath" };
 
 /** Names the directory in diagnostics produced while resolving it. */
 export type DirectoryRole =
@@ -58,7 +60,7 @@ export async function resolveDirectoryPath(
   try {
     canonical = await realpath(directory);
   } catch (error) {
-    if (isMissingPathError(error)) {
+    if (hasErrorCode(error, "ENOENT") || hasErrorCode(error, "ENOTDIR")) {
       throw new Error(
         `The ${directoryRole} "${directory}" does not exist. Choose an existing directory.`,
       );
@@ -88,16 +90,5 @@ export async function resolveDirectoryPath(
  * cannot be mistaken for containment.
  */
 export function isWithinDirectory({ scope, candidate }: DirectoryContainment): boolean {
-  const difference = relative(scope, candidate);
-  if (difference === "") {
-    return true;
-  }
-  return !isAbsolute(difference) && difference !== ".." && !difference.startsWith(`..${sep}`);
-}
-
-function isMissingPathError(error: unknown): boolean {
-  if (typeof error !== "object" || error === null || !("code" in error)) {
-    return false;
-  }
-  return error.code === "ENOENT" || error.code === "ENOTDIR";
+  return isPathWithin(scope, candidate);
 }

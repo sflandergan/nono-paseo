@@ -10,7 +10,7 @@ import { hostDocker, hostDockerHas } from "../support/host-docker.ts";
 import { assertSuccess, runScriptedTurn } from "../support/sandboxed-turn.ts";
 
 // Integration scenario proving a sandboxed agent can run a Docker Compose project whose objects
-// stay inside its Docker daemon proxy, and that a file-backed secret stays refused.
+// stay inside its Docker daemon proxy, and that a secret file outside the workspace stays refused.
 
 /** The project, files, and host object names of one scenario run. */
 interface ComposeProject {
@@ -30,9 +30,9 @@ interface ComposeProject {
  * a named volume and a healthcheck, and a second service that waits for it healthy and
  * publishes a port — and runs `up -d --wait`, `ps`, `port`, `logs`, and
  * `down --volumes --remove-orphans` through its Docker daemon proxy, after which the host
- * daemon has none of the project's containers, network, or volume. A second project with a
- * file-backed `secrets:` entry fails with the host bind mount refusal. Runs on its own agent
- * and archives it.
+ * daemon has none of the project's containers, network, or volume. A second project whose
+ * `secrets:` entry names a file outside the workspace directory fails with the host bind mount
+ * refusal. Runs on its own agent and archives it.
  */
 export async function scenarioDockerCompose(
   t: TestContext,
@@ -55,7 +55,7 @@ export async function scenarioDockerCompose(
   try {
     await assertComposeLifecycle(environment, agent, names);
     t.diagnostic(`compose project ${project} came up and went down inside the sandbox`);
-    await assertFileBackedSecretRefused(environment, agent, names);
+    await assertOutsideSecretRefused(environment, agent, names);
     await archiveAgent(environment, agent.id);
     archived = true;
   } finally {
@@ -188,7 +188,7 @@ async function assertComposeDownRemovesProjectObjects(
   }
 }
 
-async function assertFileBackedSecretRefused(
+async function assertOutsideSecretRefused(
   environment: Environment,
   agent: PaseoAgentHandle,
   names: ComposeProject,
@@ -201,16 +201,16 @@ async function assertFileBackedSecretRefused(
     "      - app_secret",
     "secrets:",
     "  app_secret:",
-    "    file: ./secret.txt",
+    "    file: /etc/hostname",
   ];
   const calls = await runScriptedTurn(environment, agent, uniqueName("composesecret"), {
-    writeSecretProject: `printf '%b' 'secret-token\\n' > ${names.directory}/secret.txt && printf '%b' '${lines.join("\\n")}\\n' > ${names.secretComposeFile}`,
+    writeSecretProject: `printf '%b' '${lines.join("\\n")}\\n' > ${names.secretComposeFile}`,
     upSecretProject: `docker compose -p ${names.project}-secrets -f ${names.secretComposeFile} up -d`,
   });
   assertSuccess(calls.writeSecretProject);
   assertDockerRefused(
     calls.upSecretProject,
-    "a Docker Compose project with a file-backed secret",
-    /nono-paseo: mount type "bind" is not allowed/,
+    "a Docker Compose project with a secret file outside the workspace directory",
+    /nono-paseo: host bind mount "\/etc\/hostname" is not allowed: it resolves outside the workspace directory/,
   );
 }
