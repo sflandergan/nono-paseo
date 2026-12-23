@@ -64,7 +64,8 @@ Chromium browsers on macOS, and that WebKit is not covered.
 - **Every other platform:** the official OpenCode profile is used. The OpenCode Playwright profile
   is neither written nor passed to nono, and the launch arguments are unchanged.
 
-`selectOpenCodeProfile` is the only place that makes this choice.
+`prepareOpenCodeProfile` is the only place that makes this choice. On macOS it also writes the
+profile file, because nono reads the profile from disk.
 
 ### The profile file
 
@@ -96,19 +97,20 @@ All paths are below `src/runtime-security/`. No package or dependency is added.
 | `profile-application/opencode-profile.ts` | `OPENCODE_PACK` (moved from `nono.ts`), type `OpenCodeProfile` | What a launch can apply: the official pack's name or the `FilePath` of the OpenCode Playwright profile |
 | `profile-application/opencode-playwright-profile.ts` | `OPENCODE_PLAYWRIGHT_PROFILE` | The profile content; no I/O |
 | `profile-application/opencode-playwright-profile-file.ts` | `writeOpenCodePlaywrightProfile(paseoHome): Promise<FilePath>` | Writes the file and returns its validated path |
-| `profile-application/select-opencode-profile.ts` | `selectOpenCodeProfile(...): Promise<OpenCodeProfile>` | Platform choice and fallback with a warning |
+| `profile-application/prepare-opencode-profile.ts` | `prepareOpenCodeProfile(...): Promise<OpenCodeProfile>` | Platform choice; on macOS, writes the profile file or falls back with a warning |
 | `atomic-file.ts` | `writeFileAtomically(...)` | Temporary file and rename, extracted from `docker-access/agent-docker-objects-file.ts` |
 
 ### Changed modules
 
 | Module | Change |
 |---|---|
-| `profile-application/apply-profile.ts` | Calls `selectOpenCodeProfile` and passes the result on; `ApplyProfileOptions` gains `logger` |
+| `profile-application/apply-profile.ts` | Calls `prepareOpenCodeProfile` and passes the result on; `ApplyProfileOptions` gains `logger`, and `platform` for tests |
 | `profile-application/nono.ts` | `BuildNonoLaunchCommandInput` gains `profile`, used for `--profile`; the pack check and pull still name the official pack |
 | `profile-application/nono-directory-access.ts` | Reads denied paths from the profile named by the launch's `--profile` argument; rejects when there is none |
 | `profile-application/file-path.ts` | `FileRole` gains `"OpenCode Playwright profile"` |
+| `absolute-path.ts` | Gains `joinAbsolutePath`, which names a path below an absolute one |
 | `docker-access/docker-access-logger.ts` | Becomes the shared `plugin-logger.ts` with `PluginLogger`; a mechanical rename in its importers |
-| `docker-access/agent-docker-objects-file.ts` | Uses `writeFileAtomically`; its behaviour is unchanged |
+| `docker-access/agent-docker-objects-file.ts` | Uses `writeFileAtomically`; a failed save now removes its temporary file, and nothing else changes |
 | `../index.server.ts` | Passes the logger to `applyProfile` |
 
 ### Data flow
@@ -116,7 +118,7 @@ All paths are below `src/runtime-security/`. No package or dependency is added.
 ```text
 index.server.ts
 ├─ applyProfile
-│  ├─ selectOpenCodeProfile
+│  ├─ prepareOpenCodeProfile
 │  │  └─ writeOpenCodePlaywrightProfile   (macOS only)
 │  │     └─ writeFileAtomically
 │  └─ buildNonoLaunchCommand({ profile, ... })
@@ -147,7 +149,8 @@ Unit tests:
   arguments and write no file;
 - a failed write warns once and falls back to the official profile;
 - an edited file is replaced, and concurrent writes leave a complete file and no temporary files;
-- the mount check queries the profile the launch names;
+- a path denied only by the launch's own profile refuses Docker workspace mounts, and so does a
+  launch without a profile;
 - the existing tests for the agent Docker objects file still pass.
 
 The Docker integration suite runs on Linux. It asserts that launches still use

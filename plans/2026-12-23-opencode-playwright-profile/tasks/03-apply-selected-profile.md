@@ -1,6 +1,6 @@
-# Task 03 — Apply the selected profile
+# Task 03 — Apply the prepared profile
 
-**Objective:** Thread the selected `OpenCodeProfile` through profile application and nono launch construction, and make Docker mount permission checks inspect the exact profile carried by that launch.
+**Objective:** Pass the prepared `OpenCodeProfile` through profile application and nono launch construction, and make Docker mount permission checks inspect the exact profile carried by that launch.
 
 **Files:**
 - Modify: `src/runtime-security/profile-application/apply-profile.ts`
@@ -13,61 +13,99 @@
 - Modify: `test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts`
 - Test: all four modified test files above
 
-**Dependencies:** Task 02's `OPENCODE_PACK`, `OpenCodeProfile`, `PluginLogger`, and `selectOpenCodeProfile`.
+**Dependencies:** Task 02's `OPENCODE_PACK`, `OpenCodeProfile`, `PluginLogger`, and `prepareOpenCodeProfile`.
 
 **Interfaces:**
 - Consumes:
-  - `selectOpenCodeProfile(paseoHome: DirectoryPath, logger: PluginLogger, platform?: NodeJS.Platform): Promise<OpenCodeProfile>`.
+  - `prepareOpenCodeProfile(paseoHome: DirectoryPath, logger: PluginLogger, platform?: NodeJS.Platform): Promise<OpenCodeProfile>`.
   - `resolvePaseoHomeDirectory(): Promise<DirectoryPath>`.
 - Produces:
-  - `ApplyProfileOptions` gains `readonly logger: PluginLogger`.
+  - `ApplyProfileOptions` gains `readonly logger: PluginLogger` and `readonly platform?: NodeJS.Platform`; only tests supply `platform`.
   - `BuildNonoLaunchCommandInput` gains `readonly profile: OpenCodeProfile`.
   - `buildNonoLaunchCommand` emits `--profile <input.profile>` but still checks/pulls `OPENCODE_PACK`.
   - `readNonoDirectoryAccess` runs `nono profile show <launch --profile value> --format manifest` and rejects with `the agent launch has no nono profile` when the argument or its value is absent.
 
 ## Constraints
 
-- Only `selectOpenCodeProfile` chooses a platform profile; `applyProfile` merely resolves the trusted Paseo home and calls it.
-- Missing or invalid `PASEO_HOME` still rejects before launch construction. Profile-file failure is already contained by the selector.
+- Only `prepareOpenCodeProfile` chooses a platform profile; `applyProfile` merely resolves the trusted Paseo home and calls it.
+- Missing or invalid `PASEO_HOME` still rejects before launch construction. Profile-file failure is already handled by `prepareOpenCodeProfile`.
 - No extra grant names the profile file. No retry occurs if nono later rejects it.
 - Every non-macOS launch vector remains byte-for-byte the old vector with `nolabs-ai/opencode`.
 - The `why` query and `profile show --format manifest` query must use the same launch profile.
 
-- [ ] **Step 1: Add a failing launch test for a selected profile file**
+- [ ] **Step 1: Write failing tests for the profile a launch applies**
 
-In `test/runtime-security/profile-application/nono.test.ts`, add a separate import:
+In `test/runtime-security/profile-application/apply-profile.test.ts`, add:
+
+```ts
+import type { PluginLogger } from "../../../src/runtime-security/plugin-logger.ts";
+
+const silentLogger: PluginLogger = { warn: () => {} };
+```
+
+Place the constant with the file's other constants. Add these tests after `an OpenCode launch gets the profile for every opening reason and purpose`:
+
+```ts
+test("an OpenCode agent opened on macOS launches with the OpenCode Playwright profile", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(createRequest({ cwd: fixture.root }), createContext(), {
+        docker: null,
+        deadline: hookDeadlineFrom(),
+        logger: silentLogger,
+        platform: "darwin",
+      }),
+    );
+
+    assert.ok(result.wrap);
+    assert.equal(
+      argumentAfter(result.wrap, "--profile"),
+      await realpath(join(fixture.paseoHome, "nono-paseo", "profiles", "opencode-playwright.json")),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an OpenCode agent opened on Linux launches with the official OpenCode profile", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(createRequest({ cwd: fixture.root }), createContext(), {
+        docker: null,
+        deadline: hookDeadlineFrom(),
+        logger: silentLogger,
+        platform: "linux",
+      }),
+    );
+
+    assert.ok(result.wrap);
+    assert.equal(argumentAfter(result.wrap, "--profile"), "nolabs-ai/opencode");
+  } finally {
+    await fixture.cleanup();
+  }
+});
+```
+
+In `test/runtime-security/profile-application/nono.test.ts`, add:
 
 ```ts
 import { OPENCODE_PACK } from "../../../src/runtime-security/profile-application/opencode-profile.ts";
-import { selectOpenCodeProfile } from "../../../src/runtime-security/profile-application/select-opencode-profile.ts";
+import { writeOpenCodePlaywrightProfile } from "../../../src/runtime-security/profile-application/opencode-playwright-profile-file.ts";
 ```
 
-Add `profile: OPENCODE_PACK,` immediately after every `scope,` property in every `buildNonoLaunchCommand` input object, including `launchWithGitDirectories`. Use the exact recurring replacement:
-
-```ts
-      scope,
-      profile: OPENCODE_PACK,
-      openCodeRuntimeDirectory: fixture.openCodeRuntimeDirectory,
-```
-
-Prettier will normalize indentation where a call is nested differently. Do not change `buildExpectedLaunchVector`: its expected `--profile nolabs-ai/opencode` arguments are the non-macOS regression contract.
+Add `profile: OPENCODE_PACK,` immediately after the `scope` property in every existing `buildNonoLaunchCommand` input object, including `launchWithGitDirectories` and the four `assertUnchecked...` helpers. Do not change `buildExpectedLaunchVector`: its `--profile nolabs-ai/opencode` arguments prove that launches with the official profile stay unchanged.
 
 Add this test after `checking the official OpenCode profile runs nono profile show`:
 
 ```ts
-test("a macOS selection writes and launches with opencode-playwright.json while the prerequisite check still reads nolabs-ai/opencode", async () => {
+test("a launch with the OpenCode Playwright profile still checks that the official pack is installed", async () => {
   const fixture = await createFixture({ stdout: usableProfileDescription });
   try {
     const scope = await resolveDirectoryPath(fixture.root, "agent working directory");
-    const paseoHome = await resolveDirectoryPath(
-      join(fixture.root, "Paseo Home $draft; & cache"),
-      "Paseo home directory",
-    );
-    const warnings: string[] = [];
-    const profile = await selectOpenCodeProfile(
-      paseoHome,
-      { warn: (message) => warnings.push(message) },
-      "darwin",
+    const profile = await writeOpenCodePlaywrightProfile(
+      await resolveDirectoryPath(fixture.root, "Paseo home directory"),
     );
 
     const launch = await withPluginEnvironment({ PATH: fixture.binDirectory }, () =>
@@ -84,13 +122,11 @@ test("a macOS selection writes and launches with opencode-playwright.json while 
       }),
     );
 
-    assert.deepEqual(warnings, []);
-    assert.match(profile, /opencode-playwright\.json$/);
     assert.deepEqual(argumentsAfter(launch, "--profile"), [profile]);
     assert.deepEqual(await readArgumentLog(fixture.argumentLog), [
       "profile",
       "show",
-      OPENCODE_PACK,
+      "nolabs-ai/opencode",
       "--json",
     ]);
   } finally {
@@ -99,43 +135,29 @@ test("a macOS selection writes and launches with opencode-playwright.json while 
 });
 ```
 
-- [ ] **Step 2: Add failing same-profile mount-query tests**
+- [ ] **Step 2: Write failing tests for mount permission under the launch's own profile**
 
-In `test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts`, add:
+Docker workspace mounts must be refused when the profile the agent runs with denies a path in the workspace. These tests prove that the check reads that profile, not always the official one.
 
-```ts
-import { readNonoDirectoryAccess } from "../../../../src/runtime-security/profile-application/nono-directory-access.ts";
-```
-
-Change the fake nono's `else` branch so it records manifest arguments as well as its working directory:
+In `test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts`, let the fake nono answer differently for a profile file. Replace the `else` branch of `FAKE_NONO` with:
 
 ```sh
 else
-  printf '%s\n' "$@" > "$directory/manifest-arguments"
   pwd -P > "$directory/manifest-directory"
-  cat "$directory/manifest.json"
+  if [ -f "$3.manifest" ]; then cat "$3.manifest"; else cat "$directory/manifest.json"; fi
 fi
 ```
 
-Change the fixture signature and launch construction to permit a file profile or no profile, and return the launch:
+`$3` is the profile in `nono profile show <profile> --format manifest`.
+
+In `createFixture`, replace the `launchWrap` constant with:
 
 ```ts
-async function createFixture(
-  t: TestContext,
-  options: { readonly profile?: string | null } = {},
-) {
-```
-
-Replace the current fixed `launchWrap` initializer with:
-
-```ts
-  const launchWrap: PluginLaunchWrap = [
+  const launchWrapFor = (profile: string | null): PluginLaunchWrap => [
     nono,
     "run",
     "--silent",
-    ...(options.profile === null
-      ? []
-      : ["--profile", options.profile ?? "nolabs-ai/opencode"]),
+    ...(profile === null ? [] : ["--profile", profile]),
     "--workdir",
     workspace,
     "--allow",
@@ -144,56 +166,45 @@ Replace the current fixed `launchWrap` initializer with:
   ];
 ```
 
-Change the fixture return to:
+and replace `check` with:
 
 ```ts
-  return { root, workspace, launchWrap, answer, check };
+  const check = (profile: string | null = "nolabs-ai/opencode") =>
+    checkMountPermission(workspace, launchWrapFor(profile), { deadline: hookDeadlineFrom() });
 ```
 
-In the existing test `nono is asked about the workspace directory with the profile and grants the agent runs with`, append:
+Existing tests keep calling `check()` unchanged. Add after `nono is asked about the workspace directory with the profile and grants the agent runs with`:
 
 ```ts
-  assert.deepEqual(
-    (await readFile(join(root, "manifest-arguments"), "utf8")).trim().split("\n"),
-    ["profile", "show", "nolabs-ai/opencode", "--format", "manifest"],
+test("a workspace path denied only by the profile the agent runs with refuses Docker workspace mounts", async (t) => {
+  const { root, workspace, check } = await createFixture(t);
+  const profile = join(root, "opencode-playwright.json");
+  await writeFile(
+    `${profile}.manifest`,
+    JSON.stringify({ filesystem: { deny: [{ path: `${workspace}/.env` }] } }),
   );
-```
 
-Add these two tests immediately after it:
-
-```ts
-test("the denied-path manifest comes from the opencode-playwright.json named by the agent launch", async (t) => {
-  const profile = "/paseo/home/nono-paseo/profiles/opencode-playwright.json";
-  const { root, check } = await createFixture(t, { profile });
-
-  await check();
-
-  assert.deepEqual(
-    (await readFile(join(root, "manifest-arguments"), "utf8")).trim().split("\n"),
-    ["profile", "show", profile, "--format", "manifest"],
-  );
+  assert.match(refusalReason(await check(profile)), /denies ".*\.env"/);
 });
 
-test("a launch with no --profile cannot have its nono directory access determined", async (t) => {
-  const { workspace, launchWrap } = await createFixture(t, { profile: null });
+test("an agent launched without a nono profile may not use Docker workspace mounts", async (t) => {
+  const { check } = await createFixture(t);
 
-  await assert.rejects(
-    readNonoDirectoryAccess(launchWrap, workspace, { deadline: hookDeadlineFrom() }),
-    /the agent launch has no nono profile/,
-  );
+  assert.match(refusalReason(await check(null)), /the agent launch has no nono profile/);
 });
 ```
 
-- [ ] **Step 3: Run the two test files and verify the new behavior fails**
+- [ ] **Step 3: Run the three test files and verify the new behavior fails**
 
 ```bash
+node --test test/runtime-security/profile-application/apply-profile.test.ts
 node --test test/runtime-security/profile-application/nono.test.ts
 node --test test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts
 ```
 
-Expected: the actual macOS-selected file launch still names `nolabs-ai/opencode`; the custom-profile manifest query still names the official pack; the no-profile launch does not yet produce the required error. Existing tests may also report TypeScript editor diagnostics until the production interface is changed, but Node's runtime failures must demonstrate the two behavior gaps.
+Expected: four new tests FAIL. The macOS opening and the builder test still launch with `nolabs-ai/opencode`, and both new mount tests still allow mounts. The Linux opening test already passes; it guards against changing Linux launches.
 
-- [ ] **Step 4: Thread `OpenCodeProfile` through nono launch construction**
+- [ ] **Step 4: Pass `OpenCodeProfile` to nono launch construction**
 
 In `src/runtime-security/profile-application/nono.ts`, change the moved-pack import to:
 
@@ -204,7 +215,7 @@ import { OPENCODE_PACK, type OpenCodeProfile } from "./opencode-profile.ts";
 Add this field to `BuildNonoLaunchCommandInput` immediately after `scope`:
 
 ```ts
-  /** The official pack name or validated OpenCode Playwright profile path selected for this launch. */
+  /** The official pack name or validated OpenCode Playwright profile path prepared for this launch. */
   readonly profile: OpenCodeProfile;
 ```
 
@@ -218,14 +229,14 @@ In `buildNonoArguments`, replace only the hard-coded profile value:
 
 Leave `ensureOpenCodePack`, `inspectOpenCodeProfile`, `pullOpenCodePackOnce`, and all diagnostics using `OPENCODE_PACK` unchanged. Update the exported builder's JSDoc to state that prerequisite inspection always reads the official pack while `input.profile` alone supplies the launch's `--profile` value.
 
-- [ ] **Step 5: Select once during profile application and pass the entrypoint logger**
+- [ ] **Step 5: Prepare the profile once during profile application and pass the entrypoint logger**
 
 In `src/runtime-security/profile-application/apply-profile.ts`, add:
 
 ```ts
 import type { PluginLogger } from "../plugin-logger.ts";
 import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
-import { selectOpenCodeProfile } from "./select-opencode-profile.ts";
+import { prepareOpenCodeProfile } from "./prepare-opencode-profile.ts";
 ```
 
 Add to `ApplyProfileOptions`:
@@ -233,13 +244,15 @@ Add to `ApplyProfileOptions`:
 ```ts
   /** Receives the single warning when macOS profile-file preparation falls back to the official pack. */
   readonly logger: PluginLogger;
+  /** Overrides the host platform in tests. */
+  readonly platform?: NodeJS.Platform;
 ```
 
 At the start of the supported-provider path, immediately before resolving `openCodeRuntimeDirectory`, add:
 
 ```ts
   const paseoHome = await resolvePaseoHomeDirectory();
-  const profile = await selectOpenCodeProfile(paseoHome, options.logger);
+  const profile = await prepareOpenCodeProfile(paseoHome, options.logger, options.platform);
 ```
 
 Pass `profile` in the builder input immediately after `scope`:
@@ -250,7 +263,7 @@ Pass `profile` in the builder input immediately after `scope`:
       openCodeRuntimeDirectory,
 ```
 
-Update `applyProfile` JSDoc so it says supported-provider openings use the platform-selected profile: the OpenCode Playwright profile on macOS, the official pack elsewhere, and the official pack after a warned profile-file preparation failure.
+Update `applyProfile` JSDoc so it says supported-provider openings use the profile for the current platform: the OpenCode Playwright profile on macOS, the official pack elsewhere, and the official pack after a warned profile-file preparation failure.
 
 In `src/index.server.ts`, pass the already shared logger into `applyProfile`:
 
@@ -296,15 +309,7 @@ Keep `grantArguments` validation and the `why` invocation unchanged; its existin
 
 - [ ] **Step 7: Supply loggers in direct test callers**
 
-In `test/runtime-security/profile-application/apply-profile.test.ts`, add:
-
-```ts
-import type { PluginLogger } from "../../../src/runtime-security/plugin-logger.ts";
-
-const silentLogger: PluginLogger = { warn: () => {} };
-```
-
-Add `logger: silentLogger,` to every options object passed directly to `applyProfile`, including inline compact objects. For example:
+In `test/runtime-security/profile-application/apply-profile.test.ts`, add Step 1's `logger: silentLogger,` to every existing options object passed directly to `applyProfile`, including inline compact objects. For example:
 
 ```ts
 { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger }
@@ -334,7 +339,7 @@ node --test test/runtime-security/plugin-entrypoint.test.ts
 pnpm run typecheck
 ```
 
-Expected: all four files PASS and typecheck exits 0. The existing exact official launch vectors pass unchanged; the new file-profile launch and manifest query name the selected path; no-profile directory access rejects; Paseo-home failures still refuse openings.
+Expected: all four files PASS and typecheck exits 0. The existing exact official launch vectors pass unchanged; macOS openings launch with the profile file; mounts are judged by the launch's own profile and refused without one; Paseo-home failures still refuse openings.
 
 - [ ] **Step 9: Format, re-run focused verification, and commit**
 
@@ -344,7 +349,7 @@ node --test test/runtime-security/profile-application/nono.test.ts test/runtime-
 pnpm run typecheck
 git add src/runtime-security/profile-application/apply-profile.ts src/runtime-security/profile-application/nono.ts src/runtime-security/profile-application/nono-directory-access.ts src/index.server.ts test/runtime-security/profile-application/apply-profile.test.ts test/runtime-security/profile-application/nono.test.ts test/runtime-security/plugin-entrypoint.test.ts test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts
 git diff --cached --check
-git commit -m "feat: apply the selected profile throughout agent launch (#48)"
+git commit -m "feat: launch macOS agents with the OpenCode Playwright profile (#48)"
 ```
 
-Expected: the staged diff has no profile-file launch grant, no alternate selection logic, no unsandboxed fallback, and no Linux launch-vector change.
+Expected: the staged diff has no profile-file launch grant, no second platform choice, no unsandboxed fallback, and no Linux launch-vector change.

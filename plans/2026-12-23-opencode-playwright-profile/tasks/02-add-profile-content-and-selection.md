@@ -1,39 +1,39 @@
 # Task 02 — Add profile content and selection
 
-**Objective:** Define the exact OpenCode Playwright profile, atomically maintain its shared file, select it only for macOS, and fall back to the official pack with one path-specific warning.
+**Objective:** Define the exact OpenCode Playwright profile, and prepare the profile for an opening: on macOS write the shared file and use it, falling back to the official pack with one warning; elsewhere use the official pack.
 
 **Files:**
 - Create: `src/runtime-security/plugin-logger.ts` (rename from `src/runtime-security/docker-access/docker-access-logger.ts`)
 - Create: `src/runtime-security/profile-application/opencode-profile.ts`
 - Create: `src/runtime-security/profile-application/opencode-playwright-profile.ts`
 - Create: `src/runtime-security/profile-application/opencode-playwright-profile-file.ts`
-- Create: `src/runtime-security/profile-application/select-opencode-profile.ts`
+- Create: `src/runtime-security/profile-application/prepare-opencode-profile.ts`
 - Create: `test/runtime-security/profile-application/opencode-playwright-profile.test.ts`
-- Create: `test/runtime-security/profile-application/select-opencode-profile.test.ts`
+- Create: `test/runtime-security/profile-application/prepare-opencode-profile.test.ts`
 - Modify: `src/runtime-security/profile-application/file-path.ts`
 - Modify: `src/runtime-security/profile-application/nono.ts` (only the moved `OPENCODE_PACK` import)
 - Modify: `src/runtime-security/profile-application/nono-directory-access.ts` (only the moved `OPENCODE_PACK` import)
 - Modify: `src/index.server.ts` and every logger importer listed in Step 5
 - Test: the two new files above
 
-**Dependencies:** Task 01's `atomicFilePath` and `writeFileAtomically`.
+**Dependencies:** Task 01's `joinAbsolutePath` (`absolute-path.ts`) and `writeFileAtomically` (`atomic-file.ts`).
 
 **Interfaces:**
-- Consumes: `DirectoryPath`, `FilePath`, `resolveFilePath`, `AbsolutePath`, `atomicFilePath`, and `writeFileAtomically`.
+- Consumes: `DirectoryPath`, `FilePath`, `resolveFilePath`, `AbsolutePath`, `joinAbsolutePath`, and `writeFileAtomically`.
 - Produces:
   - `OPENCODE_PACK = "nolabs-ai/opencode" as const`.
   - `type OpenCodeProfile = typeof OPENCODE_PACK | FilePath`.
   - `OPENCODE_PLAYWRIGHT_PROFILE` — pure JSON-compatible profile value with exactly one Seatbelt rule.
   - `openCodePlaywrightProfilePath(paseoHome: DirectoryPath): AbsolutePath`.
   - `writeOpenCodePlaywrightProfile(paseoHome: DirectoryPath): Promise<FilePath>`.
-  - `selectOpenCodeProfile(paseoHome: DirectoryPath, logger: PluginLogger, platform?: NodeJS.Platform): Promise<OpenCodeProfile>` — `platform` defaults to `process.platform` and exists as the unit-test seam.
+  - `prepareOpenCodeProfile(paseoHome: DirectoryPath, logger: PluginLogger, platform?: NodeJS.Platform): Promise<OpenCodeProfile>` — on macOS writes the profile file and returns its path; `platform` defaults to `process.platform` and exists so tests can cover both platforms.
   - `PluginLogger { warn(message: string): void }`.
   - `FileRole` includes `"OpenCode Playwright profile"`.
 
 ## Constraints
 
-- `selectOpenCodeProfile` is the only platform/profile choice. Non-`darwin` platforms return `OPENCODE_PACK` without touching the filesystem.
-- The profile file is `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`, rewritten on every macOS selection. The writer neither grants access nor participates in archive cleanup.
+- `prepareOpenCodeProfile` is the only platform/profile choice. It writes the file because nono reads `--profile` from disk, and rewriting on every opening repairs a stale or edited copy. Non-`darwin` platforms return `OPENCODE_PACK` without touching the filesystem.
+- The profile file is `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`, rewritten on every macOS opening. The writer neither grants access nor participates in archive cleanup.
 - The profile description must say it is the official OpenCode profile plus permission to launch Playwright's Chromium browsers on macOS, and that WebKit is not covered.
 - Fallback catches both write and `resolveFilePath` failures, emits exactly one warning naming the deterministic path and cause, and returns `OPENCODE_PACK`.
 - Do not add launch threading yet; that is Task 03.
@@ -50,7 +50,7 @@ import { OPENCODE_PLAYWRIGHT_PROFILE } from "../../../src/runtime-security/profi
 
 /** The OpenCode Playwright profile's inheritance and narrowly scoped Mach registration rule. */
 
-test("opencode-playwright extends nolabs-ai/opencode and contains exactly one unsafe macOS Seatbelt rule", () => {
+test("the OpenCode Playwright profile adds a single rule to the official OpenCode profile", () => {
   assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.name, "opencode-playwright");
   assert.deepEqual(OPENCODE_PLAYWRIGHT_PROFILE.extends, [OPENCODE_PACK]);
   assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.unsafe_macos_seatbelt_rules.length, 1);
@@ -60,41 +60,44 @@ test("opencode-playwright extends nolabs-ai/opencode and contains exactly one un
     "name",
     "unsafe_macos_seatbelt_rules",
   ]);
-  assert.match(OPENCODE_PLAYWRIGHT_PROFILE.description, /official OpenCode profile.*macOS/);
-  assert.match(OPENCODE_PLAYWRIGHT_PROFILE.description, /WebKit is not covered/);
 });
 
-test("the Mach rule accepts Chromium and Chrome for Testing process IDs but rejects everyday Chrome, missing or non-numeric IDs, and surrounding text", () => {
-  const rule = OPENCODE_PLAYWRIGHT_PROFILE.unsafe_macos_seatbelt_rules[0];
-  const match = /global-name-regex #"([^"]+)"/.exec(rule);
-  assert.ok(match, "the Seatbelt rule contains a global-name-regex");
-  const serviceName = new RegExp(match[1]);
+function allowedServiceNames(): RegExp {
+  const [rule] = OPENCODE_PLAYWRIGHT_PROFILE.unsafe_macos_seatbelt_rules;
+  const pattern = /^\(allow mach-register \(global-name-regex #"([^"]+)"\)\)$/.exec(rule);
+  assert.ok(pattern, "the rule allows registering service names that match one pattern");
+  return new RegExp(pattern[1]);
+}
 
+test("Playwright's Chromium and Chrome for Testing may register their Mach services", () => {
   for (const name of [
     "org.chromium.Chromium.MachPortRendezvousServer.66587",
     "com.google.chrome.for.testing.MachPortRendezvousServer.42",
   ]) {
-    assert.equal(serviceName.test(name), true, name);
+    assert.match(name, allowedServiceNames());
   }
+});
+
+test("the user's everyday Google Chrome and malformed service names stay blocked", () => {
   for (const name of [
     "com.google.Chrome.MachPortRendezvousServer.66587",
     "org.chromium.Chromium.MachPortRendezvousServer.",
     "org.chromium.Chromium.MachPortRendezvousServer.pid",
-    "prefix org.chromium.Chromium.MachPortRendezvousServer.66587",
-    "org.chromium.Chromium.MachPortRendezvousServer.66587 suffix",
+    "prefix.org.chromium.Chromium.MachPortRendezvousServer.66587",
+    "org.chromium.Chromium.MachPortRendezvousServer.66587.suffix",
   ]) {
-    assert.equal(serviceName.test(name), false, name);
+    assert.doesNotMatch(name, allowedServiceNames());
   }
 });
 ```
 
-- [ ] **Step 2: Write failing selection, repair, concurrency, mode, and fallback tests**
+- [ ] **Step 2: Write failing tests for preparing the profile on each platform**
 
-Create `test/runtime-security/profile-application/select-opencode-profile.test.ts`:
+Create `test/runtime-security/profile-application/prepare-opencode-profile.test.ts`:
 
 ```ts
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -102,16 +105,16 @@ import { resolveDirectoryPath, type DirectoryPath } from "../../../src/runtime-s
 import { OPENCODE_PACK } from "../../../src/runtime-security/profile-application/opencode-profile.ts";
 import { OPENCODE_PLAYWRIGHT_PROFILE } from "../../../src/runtime-security/profile-application/opencode-playwright-profile.ts";
 import { openCodePlaywrightProfilePath } from "../../../src/runtime-security/profile-application/opencode-playwright-profile-file.ts";
-import { selectOpenCodeProfile } from "../../../src/runtime-security/profile-application/select-opencode-profile.ts";
+import { prepareOpenCodeProfile } from "../../../src/runtime-security/profile-application/prepare-opencode-profile.ts";
 
-/** Platform selection and atomic maintenance of the shared OpenCode Playwright profile. */
+/** The profile an opening uses on each platform, and the shared file written for macOS. */
 
-interface SelectionFixture {
+interface ProfileFixture {
   readonly paseoHome: DirectoryPath;
   readonly warnings: string[];
 }
 
-async function createFixture(t: TestContext): Promise<SelectionFixture> {
+async function createFixture(t: TestContext): Promise<ProfileFixture> {
   const parent = join(tmpdir(), "nono-paseo");
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const root = await mkdtemp(join(parent, "opencode-profile-"));
@@ -122,81 +125,64 @@ async function createFixture(t: TestContext): Promise<SelectionFixture> {
   };
 }
 
-function loggerFor(fixture: SelectionFixture) {
+function loggerFor(fixture: ProfileFixture) {
   return { warn: (message: string) => fixture.warnings.push(message) };
 }
 
-test("a macOS selection writes the complete opencode-playwright.json in a mode 0700 directory with mode 0600", async (t) => {
+test("an opening on macOS uses a file that holds the OpenCode Playwright profile", async (t) => {
   const fixture = await createFixture(t);
-  const profilePath = openCodePlaywrightProfilePath(fixture.paseoHome);
 
-  const selected = await selectOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
+  const profile = await prepareOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
 
-  assert.equal(selected, profilePath);
-  assert.deepEqual(JSON.parse(await readFile(profilePath, "utf8")), OPENCODE_PLAYWRIGHT_PROFILE);
-  assert.equal((await stat(profilePath)).mode & 0o777, 0o600);
-  assert.equal((await stat(join(profilePath, ".."))).mode & 0o777, 0o700);
+  assert.equal(profile, openCodePlaywrightProfilePath(fixture.paseoHome));
+  assert.deepEqual(JSON.parse(await readFile(profile, "utf8")), OPENCODE_PLAYWRIGHT_PROFILE);
   assert.deepEqual(fixture.warnings, []);
 });
 
-test("Linux, Windows, and FreeBSD selections use nolabs-ai/opencode and write no profile file", async (t) => {
+test("an edited OpenCode Playwright profile is restored by the next opening on macOS", async (t) => {
   const fixture = await createFixture(t);
-  const profilePath = openCodePlaywrightProfilePath(fixture.paseoHome);
+  const file = openCodePlaywrightProfilePath(fixture.paseoHome);
+  await prepareOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
+  await writeFile(file, '{"edited":true}', "utf8");
 
-  for (const platform of ["linux", "win32", "freebsd"] as const) {
-    assert.equal(
-      await selectOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), platform),
-      OPENCODE_PACK,
-    );
-  }
-  await assert.rejects(stat(profilePath), { code: "ENOENT" });
-  assert.deepEqual(fixture.warnings, []);
+  await prepareOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
+
+  assert.deepEqual(JSON.parse(await readFile(file, "utf8")), OPENCODE_PLAYWRIGHT_PROFILE);
 });
 
-test("eight concurrent macOS selections replace an edited profile with complete JSON and leave no temporary files", async (t) => {
+test("an opening on Linux uses the official OpenCode profile and writes no profile file", async (t) => {
   const fixture = await createFixture(t);
-  const profilePath = openCodePlaywrightProfilePath(fixture.paseoHome);
-  await selectOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
-  await writeFile(profilePath, '{"edited":true}\n', "utf8");
 
-  const selected = await Promise.all(
-    Array.from({ length: 8 }, () =>
-      selectOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin"),
-    ),
-  );
+  const profile = await prepareOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "linux");
 
-  assert.deepEqual(selected, Array.from({ length: 8 }, () => profilePath));
-  assert.deepEqual(JSON.parse(await readFile(profilePath, "utf8")), OPENCODE_PLAYWRIGHT_PROFILE);
-  assert.deepEqual(await readdir(join(profilePath, "..")), ["opencode-playwright.json"]);
-  assert.deepEqual(fixture.warnings, []);
+  assert.equal(profile, OPENCODE_PACK);
+  await assert.rejects(stat(openCodePlaywrightProfilePath(fixture.paseoHome)), { code: "ENOENT" });
 });
 
-test("a macOS profile write blocked by a regular nono-paseo file warns once with the path and ENOTDIR cause and selects nolabs-ai/opencode", async (t) => {
+test("an opening on macOS that cannot write the profile file warns once with the path and cause and uses the official OpenCode profile", async (t) => {
   const fixture = await createFixture(t);
-  const profilePath = openCodePlaywrightProfilePath(fixture.paseoHome);
-  await writeFile(join(fixture.paseoHome, "nono-paseo"), "not a directory", "utf8");
+  await writeFile(join(fixture.paseoHome, "nono-paseo"), "a file blocks the directory", "utf8");
 
-  const selected = await selectOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
+  const profile = await prepareOpenCodeProfile(fixture.paseoHome, loggerFor(fixture), "darwin");
 
-  assert.equal(selected, OPENCODE_PACK);
+  assert.equal(profile, OPENCODE_PACK);
   assert.equal(fixture.warnings.length, 1);
-  assert.ok(fixture.warnings[0]?.includes(profilePath));
-  assert.match(fixture.warnings[0] ?? "", /ENOTDIR|not a directory/);
-  assert.ok(fixture.warnings[0]?.startsWith("nono-paseo:"));
+  assert.ok(fixture.warnings[0]?.includes(openCodePlaywrightProfilePath(fixture.paseoHome)));
+  assert.match(fixture.warnings[0] ?? "", /ENOTDIR|EEXIST/);
 });
 ```
 
-Use Prettier rather than manually wrapping the long imports.
+File modes, failed-write cleanup, and concurrent writes are covered by Task 01's writer tests; do not repeat them here. Use Prettier rather than manually wrapping the long imports.
 
 - [ ] **Step 3: Run both new test files and verify they fail**
 
 ```bash
-node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/select-opencode-profile.test.ts
+node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts
 ```
 
 Expected: FAIL because the four profile modules do not exist.
 
-- [ ] **Step 4: Implement the profile value, file writer, and sole platform selector**
+- [ ] **Step 4: Implement the profile value, file writer, and profile preparation**
 
 Create `src/runtime-security/profile-application/opencode-profile.ts`:
 
@@ -232,9 +218,8 @@ export const OPENCODE_PLAYWRIGHT_PROFILE = {
 Create `src/runtime-security/profile-application/opencode-playwright-profile-file.ts`:
 
 ```ts
-import { join } from "node:path";
-import type { AbsolutePath } from "../absolute-path.ts";
-import { atomicFilePath, writeFileAtomically } from "../atomic-file.ts";
+import { type AbsolutePath, joinAbsolutePath } from "../absolute-path.ts";
+import { writeFileAtomically } from "../atomic-file.ts";
 import type { DirectoryPath } from "./directory-path.ts";
 import { type FilePath, resolveFilePath } from "./file-path.ts";
 import { OPENCODE_PLAYWRIGHT_PROFILE } from "./opencode-playwright-profile.ts";
@@ -243,9 +228,7 @@ import { OPENCODE_PLAYWRIGHT_PROFILE } from "./opencode-playwright-profile.ts";
 
 /** The deterministic shared destination; it is not agent-specific and receives no launch grant. */
 export function openCodePlaywrightProfilePath(paseoHome: DirectoryPath): AbsolutePath {
-  return atomicFilePath(
-    join(paseoHome, "nono-paseo", "profiles", "opencode-playwright.json"),
-  );
+  return joinAbsolutePath(paseoHome, "nono-paseo", "profiles", "opencode-playwright.json");
 }
 
 /** Rewrites stale or edited content atomically and validates the resulting canonical file path. */
@@ -258,7 +241,7 @@ export async function writeOpenCodePlaywrightProfile(
 }
 ```
 
-Create `src/runtime-security/profile-application/select-opencode-profile.ts`:
+Create `src/runtime-security/profile-application/prepare-opencode-profile.ts`:
 
 ```ts
 import { describeError } from "../error-description.ts";
@@ -270,14 +253,15 @@ import {
   writeOpenCodePlaywrightProfile,
 } from "./opencode-playwright-profile-file.ts";
 
-/** Chooses the launch profile for the current platform and contains profile-file failures. */
+/** Prepares the profile an opening's launch applies on the current platform. */
 
 /**
- * Uses the OpenCode Playwright profile only on macOS. If its file cannot be written or resolved,
- * reports one warning naming the path and cause and keeps the opening sandboxed with the official
- * pack; all other platforms return the official pack without touching the profile file.
+ * On macOS, rewrites the OpenCode Playwright profile's file, because nono reads the profile from
+ * disk, and returns its path. If that fails, warns once with the path and cause and returns the
+ * official pack, so the launch stays sandboxed. Other platforms use the official pack and write
+ * nothing.
  */
-export async function selectOpenCodeProfile(
+export async function prepareOpenCodeProfile(
   paseoHome: DirectoryPath,
   logger: PluginLogger,
   platform: NodeJS.Platform = process.platform,
@@ -354,23 +338,23 @@ No test imports the old named type; structurally compatible `{ warn }` fixtures 
 - [ ] **Step 6: Run new and affected regression tests**
 
 ```bash
-node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/select-opencode-profile.test.ts
+node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts
 node --test test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/file-path.test.ts test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts
 node --test test/runtime-security/docker-access/agent-docker-objects-file.test.ts test/runtime-security/plugin-entrypoint.test.ts
 pnpm run typecheck
 ```
 
-Expected: all tests PASS and typecheck exits 0. In particular, the existing launch vector still names `nolabs-ai/opencode` because Task 03 has not yet threaded selection.
+Expected: all tests PASS and typecheck exits 0. In particular, the existing launch vector still names `nolabs-ai/opencode` because Task 03 does not yet pass the prepared profile to the launch.
 
 - [ ] **Step 7: Format, re-run focused verification, and commit**
 
 ```bash
 pnpm run format
-node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/select-opencode-profile.test.ts test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/file-path.test.ts test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts test/runtime-security/docker-access/agent-docker-objects-file.test.ts test/runtime-security/plugin-entrypoint.test.ts
+node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts test/runtime-security/profile-application/nono.test.ts test/runtime-security/profile-application/file-path.test.ts test/runtime-security/docker-access/docker-workspace-mounts/mount-permission-check.test.ts test/runtime-security/docker-access/agent-docker-objects-file.test.ts test/runtime-security/plugin-entrypoint.test.ts
 pnpm run typecheck
-git add src/index.server.ts src/runtime-security/plugin-logger.ts src/runtime-security/profile-application/opencode-profile.ts src/runtime-security/profile-application/opencode-playwright-profile.ts src/runtime-security/profile-application/opencode-playwright-profile-file.ts src/runtime-security/profile-application/select-opencode-profile.ts src/runtime-security/profile-application/file-path.ts src/runtime-security/profile-application/nono.ts src/runtime-security/profile-application/nono-directory-access.ts src/runtime-security/docker-access test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/select-opencode-profile.test.ts
+git add src/index.server.ts src/runtime-security/plugin-logger.ts src/runtime-security/profile-application/opencode-profile.ts src/runtime-security/profile-application/opencode-playwright-profile.ts src/runtime-security/profile-application/opencode-playwright-profile-file.ts src/runtime-security/profile-application/prepare-opencode-profile.ts src/runtime-security/profile-application/file-path.ts src/runtime-security/profile-application/nono.ts src/runtime-security/profile-application/nono-directory-access.ts src/runtime-security/docker-access test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts
 git diff --cached --check
-git commit -m "feat: select the OpenCode Playwright profile on macOS (#48)"
+git commit -m "feat: prepare the OpenCode Playwright profile on macOS (#48)"
 ```
 
 Expected: no old `docker-access-logger` path or `DockerAccessLogger` symbol remains, the cached diff contains only this task's changes, and all focused checks pass.

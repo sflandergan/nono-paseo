@@ -15,7 +15,7 @@
 **Dependencies:** Tasks 01–03 are complete and committed.
 
 **Interfaces:**
-- Consumes: production `selectOpenCodeProfile`, profile-aware launch construction, and same-profile mount checks; existing `containerPathExists(container, path): Promise<boolean>` and `PASEO_HOME` integration helpers.
+- Consumes: production `prepareOpenCodeProfile`, profile-aware launch construction, and same-profile mount checks; existing `containerPathExists(container, path): Promise<boolean>` and `PASEO_HOME` integration helpers.
 - Produces: a Linux integration assertion that `${PASEO_HOME}/nono-paseo/profiles/opencode-playwright.json` does not exist, current architecture/feature/testing documentation, and PR evidence for macOS browser launches and Docker workspace mounts. No production API changes.
 
 ## Constraints
@@ -58,7 +58,7 @@ In `test/integration/profile-application.test.ts`, rename the existing scenario 
 ```ts
   await runStep(
     t,
-    "a Linux OpenCode server uses nolabs-ai/opencode and writes no OpenCode Playwright profile",
+    "an OpenCode agent on Linux runs under the official OpenCode profile and no OpenCode Playwright profile is written",
     () => scenarioNonoServer(t, environment, agent, marker),
   );
 ```
@@ -70,75 +70,97 @@ Do not change the scenario ordering, disposable daemon, real sandboxed turn, or 
 In `docs/ARCHITECTURE.md`, replace the opening paragraph with:
 
 ```markdown
-nono-paseo is a server-only Paseo plugin. It contributes agent lifecycle hooks that route launches
-of supported providers through nono. On macOS those launches use the plugin's OpenCode Playwright
-profile, which extends the official `nolabs-ai/opencode` profile with narrowly named Mach-service
-registration for Playwright's Chromium browsers; every other platform uses the official profile.
-The plugin also mediates those agents' Docker access through a per-agent Docker daemon proxy, and
+nono-paseo is a server-only Paseo plugin. Its agent lifecycle hooks:
+
+- route launches of supported providers through nono, with the OpenCode Playwright profile on macOS
+  and the official `nolabs-ai/opencode` profile elsewhere; and
+- mediate those agents' Docker access through a per-agent Docker daemon proxy.
+
 Paseo starts the sandboxed server. Domain vocabulary lives in the [Runtime Security
 context](contexts/runtime-security/CONTEXT.md).
 ```
 
-In the Ownership section's **nono-paseo** bullet, add this sentence without removing existing responsibilities:
+In the Ownership section's **nono-paseo** bullet, insert after `pulling the missing official pack once;`:
 
 ```markdown
-It writes and atomically rewrites the shared OpenCode Playwright profile below the trusted Paseo
-home on every macOS opening, falls back to the official profile with one warning when that file
-cannot be prepared, and checks or pulls only the official pack.
+writing the OpenCode Playwright profile on macOS;
 ```
 
-In the Process and trust boundary section, append:
+At the end of the Process and trust boundary section, append:
 
 ```markdown
-The OpenCode Playwright profile lives at
-`<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`, outside agents' normal write grants,
-and is never itself granted to a launch. Its only added Seatbelt rule permits registration of the
-Chromium and Chrome for Testing Mach rendezvous names with numeric process IDs; everyday Google
-Chrome and WebKit are not covered. An agent can claim one of those allowed names and disrupt a
-Playwright browser outside the sandbox, an accepted risk recorded in ADR 0009. A nono rejection of
-the profile fails the launch and is never retried unsandboxed.
+### OpenCode Playwright profile
+
+- **Location:** `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`. It decides the sandbox
+  of later launches, so it lies outside agents' normal write access and no launch grants it.
+- **Added permission:** registering the Mach services of Playwright's Chromium and Chrome for
+  Testing, and nothing else.
+- **Accepted risk:** an agent can claim one of those service names and disrupt a Playwright browser
+  outside the sandbox (see [ADR 0009](adr/0009-opencode-playwright-profile-on-macos.md)).
 ```
 
-Replace the opening paragraph of `docs/features/profile-application.md` with:
+In `docs/features/profile-application.md`, replace the text between the title and `## Main Packages and Entry Points` with:
 
 ```markdown
-Profile application routes openings of supported providers through nono with a validated directory
-scope and read access to Paseo's OpenCode runtime directory. On macOS every opening atomically
-rewrites and selects the shared OpenCode Playwright profile at
-`<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`; other platforms keep the official
-`nolabs-ai/opencode` launch unchanged and write no such file. A profile write or path-resolution
-failure warns once and falls back to the official profile, while a missing or invalid Paseo home
-still refuses the opening. The official pack is still the only pack checked or pulled, and Docker
-mount permission checks read denied paths from the same profile named by the launch. For a
-linked-worktree workspace whose git directory links back to it, profile application also grants
-read-write access to the git common directory — which contains the git directory — so local git
-writes work, accepting that the agent can rewrite the shared git configuration and plant hooks
-that git later runs on the host; a git directory without a `commondir` file keeps a single
-read-only grant. Failed discovery grants nothing and never refuses the launch. It also grants
-read-only access to the host's GitHub CLI configuration directory when it resolves outside the
-scope, so sandboxed `gh` can use the user's existing login; failed resolution grants nothing and
-never refuses the launch. Paseo owns workspace and agent lifecycle, nono owns profile resolution
-and OS enforcement, and this plugin selects the openings and launch profile of supported providers
-and supplies launch arguments through Paseo's hook.
+Profile application launches supported providers through nono with a profile and a validated
+directory scope.
+
+## Profile
+
+- **macOS:** the OpenCode Playwright profile, rewritten on every opening at
+  `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`.
+- **Other platforms:** the official OpenCode profile; no profile file is written.
+- **Official pack:** always checked, and pulled once when missing, because both profiles need it.
+- **Docker workspace mounts:** judged by the denied paths of the profile the agent runs with.
+
+Browser tests on macOS have two requirements:
+
+- Chromium runs with `--no-sandbox`, which Playwright passes by default.
+- The full Chrome for Testing build needs `--disable-gpu` for screenshots.
+
+## Filesystem grants
+
+- **Scope:** read-write access to the workspace directory, or to the requested directory for an
+  agent without a workspace.
+- **OpenCode runtime directory:** read-only.
+- **Git common directory:** read-write, for a linked worktree whose git directory links back to the
+  workspace. The agent can therefore rewrite the shared git configuration and plant hooks that git
+  later runs on the host.
+- **Git directory without a `commondir` file:** read-only.
+- **GitHub CLI configuration directory:** read-only when it lies outside the scope, so sandboxed
+  `gh` can use the user's login.
+
+## Failures
+
+- **The profile file cannot be written or resolved:** one warning, and the launch uses the official
+  OpenCode profile.
+- **The Paseo home is missing or invalid:** the opening is refused.
+- **nono rejects the profile:** the launch fails and is never retried unsandboxed.
+- **Git or GitHub CLI discovery fails:** nothing is granted and the launch continues.
+
+## Ownership
+
+- **Paseo:** workspace and agent lifecycle.
+- **nono:** profile resolution and OS enforcement.
+- **This plugin:** which openings are sandboxed, their profile, and their launch arguments.
+
 ```
 
 In that map's Main Packages and Entry Points section, add:
 
 ```markdown
-- `src/runtime-security/profile-application/select-opencode-profile.ts` — the sole macOS/official
-  profile choice and warned official-profile fallback.
-- `src/runtime-security/profile-application/opencode-playwright-profile-file.ts` — the shared
-  profile destination and atomic maintenance beneath the Paseo home.
+- `src/runtime-security/profile-application/prepare-opencode-profile.ts` — chooses the profile
+  for the platform, writes it on macOS, and falls back to the official profile.
+- `src/runtime-security/profile-application/opencode-playwright-profile-file.ts` — the profile
+  file's location and writing.
 ```
 
 Append to Non-obvious Decisions:
 
 ```markdown
-- [ADR 0009](../adr/0009-opencode-playwright-profile-on-macos.md) — macOS openings use the
-  plugin-owned OpenCode Playwright profile and other platforms keep the official profile; Chromium
-  runs with `--no-sandbox`, which Playwright passes by default, and the full Chrome for Testing
-  build needs `--disable-gpu` for screenshots. WebKit, other browsers, GPU/IOKit access, and nested
-  Chromium sandboxes are not covered.
+- [ADR 0009](../adr/0009-opencode-playwright-profile-on-macos.md) — macOS launches use a
+  plugin-owned profile so Playwright's Chromium browsers can start; WebKit, other browsers, and GPU
+  access are not covered.
 ```
 
 Replace the Profile application bullet in `docs/features/index.md` with:
@@ -178,10 +200,13 @@ directory, and `PROFILE` is the canonical
 Keep the remaining grant lines unchanged. Add immediately after the prefix block:
 
 ```markdown
-The macOS profile file is atomically rewritten on every opening and is not added as a launch grant.
-If it cannot be written or resolved, the plugin warns once and uses `nolabs-ai/opencode`. Playwright
-must run Chromium with `--no-sandbox` (its default); full Chrome for Testing also needs
-`--disable-gpu` for screenshots. WebKit and other browsers are not covered.
+On macOS:
+
+- The plugin rewrites the profile file on every opening and does not grant the agent access to it.
+- If the file cannot be written, the plugin logs a warning and uses `nolabs-ai/opencode`.
+- Playwright must run Chromium with `--no-sandbox`, its default. The full Chrome for Testing build
+  also needs `--disable-gpu` for screenshots.
+- WebKit and other browsers are not covered.
 ```
 
 - [ ] **Step 4: Document the manual macOS acceptance procedure**
@@ -202,74 +227,77 @@ paseo plugin reload nono-paseo
 paseo plugin ls
 ```
 
-For a non-default Paseo home, add `--home <absolute-paseo-home>` to the three Paseo commands. Create
-a real agent whose workspace is backed by a Docker volume and whose Docker access is available, then
-reopen it after installation so the new profile applies. Run every command below through that
-sandboxed OpenCode agent in its workspace, not through an unsandboxed host shell.
+For a non-default Paseo home, add `--home <absolute-paseo-home>` to the three Paseo commands.
 
-Create a throwaway browser fixture in the agent workspace:
+Open a real OpenCode agent, with Docker access, in an ordinary project directory on the Mac. Open it
+after the installation, so the new profile applies. The agent runs every command below in its
+workspace; do not run them in a host shell.
+
+### Set up
+
+The commands use npm because the sandbox cannot write pnpm's default store.
 
 ```sh
 mkdir playwright-acceptance
 cd playwright-acceptance
-pnpm init
-pnpm add -D @playwright/test
-pnpm exec playwright install chromium
+npm init -y
+npm install -D @playwright/test
+npx playwright install chromium
 ```
 
-Write `acceptance.mjs`:
+Write `acceptance.spec.mjs`:
 
 ```js
-import { chromium } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 
-const headed = process.argv[2] === "headed";
-const browser = await chromium.launch({
-  headless: !headed,
-  ...(headed ? { args: ["--disable-gpu"] } : {}),
-});
-try {
-  const page = await browser.newPage();
+test("a page renders and can be captured", async ({ page }) => {
   await page.setContent("<h1>nono Playwright acceptance</h1>");
-  const heading = await page.textContent("h1");
-  if (heading !== "nono Playwright acceptance") throw new Error(`unexpected heading: ${heading}`);
-  const screenshot = headed ? "headed.png" : "headless.png";
-  await page.screenshot({ path: screenshot });
-  console.log(`${headed ? "headed" : "headless"} Chromium rendered and wrote ${screenshot}`);
-} finally {
-  await browser.close();
-}
+  await expect(page.locator("h1")).toHaveText("nono Playwright acceptance");
+  expect((await page.screenshot()).length).toBeGreaterThan(0);
+});
 ```
 
-Run the default headless case, which includes Playwright's default `--no-sandbox`:
+Write `headed.config.mjs`:
 
-```sh
-node acceptance.mjs
-test -s headless.png
+```js
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  use: { headless: false, launchOptions: { args: ["--disable-gpu"] } },
+});
 ```
 
-Expected: the command prints `headless Chromium rendered and wrote headless.png` and exits 0. Then
-run the headed full-Chromium case with GPU disabled:
+### Checks
 
-```sh
-node acceptance.mjs headed
-test -s headed.png
-```
+1. Headless, with Playwright's default settings:
 
-Expected: it prints `headed Chromium rendered and wrote headed.png` and exits 0. If the headed case
-fails or stalls, record the command, error, nono version, and Chromium build in the PR and return to
-the user; do not add IOKit, GPU, broader Mach, or other profile permissions.
+   ```sh
+   npx playwright test
+   ```
 
-From the same agent's `playwright-acceptance` directory, prove that its Docker workspace mount still
-works by mounting the current workspace subdirectory read-only and reading the fixture manifest:
+   Expected: `1 passed`.
 
-```sh
-docker run --rm -v "$PWD:/workspace:ro" alpine:3.23 cat /workspace/package.json
-```
+2. Headed, with the GPU disabled:
 
-Expected: Docker prints the `package.json` created by `pnpm init`, including `@playwright/test`, and
-exits 0. Record the macOS version, nono version, Playwright Chromium build, both browser outputs,
-and this Docker output in the PR. Remove the throwaway `playwright-acceptance` directory after the
-evidence is captured.
+   ```sh
+   npx playwright test --config headed.config.mjs
+   ```
+
+   Expected: a browser window opens and the command prints `1 passed`. If it fails or stalls, record
+   the error in the PR and return to the user. Do not add permissions to the profile.
+
+3. A read-only Docker workspace mount:
+
+   ```sh
+   docker run --rm -v "$PWD:/workspace:ro" alpine:3.23 cat /workspace/package.json
+   ```
+
+   Expected: Docker prints the `package.json`, including `@playwright/test`.
+
+### Record
+
+Add the macOS, nono, and Playwright versions and the output of all three checks to the PR. Then
+remove `playwright-acceptance`.
 ````
 
 - [ ] **Step 5: Run the complete automated repository gate**
@@ -293,8 +321,8 @@ do not call the gate passed or substitute a narrower run.
 - [ ] **Step 6: Perform the real-agent macOS acceptance and capture PR evidence**
 
 Follow `docs/TESTING.md` → `Manual macOS Playwright acceptance` exactly as inserted in Step 4. Confirm
-that both screenshots are nonempty and that the read-only Docker workspace mount prints the fixture
-manifest. Record the actual versions and outputs in the existing PR for this branch.
+that both Playwright runs report `1 passed` and that the Docker workspace mount prints the fixture's
+`package.json`. Record the actual versions and outputs in the existing PR for this branch.
 
 Expected: headless Chromium and headed Chromium with `--disable-gpu` both render and screenshot, and
 Docker can read the workspace mount. A headed failure blocks completion: preserve the profile rule,
