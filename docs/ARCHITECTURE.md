@@ -1,10 +1,12 @@
 # Architecture
 
-nono-paseo is a server-only Paseo plugin. It contributes agent lifecycle hooks that route launches
-of supported providers through nono and its official `nolabs-ai/opencode` profile, and mediate
-those agents' Docker access through a per-agent Docker daemon proxy; Paseo starts the sandboxed
-server.
-Domain vocabulary lives in the [Runtime Security
+nono-paseo is a server-only Paseo plugin. Its agent lifecycle hooks:
+
+- route launches of supported providers through nono, with the OpenCode Playwright profile on macOS
+  and the official `nolabs-ai/opencode` profile elsewhere; and
+- mediate those agents' Docker access through a per-agent Docker daemon proxy.
+
+Paseo starts the sandboxed server. Domain vocabulary lives in the [Runtime Security
 context](contexts/runtime-security/CONTEXT.md).
 
 ## Ownership
@@ -15,8 +17,8 @@ context](contexts/runtime-security/CONTEXT.md).
 - **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
   OpenCode runtime directory, git access for linked worktrees (git common directory read-write),
   and read-only access to the GitHub CLI configuration directory; checking prerequisites;
-  pulling the missing official pack once; running the
-  per-agent Docker daemon proxy and its Docker request policy; determining and serving each
+  pulling the missing official pack once; writing the OpenCode Playwright profile on macOS; running
+  the per-agent Docker daemon proxy and its Docker request policy; determining and serving each
   agent's Docker workspace mounts; creating, starting, idling, and removing each agent's Docker
   builder, writing its buildx builder definition, and preparing its Docker client configuration
   directory.
@@ -58,6 +60,15 @@ The Docker builder is a plugin-created container with `seccomp=unconfined` and
 and escaping it further needs a kernel
 exploit against the Docker host or VM kernel
 (see [ADR 0004](adr/0004-buildkit-through-per-agent-docker-builders.md)).
+
+### OpenCode Playwright profile
+
+- **Location:** `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`. It decides the sandbox
+  of later launches, so it lies outside agents' normal write access and no launch grants it.
+- **Added permission:** registering the Mach services of Playwright's Chromium and Chrome for
+  Testing, and nothing else.
+- **Accepted risk:** an agent can claim one of those service names and disrupt a Playwright browser
+  outside the sandbox (see [ADR 0009](adr/0009-opencode-playwright-profile-on-macos.md)).
 
 ## Source and installable artifact
 

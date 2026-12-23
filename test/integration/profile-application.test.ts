@@ -53,8 +53,10 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   await runStep(t, "denied paths outside the workspace stay denied", () =>
     scenarioDeniedPaths(t, environment, agent),
   );
-  await runStep(t, "Paseo launches the dedicated OpenCode server through nono", () =>
-    scenarioNonoServer(t, environment, agent, marker),
+  await runStep(
+    t,
+    "an OpenCode agent on Linux runs under the official OpenCode profile and no OpenCode Playwright profile is written",
+    () => scenarioNonoServer(t, environment, agent, marker),
   );
   await runStep(t, "the Paseo OpenCode plugin loads inside the sandbox", () =>
     scenarioPaseoOpenCodePluginLoads(t, environment, agent, marker),

@@ -1,17 +1,46 @@
 # Profile application feature map
 
-Profile application routes openings of supported providers through nono's official OpenCode
-profile with a validated directory scope and read access to Paseo's OpenCode runtime directory.
-For a linked-worktree workspace whose git directory links back to it, it also grants read-write
-access to the git common directory — which contains the git directory — so local git writes
-work, accepting that the agent can rewrite the shared git configuration and plant hooks that git
-later runs on the host; a git directory without a `commondir` file keeps a single read-only
-grant. Failed discovery grants nothing and never refuses the launch. It also grants read-only
-access to the host's GitHub CLI configuration directory when it resolves outside the scope, so
-sandboxed `gh` can use the user's existing login; failed resolution grants nothing and never
-refuses the launch. Paseo owns
-workspace and agent lifecycle, nono owns profile resolution and OS enforcement, and this plugin
-selects the openings of supported providers and supplies launch arguments through Paseo's hook.
+Profile application launches supported providers through nono with a profile and a validated
+directory scope.
+
+## Profile
+
+- **macOS:** the OpenCode Playwright profile, rewritten on every opening at
+  `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`.
+- **Other platforms:** the official OpenCode profile; no profile file is written.
+- **Official pack:** always checked, and pulled once when missing, because both profiles need it.
+- **Docker workspace mounts:** judged by the denied paths of the profile the agent runs with.
+
+Browser tests on macOS have two requirements:
+
+- Chromium runs with `--no-sandbox`, which Playwright passes by default.
+- The full Chrome for Testing build needs `--disable-gpu` for screenshots.
+
+## Filesystem grants
+
+- **Scope:** read-write access to the workspace directory, or to the requested directory for an
+  agent without a workspace.
+- **OpenCode runtime directory:** read-only.
+- **Git common directory:** read-write, for a linked worktree whose git directory links back to the
+  workspace. The agent can therefore rewrite the shared git configuration and plant hooks that git
+  later runs on the host.
+- **Git directory without a `commondir` file:** read-only.
+- **GitHub CLI configuration directory:** read-only when it lies outside the scope, so sandboxed
+  `gh` can use the user's login.
+
+## Failures
+
+- **The profile file cannot be written or resolved:** one warning, and the launch uses the official
+  OpenCode profile.
+- **The Paseo home is missing or invalid:** the opening is refused.
+- **nono rejects the profile:** the launch fails and is never retried unsandboxed.
+- **Git or GitHub CLI discovery fails:** nothing is granted and the launch continues.
+
+## Ownership
+
+- **Paseo:** workspace and agent lifecycle.
+- **nono:** profile resolution and OS enforcement.
+- **This plugin:** which openings are sandboxed, their profile, and their launch arguments.
 
 ## Main Packages and Entry Points
 
@@ -19,6 +48,10 @@ selects the openings of supported providers and supplies launch arguments throug
 - `src/runtime-security/profile-application/` — profile application: provider and scope
   selection, OpenCode runtime directory resolution, git directory resolution, GitHub CLI
   configuration directory resolution, prerequisite checks, and nono launch construction.
+- `src/runtime-security/profile-application/prepare-opencode-profile.ts` — chooses the profile
+  for the platform, writes it on macOS, and falls back to the official profile.
+- `src/runtime-security/profile-application/opencode-playwright-profile-file.ts` — the profile
+  file's location and writing.
 
 ## Non-obvious Decisions
 
@@ -33,3 +66,6 @@ selects the openings of supported providers and supplies launch arguments throug
 - [ADR 0005](../adr/0005-read-only-github-cli-configuration.md) — the host's GitHub CLI
   configuration directory is granted read-only so sandboxed `gh` works with the user's login,
   accepting that the agent can read the credential until #33 provides credential protection.
+- [ADR 0009](../adr/0009-opencode-playwright-profile-on-macos.md) — macOS launches use a
+  plugin-owned profile so Playwright's Chromium browsers can start; WebKit, other browsers, and GPU
+  access are not covered.

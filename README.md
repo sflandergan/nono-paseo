@@ -1,7 +1,9 @@
 # nono-paseo
 
 A [Paseo](https://paseo.sh/) server plugin that runs Paseo's built-in OpenCode agents under
-[nono](https://nono.sh/) and its official `nolabs-ai/opencode` profile.
+[nono](https://nono.sh/). macOS agents use the plugin's OpenCode Playwright profile, which extends
+the official `nolabs-ai/opencode` profile so Playwright's Chromium browsers can register their Mach
+services; agents on other platforms use the official profile unchanged.
 
 ## Prerequisites
 
@@ -63,13 +65,23 @@ proves neither that prerequisites are usable nor that an agent launch stayed und
 ## Effective filesystem access
 
 For an opening of a supported provider the plugin adds this launch prefix, where `ROOT` is the
-canonical workspace scope and `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime
-directory:
+canonical workspace scope, `OPENCODE_RUNTIME_DIRECTORY` is Paseo's canonical OpenCode runtime
+directory, and `PROFILE` is the canonical
+`<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json` path on macOS or
+`nolabs-ai/opencode` on every other platform:
 
 ```text
-<nono> run --silent --profile nolabs-ai/opencode
+<nono> run --silent --profile PROFILE
   --workdir ROOT --allow ROOT --allow /tmp --read OPENCODE_RUNTIME_DIRECTORY [--allow GIT_COMMON_DIRECTORY] [--read GITHUB_CLI_CONFIGURATION_DIRECTORY] [--allow DOCKER_CLIENT_CONFIGURATION_DIRECTORY] [--read-file DOCKER_CLI_PLUGIN_FILE] [--allow BUILDX_DIRECTORY] [--allow-unix-socket DOCKER_DAEMON_PROXY_SOCKET] --
 ```
+
+On macOS:
+
+- The plugin rewrites the profile file on every opening and does not grant the agent access to it.
+- If the file cannot be written, the plugin logs a warning and uses `nolabs-ai/opencode`.
+- Playwright must run Chromium with `--no-sandbox`, its default. The full Chrome for Testing build
+  also needs `--disable-gpu` for screenshots.
+- WebKit and other browsers are not covered.
 
 Effective filesystem access is the union of:
 
