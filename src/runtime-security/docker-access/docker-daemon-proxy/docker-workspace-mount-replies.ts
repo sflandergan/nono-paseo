@@ -33,7 +33,18 @@ const ROUTES_SHOWING_VOLUMES: readonly string[] = [
   "container-wait",
 ];
 
-/** The volume to hide from this reply, or `null` when the reply cannot show it. */
+/**
+ * The volume to hide from this reply, or `null` when the reply cannot show it.
+ *
+ * When an agent bind-mounts a path in its workspace directory, the proxy forwards the request with
+ * a mount of the Docker workspace volume instead, so Docker only knows the volume. Replies undo
+ * that swap: container inspect and list show the bind mounts the agent requested, and any other
+ * mention of the volume's name or its path on the daemon becomes the workspace directory.
+ *
+ * A few routes show the volume in their usual reply. An error reply can show it on any route: when
+ * a mount fails, for example on container start, Docker's message quotes the volume, which the
+ * agent never asked for and would not recognise.
+ */
 export function volumeToHide(
   routeName: string,
   status: number,
@@ -86,7 +97,6 @@ export async function relayHidingVolume(
   res.end(daemonReplyBodyText(shown));
 }
 
-/** Docker answers 4xx and 5xx with an error message, which can quote the volume on any route. */
 function isErrorReply(status: number): boolean {
   return status >= 400;
 }
