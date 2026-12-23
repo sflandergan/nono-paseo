@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { parseAbsolutePath } from "../../../src/runtime-security/absolute-path.ts";
 import { agentIdFrom, type AgentId } from "../../../src/runtime-security/agent-id.ts";
 import {
   createAgentDockerObjects,
@@ -13,6 +14,7 @@ import {
   type ContainerId,
   type NetworkId,
 } from "../../../src/runtime-security/docker-access/docker-object-id.ts";
+import { dockerWorkspaceVolumeName } from "../../../src/runtime-security/docker-access/docker-workspace-mounts/docker-workspace-volume.ts";
 import {
   parseVolumeName,
   type VolumeName,
@@ -58,6 +60,8 @@ function createAggregate(overrides: Partial<AgentDockerObjectsState> = {}): Aggr
       volumes: [],
       anonymousVolumeCount: 0,
       dockerBuilder: null,
+      workspaceDirectoryIdentity: null,
+      dockerWorkspaceVolume: null,
       ...overrides,
     },
     async (state) => {
@@ -176,4 +180,47 @@ test("removing another container keeps the Docker builder", async () => {
 test("a saved Docker builder that is not among the saved containers is ignored", () => {
   const { objects } = createAggregate({ dockerBuilder: CONTAINER_ID, containers: [] });
   assert.equal(objects.dockerBuilder(), null);
+});
+
+const WORKSPACE = parseAbsolutePath("/work/agent")!;
+const WORKSPACE_IDENTITY = { realPath: WORKSPACE, device: "1", inode: "2" };
+const ALLOWED = { allowed: true, workspaceDirectory: WORKSPACE } as const;
+
+test("an agent whose mount permission was never checked may not use Docker workspace mounts", () => {
+  const { objects } = createAggregate();
+  assert.equal(objects.mountPermission().allowed, false);
+});
+
+test("an agent allowed to mount its workspace directory may use Docker workspace mounts of it", async () => {
+  const { objects } = createAggregate();
+  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, ALLOWED);
+  assert.deepEqual(objects.mountPermission(), ALLOWED);
+});
+
+test("an agent refused Docker workspace mounts keeps its workspace directory identity and the reason", async () => {
+  const { objects } = createAggregate();
+  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, {
+    allowed: false,
+    reason: "a path is denied",
+  });
+  assert.deepEqual(objects.mountPermission(), { allowed: false, reason: "a path is denied" });
+  assert.deepEqual(objects.workspaceDirectoryIdentity(), WORKSPACE_IDENTITY);
+});
+
+test("an agent opened again may not use Docker workspace mounts until its permission is checked again", async () => {
+  const { objects } = createAggregate();
+  await objects.recordWorkspaceDirectory(WORKSPACE_IDENTITY, ALLOWED);
+  objects.resetMountPermission();
+  assert.equal(objects.mountPermission().allowed, false);
+});
+
+test("the Docker workspace volume is not one of the agent's volumes", async () => {
+  const { objects, saves } = createAggregate();
+  const name = dockerWorkspaceVolumeName(AGENT_ID);
+  await objects.recordDockerWorkspaceVolume({ name, workspaceDirectory: WORKSPACE });
+  assert.equal(objects.hasVolume(name), false);
+  assert.deepEqual(objects.volumes(), []);
+  assert.equal(saves.at(-1)?.dockerWorkspaceVolume?.name, name);
+  await objects.forgetDockerWorkspaceVolume();
+  assert.equal(saves.at(-1)?.dockerWorkspaceVolume, null);
 });

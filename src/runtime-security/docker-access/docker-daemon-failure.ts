@@ -1,5 +1,5 @@
+import { isJsonObject } from "../json-object.ts";
 import type { DockerDaemonAnswer } from "./docker-daemon-client.ts";
-import { isJsonObject } from "./strict-json.ts";
 
 /**
  * Describes a Docker daemon answer that was not the one an operation expected.

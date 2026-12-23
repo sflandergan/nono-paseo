@@ -1,10 +1,10 @@
 import type { AgentId } from "../../agent-id.ts";
+import { isJsonObject } from "../../json-object.ts";
 import type { DockerDaemonAnswer, DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
 import { parseDockerImageReference, type DockerImageReference } from "../docker-image-reference.ts";
 import { parseContainerId, type ContainerId } from "../docker-object-id.ts";
 import { OWNER_LABEL } from "../request-policy/owner-label.ts";
-import { isJsonObject } from "../strict-json.ts";
 import { DOCKER_BUILDER_IMAGE } from "./docker-builder-image.ts";
 import { dockerBuilderNameFor } from "./docker-builder-name.ts";
 

@@ -1,6 +1,7 @@
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { agentIdFrom, type AgentId } from "../agent-id.ts";
+import { type AgentId } from "../agent-id.ts";
+import { hasErrorCode } from "../error-code.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import {
   createAgentDockerObjects,
@@ -9,9 +10,8 @@ import {
 } from "./agent-docker-objects.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerAccessLogger } from "./docker-access-logger.ts";
-import { parseContainerId, parseNetworkId } from "./docker-object-id.ts";
+import { parseSavedAgentDockerObjects } from "./saved-agent-docker-objects.ts";
 import { describeError } from "../error-description.ts";
-import { parseVolumeName } from "./volume-name.ts";
 
 /**
  * Reads, caches, lists, and deletes the files that keep each agent's Docker objects under the
@@ -84,10 +84,10 @@ async function readState(
   try {
     text = await readFile(path, "utf8");
   } catch (error) {
-    if (!isMissingPath(error)) logger.warn(unreadableFileMessage(agentId));
+    if (!hasErrorCode(error, "ENOENT")) logger.warn(unreadableFileMessage(agentId));
     return emptyState(agentId);
   }
-  const state = parseState(text);
+  const state = parseSavedAgentDockerObjects(text);
   if (state === null || state.agentId !== agentId) {
     logger.warn(unreadableFileMessage(agentId));
     return emptyState(agentId);
@@ -103,7 +103,7 @@ async function listAgentIds(
   try {
     entries = await readdir(directory);
   } catch (error) {
-    if (isMissingPath(error)) return [];
+    if (hasErrorCode(error, "ENOENT")) return [];
     throw error;
   }
   const agentIds: AgentId[] = [];
@@ -118,7 +118,7 @@ async function listAgentIds(
       );
       continue;
     }
-    const state = parseState(text);
+    const state = parseSavedAgentDockerObjects(text);
     if (state === null) {
       logger.warn(
         `nono-paseo: the file that keeps an agent's Docker objects ${entry} is unreadable; skipping it`,
@@ -167,42 +167,6 @@ async function writeStateAtomically(
   await rename(temporaryPath, path);
 }
 
-function parseState(text: string): AgentDockerObjectsState | null {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const candidate = value as Record<string, unknown>;
-  const agentId = parseAgentId(candidate["agentId"]);
-  const containers = parseList(candidate["containers"], parseContainerId);
-  const networks = parseList(candidate["networks"], parseNetworkId);
-  const volumes = parseList(candidate["volumes"], parseVolumeName);
-  if (agentId === null || containers === null || networks === null || volumes === null) return null;
-  const count = candidate["anonymousVolumeCount"];
-  const anonymousVolumeCount =
-    typeof count === "number" && Number.isSafeInteger(count) && count >= 0 ? count : 0;
-  const dockerBuilder = parseContainerId(candidate["dockerBuilder"]);
-  return { agentId, containers, networks, volumes, anonymousVolumeCount, dockerBuilder };
-}
-
-function parseAgentId(value: unknown): AgentId | null {
-  return typeof value === "string" && value !== "" ? agentIdFrom(value) : null;
-}
-
-function parseList<T>(value: unknown, parse: (entry: unknown) => T | null): T[] | null {
-  if (!Array.isArray(value)) return null;
-  const entries: T[] = [];
-  for (const entry of value) {
-    const parsed = parse(entry);
-    if (parsed === null) return null;
-    entries.push(parsed);
-  }
-  return entries;
-}
-
 function emptyState(agentId: AgentId): AgentDockerObjectsState {
   return {
     agentId,
@@ -211,15 +175,11 @@ function emptyState(agentId: AgentId): AgentDockerObjectsState {
     volumes: [],
     anonymousVolumeCount: 0,
     dockerBuilder: null,
+    workspaceDirectoryIdentity: null,
+    dockerWorkspaceVolume: null,
   };
 }
 
 function unreadableFileMessage(agentId: AgentId): string {
   return `nono-paseo: the file that keeps the Docker objects of agent "${agentId}" is unreadable; treating it as empty`;
-}
-
-function isMissingPath(error: unknown): boolean {
-  return (
-    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "ENOENT"
-  );
 }

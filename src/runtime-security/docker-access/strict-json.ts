@@ -34,11 +34,6 @@ export function parseStrictJson(text: string): unknown {
   }
 }
 
-/** True for a JSON object (not an array or null). */
-export function isJsonObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
 /** Counts unquoted `{` and `[` so the depth check runs before the parser can overflow the stack. */
 function exceedsMaxDepth(text: string): boolean {
   let depth = 0;

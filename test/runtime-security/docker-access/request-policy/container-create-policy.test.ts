@@ -215,7 +215,6 @@ test("the rich container create request Docker CLI sends is allowed", () => {
 
 test("a Binds source with a host or separator path is denied", () => {
   const bindCases: ReadonlyArray<readonly [string, string]> = [
-    ["/etc:/host-data", "/etc"],
     ["./data:/data", "./data"],
     ["~/data:/data", "~/data"],
     ["evil/path:/data", "evil/path"],
@@ -296,7 +295,8 @@ test("a host directory requested as a mount is denied", () => {
     ),
     {
       status: "forbidden",
-      reason: 'mount type "bind" is not allowed; only volume and tmpfs mounts are reviewed',
+      reason:
+        'host bind mount "/etc" is not allowed: this agent may not use Docker workspace mounts: not granted',
     },
   );
 });
@@ -560,6 +560,7 @@ test("volumes-from and links naming the agent's container are forwarded by full 
         HostConfig: {
           VolumesFrom: [`${AGENT_CONTAINER_ID}:ro`],
           Links: [`${AGENT_CONTAINER_ID}:db`],
+          CapDrop: ["MKNOD"],
         },
       }),
     },
@@ -578,7 +579,7 @@ test("volumes-from without a suffix forwards only the full ID", () => {
   assertAllowsForwarding(decideCreate(withHostConfig({ VolumesFrom: ["agent-db"] })), {
     path: "/v1.56/containers/create",
     query: "name=work",
-    body: minimalBody({ HostConfig: { VolumesFrom: [AGENT_CONTAINER_ID] } }),
+    body: minimalBody({ HostConfig: { VolumesFrom: [AGENT_CONTAINER_ID], CapDrop: ["MKNOD"] } }),
   });
 });
 

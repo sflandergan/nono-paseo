@@ -1,20 +1,34 @@
-import { isJsonObject } from "../../../strict-json.ts";
+import { isJsonObject } from "../../../../json-object.ts";
+import type { AgentDockerObjectsSnapshot } from "../../../agent-docker-objects.ts";
 import { parseVolumeName } from "../../../volume-name.ts";
 import {
   listOf,
   mustBeEmpty,
   nestedFields,
+  oneOf,
   text,
   unrestricted,
 } from "../../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies, DockerFieldPolicy } from "../../docker-field-policy.ts";
-import { deny } from "../../docker-policy-decision.ts";
+import { deny, isDeny, type Deny } from "../../docker-policy-decision.ts";
+import {
+  noDockerObjectReferences,
+  type DockerObjectReferences,
+} from "../../docker-object-references.ts";
 import { reviewFields } from "../../request-fields.ts";
+import type { ResolvedDockerObjects } from "../../resolved-docker-objects.ts";
+import {
+  hostBindMountOfBind,
+  hostBindMountOfMount,
+  isBindMountEntry,
+  reviewHostBindMount,
+  type HostBindMount,
+} from "./host-bind-mounts.ts";
 import { tmpfsOptionsField } from "./tmpfs-fields.ts";
 
 /**
  * The `Binds`, `Volumes`, and `Mounts` field policies of a container create body: the agent's named
- * volumes, generated anonymous volumes, and temporary mounts only.
+ * volumes, generated anonymous volumes, temporary mounts, and Docker workspace mounts.
  */
 
 /** The reviewed fields of one `HostConfig.Mounts` entry. */
@@ -43,6 +57,17 @@ const mountFields: DockerFieldPolicies = {
   ClusterOptions: mustBeEmpty,
 };
 
+/** The reviewed fields of a `HostConfig.Mounts` entry of type `bind`. */
+const bindMountFields: DockerFieldPolicies = {
+  ...mountFields,
+  VolumeOptions: mustBeEmpty,
+  TmpfsOptions: mustBeEmpty,
+  BindOptions: nestedFields({
+    CreateMountpoint: unrestricted,
+    Propagation: oneOf(["", "rprivate"]),
+  }),
+};
+
 /** A `Binds` list: bare container paths (anonymous volumes) or the agent's named volumes. */
 export const bindsField: DockerFieldPolicy = listOf(bindEntry());
 
@@ -66,9 +91,14 @@ export const mountsField: DockerFieldPolicy = listOf(mountEntry());
 
 function bindEntry(): DockerFieldPolicy {
   return {
-    review: (value, _field, agent) => {
+    references: (value) => hostBindReferences(hostBindMountOfBind(value)),
+    review: (value, _field, agent, dockerObjects) => {
       if (typeof value !== "string" || value === "") {
         return deny("Binds entries must be non-empty strings", "forbidden");
+      }
+      const hostBind = hostBindMountOfBind(value);
+      if (hostBind !== null) {
+        return isDeny(hostBind) ? hostBind : reviewHostBindMount(hostBind, agent, dockerObjects);
       }
       const [source = "", ...rest] = value.split(":");
       if (rest.length === 0) {
@@ -95,8 +125,13 @@ function bindEntry(): DockerFieldPolicy {
 
 function mountEntry(): DockerFieldPolicy {
   return {
+    references: (value) =>
+      isBindMountEntry(value)
+        ? hostBindReferences(hostBindMountOfMount(value))
+        : noDockerObjectReferences,
     review: (value, field, agent, dockerObjects) => {
       if (!isJsonObject(value)) return deny(`${field} entries must be objects`, "forbidden");
+      if (isBindMountEntry(value)) return reviewBindMount(value, agent, dockerObjects);
       const denial = reviewFields(mountFields, value, "mount", agent, dockerObjects);
       if (denial !== null) return denial;
       const source = value["Source"];
@@ -115,11 +150,32 @@ function mountEntry(): DockerFieldPolicy {
 function mountType(): DockerFieldPolicy {
   return {
     review: (value) =>
-      value === "volume" || value === "tmpfs"
+      value === "volume" || value === "tmpfs" || value === "bind"
         ? null
         : deny(
-            `mount type "${String(value)}" is not allowed; only volume and tmpfs mounts are reviewed`,
+            `mount type "${String(value)}" is not allowed; only bind, volume, and tmpfs mounts are reviewed`,
             "forbidden",
           ),
   };
+}
+
+function reviewBindMount(
+  entry: Record<string, unknown>,
+  agent: AgentDockerObjectsSnapshot,
+  dockerObjects: ResolvedDockerObjects,
+): Deny | null {
+  const denial = reviewFields(bindMountFields, entry, "mount", agent, dockerObjects);
+  if (denial !== null) return denial;
+  const hostBind = hostBindMountOfMount(entry);
+  return isDeny(hostBind) ? hostBind : reviewHostBindMount(hostBind, agent, dockerObjects);
+}
+
+function hostBindReferences(hostBind: HostBindMount | Deny | null): DockerObjectReferences {
+  return hostBind === null || isDeny(hostBind)
+    ? noDockerObjectReferences
+    : {
+        ...noDockerObjectReferences,
+        hostBindSources: [hostBind.source],
+        selinuxRelabel: hostBind.relabel,
+      };
 }

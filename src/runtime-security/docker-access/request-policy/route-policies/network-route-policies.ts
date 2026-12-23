@@ -1,7 +1,7 @@
+import { isJsonObject } from "../../../json-object.ts";
 import type { AgentDockerObjectsSnapshot } from "../../agent-docker-objects.ts";
 import { parseNetworkId } from "../../docker-object-id.ts";
 import type { NetworkReference } from "../../docker-object-reference.ts";
-import { isJsonObject } from "../../strict-json.ts";
 import {
   denyUnlessAgentNetwork,
   denyUnlessAgentOrSharedNetwork,

@@ -1,4 +1,4 @@
-import { isJsonObject } from "../../../strict-json.ts";
+import { isJsonObject } from "../../../../json-object.ts";
 import type { DockerFieldPolicy } from "../../docker-field-policy.ts";
 import { deny, type Deny } from "../../docker-policy-decision.ts";
 

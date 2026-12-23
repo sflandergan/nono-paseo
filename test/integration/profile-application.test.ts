@@ -10,6 +10,7 @@ import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
 import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
 import { scenarioDockerBuilds } from "./scenarios/docker-builds.ts";
 import { scenarioDockerCompose } from "./scenarios/docker-compose.ts";
+import { scenarioDockerWorkspaceMounts } from "./scenarios/docker-workspace-mounts.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioPaseoOpenCodePluginLoads } from "./scenarios/paseo-plugin-loads.ts";
 import { scenarioPaseoOpenCodePluginReadOnly } from "./scenarios/paseo-plugin-read-only.ts";
@@ -18,6 +19,9 @@ import { scenarioReopen } from "./scenarios/reopen.ts";
 import { scenarioMissingNonoPack } from "./scenarios/missing-nono-pack.ts";
 import { scenarioDisableEnable } from "./scenarios/disable-enable.ts";
 import { scenarioTeardown } from "./scenarios/teardown.ts";
+
+// Runs the integration suite's profile application scenarios through real Paseo, nono, and
+// OpenCode in the disposable container.
 
 test(
   "profile application through real Paseo, nono, and OpenCode",
@@ -76,6 +80,9 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
     t,
     "a sandboxed agent runs a Docker Compose project through its Docker daemon proxy",
     () => scenarioDockerCompose(t, environment),
+  );
+  await runStep(t, "a sandboxed agent mounts its workspace directory into containers", () =>
+    scenarioDockerWorkspaceMounts(t, environment),
   );
   await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
     scenarioMissingNonoPack(t, environment, agent),

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { agentIdFrom, type AgentId } from "../../../../src/runtime-security/agent-id.ts";
 import type { AgentDockerObjectsSnapshot } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import type { MountPermission } from "../../../../src/runtime-security/docker-access/docker-workspace-mounts/mount-permission.ts";
 import {
   parseDockerApiVersion,
   type DockerApiVersion,
@@ -31,6 +32,7 @@ import {
 } from "../../../../src/runtime-security/docker-access/request-policy/docker-route-policy.ts";
 import {
   type ExecInstanceIdentity,
+  type HostBindSourceResolution,
   type NetworkIdentity,
   type ResolvedDockerObjects,
 } from "../../../../src/runtime-security/docker-access/request-policy/resolved-docker-objects.ts";
@@ -94,6 +96,7 @@ export interface SnapshotOptions {
   readonly containers?: readonly ContainerId[];
   readonly networks?: readonly NetworkId[];
   readonly volumes?: readonly VolumeName[];
+  readonly mountPermission?: MountPermission;
 }
 
 /** The agent's objects: one container, the "agent-net" network, and the "agent-data" volume. */
@@ -103,6 +106,7 @@ export function snapshot(options: SnapshotOptions = {}): AgentDockerObjectsSnaps
     containers: new Set(options.containers ?? [AGENT_CONTAINER_ID]),
     networks: new Set(options.networks ?? [AGENT_NETWORK_ID]),
     volumes: new Set(options.volumes ?? [AGENT_VOLUME_NAME]),
+    mountPermission: options.mountPermission ?? { allowed: false, reason: "not granted" },
   };
 }
 
@@ -140,6 +144,8 @@ export interface ResolvedObjectOptions {
   readonly networks?: Readonly<Record<string, NetworkIdentity | null>>;
   readonly execInstances?: Readonly<Record<string, ExecInstanceIdentity | null>>;
   readonly existingVolumes?: readonly VolumeName[];
+  readonly hostBindSources?: Readonly<Record<string, HostBindSourceResolution>>;
+  readonly selinux?: boolean | null;
 }
 
 /** What the fake daemon answers when the proxy looks up a container, network, exec, or volume. */
@@ -162,6 +168,8 @@ export function resolvedObjects(options: ResolvedObjectOptions = {}): ResolvedDo
     network: (reference) => networks[reference] ?? null,
     execInstance: (execId) => execInstances[execId] ?? null,
     volumeExists: (name) => volumes.has(name),
+    hostBindSource: (source) => options.hostBindSources?.[source] ?? null,
+    daemonReportsSelinux: () => (options.selinux === undefined ? false : options.selinux),
   };
 }
 

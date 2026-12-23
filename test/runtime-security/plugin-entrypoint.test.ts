@@ -10,6 +10,7 @@ import type {
 } from "@getpaseo/plugin/server";
 import contribution from "../../src/index.server.ts";
 import { agentIdFrom } from "../../src/runtime-security/agent-id.ts";
+import { agentPathKeyFor } from "../../src/runtime-security/docker-access/agent-path-key.ts";
 import { dockerDaemonProxySocketPath } from "../../src/runtime-security/docker-access/agent-proxy-registry.ts";
 import { buildxDirectoryFor } from "../../src/runtime-security/docker-access/docker-builder/buildx-builder-definition.ts";
 import {
@@ -73,7 +74,14 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   await mkdir(binDirectory);
   await writeFile(
     join(binDirectory, "nono"),
-    `#!/bin/sh\nPATH=/usr/bin:/bin\nprintf '%s' '${PROFILE_DESCRIPTION}'\n`,
+    `#!/bin/sh
+PATH=/usr/bin:/bin
+case "$*" in
+  why*) printf '{"status":"allowed","access":"read+write"}' ;;
+  *"--format manifest"*) printf '{"filesystem":{"deny":[]}}' ;;
+  *) printf '%s' '${PROFILE_DESCRIPTION}' ;;
+esac
+`,
     { mode: 0o755 },
   );
   await installDocker(binDirectory, RECORDING_DOCKER);
@@ -347,4 +355,19 @@ test("an agent of another provider opens unchanged and gets no Docker daemon pro
 test("only opening and archiving are hooked, so closing an agent keeps its proxy and Docker objects", (t) => {
   const installed = installContribution(t);
   assert.deepEqual(installed.hooks, ["agent.open.before", "agent.archive.after"]);
+});
+
+test("opening a supported provider records the identity of its workspace directory", async (t) => {
+  const fixture = await createFixture(t);
+  const installed = installContribution(t);
+  await openThroughContribution(fixture, installed, openRequest(fixture), {
+    DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+  });
+  const key = agentPathKeyFor(agentIdFrom("agent-1"));
+  const path = join(fixture.canonicalHome, "nono-paseo", "docker", "agents", `${key}.json`);
+  const state = JSON.parse(await readFile(path, "utf8")) as {
+    workspaceDirectoryIdentity: { realPath: string };
+  };
+  assert.equal(state.workspaceDirectoryIdentity.realPath, await realpath(fixture.workspace));
+  await installed.cleanup();
 });
