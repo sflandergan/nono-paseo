@@ -371,3 +371,27 @@ test("a Docker objects file saved without workspace records loads with no identi
     await fixture.cleanup();
   }
 });
+
+test("a saved workspace directory identity with a relative path is ignored", async () => {
+  const fixture = await createFileFixture();
+  try {
+    await mkdir(fixture.directory, { recursive: true });
+    const stored = {
+      agentId: "agent-1",
+      containers: [CONTAINER_ID],
+      networks: [],
+      volumes: [],
+      workspaceDirectoryIdentity: { realPath: "workspace", device: "1", inode: "2" },
+    };
+    await writeFile(
+      join(fixture.directory, `${AGENT_PATH_KEY}.json`),
+      JSON.stringify(stored),
+      "utf8",
+    );
+    const objects = await filesOf(fixture).getOrCreate(AGENT_ID);
+    assert.deepEqual(objects.containers(), [CONTAINER_ID]);
+    assert.equal(objects.workspaceDirectoryIdentity(), null);
+  } finally {
+    await fixture.cleanup();
+  }
+});

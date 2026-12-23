@@ -5,7 +5,6 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import {
   isUnchanged,
-  parseWorkspaceDirectoryIdentity,
   readWorkspaceDirectoryIdentity,
 } from "../../../../src/runtime-security/docker-access/docker-workspace-mounts/workspace-directory-identity.ts";
 import { resolveDirectoryPath } from "../../../../src/runtime-security/profile-application/directory-path.ts";
@@ -48,11 +47,4 @@ test("a workspace directory that no longer exists is not recognised", async (t) 
   const { root, workspace, identity } = await createWorkspace(t);
   await rename(workspace, join(root, "moved"));
   assert.equal(await isUnchanged(identity), false);
-});
-
-test("a saved identity with a relative path is ignored", () => {
-  assert.equal(
-    parseWorkspaceDirectoryIdentity({ realPath: "workspace", device: "1", inode: "2" }),
-    null,
-  );
 });

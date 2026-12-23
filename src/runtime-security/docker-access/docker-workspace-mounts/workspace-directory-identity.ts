@@ -1,6 +1,5 @@
 import { lstat, realpath } from "node:fs/promises";
-import { parseAbsolutePath, type AbsolutePath } from "../../absolute-path.ts";
-import { isJsonObject } from "../../json-object.ts";
+import { type AbsolutePath } from "../../absolute-path.ts";
 
 /**
  * The Workspace directory identity: what tells one workspace directory apart from another put at
@@ -36,17 +35,4 @@ export async function readWorkspaceDirectoryIdentity(
 export async function isUnchanged(identity: WorkspaceDirectoryIdentity): Promise<boolean> {
   const current = await readWorkspaceDirectoryIdentity(identity.realPath);
   return current !== null && current.device === identity.device && current.inode === identity.inode;
-}
-
-/** Restores an identity from the agent's saved file; `null` for anything else. */
-export function parseWorkspaceDirectoryIdentity(
-  savedIdentity: unknown,
-): WorkspaceDirectoryIdentity | null {
-  if (!isJsonObject(savedIdentity)) return null;
-  const realPath = parseAbsolutePath(savedIdentity["realPath"]);
-  const device = savedIdentity["device"];
-  const inode = savedIdentity["inode"];
-  return realPath !== null && typeof device === "string" && typeof inode === "string"
-    ? { realPath, device, inode }
-    : null;
 }

@@ -1,6 +1,5 @@
-import { parseAbsolutePath, type AbsolutePath } from "../../absolute-path.ts";
+import { type AbsolutePath } from "../../absolute-path.ts";
 import type { AgentId } from "../../agent-id.ts";
-import { isJsonObject } from "../../json-object.ts";
 import { agentPathKeyFor } from "../agent-path-key.ts";
 import { GENERATED_VOLUME_NAME_PREFIX, parseVolumeName, type VolumeName } from "../volume-name.ts";
 
@@ -24,12 +23,4 @@ export function dockerWorkspaceVolumeName(agentId: AgentId): VolumeName {
     throw new Error(`The Docker workspace volume name for agent "${agentId}" is invalid.`);
   }
   return name;
-}
-
-/** Restores the volume from the agent's saved file; `null` for anything else. */
-export function parseDockerWorkspaceVolume(savedVolume: unknown): DockerWorkspaceVolume | null {
-  if (!isJsonObject(savedVolume)) return null;
-  const name = parseVolumeName(savedVolume["name"]);
-  const workspaceDirectory = parseAbsolutePath(savedVolume["workspaceDirectory"]);
-  return name !== null && workspaceDirectory !== null ? { name, workspaceDirectory } : null;
 }
