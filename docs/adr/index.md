@@ -12,3 +12,4 @@ Architecture decisions are recorded as ADRs under `docs/adr/`.
 | 0006 | Provision the Docker builder on the first container list as well as the first inspect | Accepted | [0006-provision-docker-builder-on-container-list.md](0006-provision-docker-builder-on-container-list.md) |
 | 0007 | Expose the host's compose and buildx Docker CLI plugins through a per-agent Docker client configuration directory | Accepted | [0007-docker-cli-plugins-through-per-agent-client-configuration.md](0007-docker-cli-plugins-through-per-agent-client-configuration.md) |
 | 0008 | Serve Docker workspace mounts through volume subpaths | Accepted | [0008-docker-workspace-mounts-through-volume-subpaths.md](0008-docker-workspace-mounts-through-volume-subpaths.md) |
+| 0009 | Apply an OpenCode Playwright profile on macOS | Accepted | [0009-opencode-playwright-profile-on-macos.md](0009-opencode-playwright-profile-on-macos.md) |
