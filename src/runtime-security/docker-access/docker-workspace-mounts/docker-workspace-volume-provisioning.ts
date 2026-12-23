@@ -2,6 +2,7 @@ import { mkdir } from "node:fs/promises";
 import type { AgentId } from "../../agent-id.ts";
 import { isJsonObject } from "../../json-object.ts";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
+import { isCreated, isNotFound, isOk } from "../docker-daemon-answer.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
 import type { DockerWorkspaceMountPreparation } from "../request-policy/docker-policy-decision.ts";
@@ -39,12 +40,12 @@ async function ensureDockerWorkspaceVolume(
     workspaceDirectory: identity.realPath,
   };
   const existing = await daemon.requestJson("GET", `/volumes/${volume.name}`);
-  if (existing.reachable && existing.status === 200) {
+  if (isOk(existing)) {
     requireBoundTo(existing.json, volume);
     await objects.recordDockerWorkspaceVolume(volume);
     return;
   }
-  if (!existing.reachable || existing.status !== 404) {
+  if (!isNotFound(existing)) {
     throw daemonFailure("looking up the Docker workspace volume", existing);
   }
   await objects.recordDockerWorkspaceVolume(volume);
@@ -53,7 +54,7 @@ async function ensureDockerWorkspaceVolume(
     "/volumes/create",
     volumeCreateBody(objects.agentId, volume),
   );
-  if (!created.reachable || created.status !== 201) {
+  if (!isCreated(created)) {
     throw daemonFailure("creating the Docker workspace volume", created);
   }
   requireBoundTo(created.json, volume);

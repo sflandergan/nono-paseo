@@ -1,5 +1,5 @@
 import { describeError } from "../../error-description.ts";
-import { readDaemonSelinux } from "../docker-daemon-selinux.ts";
+import { daemonUsesSelinux } from "../docker-daemon-selinux.ts";
 import { provisionMounts } from "../docker-workspace-mounts/docker-workspace-volume-provisioning.ts";
 import { resolveHostBindSources } from "../docker-workspace-mounts/resolve-host-bind-sources.ts";
 import { workspaceDirectoryRefusal } from "../docker-workspace-mounts/workspace-directory-check.ts";
@@ -32,7 +32,7 @@ export async function resolveHostBindAnswers(
     return { kind: "refused", reply: deniedReply(deny(reason, "forbidden")) };
   }
   const selinux = request.references.selinuxRelabel
-    ? await readDaemonSelinux(context.daemon)
+    ? await daemonUsesSelinux(context.daemon)
     : null;
   return {
     kind: "resolved",

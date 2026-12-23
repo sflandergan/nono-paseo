@@ -1,5 +1,6 @@
 import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from "node:http";
 import { isJsonObject } from "../../json-object.ts";
+import { isOk } from "../docker-daemon-answer.ts";
 import { parseJsonOrNull, readBody } from "../docker-daemon-client.ts";
 import { parseContainerId } from "../docker-object-id.ts";
 import type { DockerWorkspaceVolume } from "../docker-workspace-mounts/docker-workspace-volume.ts";
@@ -85,7 +86,7 @@ async function requestedMounts(id: unknown, context: DockerProxyContext): Promis
   const containerId = parseContainerId(id);
   if (containerId === null) return undefined;
   const answer = await context.daemon.requestJson("GET", `/containers/${containerId}/json`);
-  if (!answer.reachable || answer.status !== 200 || !isJsonObject(answer.json)) return undefined;
+  if (!isOk(answer) || !isJsonObject(answer.json)) return undefined;
   const hostConfig = answer.json["HostConfig"];
   return isJsonObject(hostConfig) ? hostConfig["Mounts"] : undefined;
 }
