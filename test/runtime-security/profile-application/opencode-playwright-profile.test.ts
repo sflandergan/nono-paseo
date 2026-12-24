@@ -5,17 +5,18 @@ import { OPENCODE_PLAYWRIGHT_PROFILE } from "../../../src/runtime-security/profi
 
 /** The OpenCode Playwright profile's inheritance and narrowly scoped Mach registration rule. */
 
-test("the OpenCode Playwright profile adds a single rule to the official OpenCode profile", () => {
-  assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.meta.name, "opencode-playwright");
-  assert.deepEqual(OPENCODE_PLAYWRIGHT_PROFILE.extends, [OPENCODE_PACK]);
-  assert.equal(OPENCODE_PLAYWRIGHT_PROFILE.unsafe_macos_seatbelt_rules.length, 1);
-  assert.deepEqual(Object.keys(OPENCODE_PLAYWRIGHT_PROFILE).sort(), [
-    "extends",
-    "meta",
-    "unsafe_macos_seatbelt_rules",
-  ]);
+test("the OpenCode Playwright profile only adds permission to register Playwright's Chromium Mach services to the official OpenCode profile", () => {
+  const { meta, ...policy } = OPENCODE_PLAYWRIGHT_PROFILE;
+
+  assert.deepEqual(policy, {
+    extends: [OPENCODE_PACK],
+    unsafe_macos_seatbelt_rules: [
+      String.raw`(allow mach-register (global-name-regex #"^(org\.chromium\.Chromium|com\.google\.chrome\.for\.testing)\.MachPortRendezvousServer\.[0-9]+$"))`,
+    ],
+  });
   // nono rejects a profile with unknown fields, so the name and description belong in `meta`.
-  assert.deepEqual(Object.keys(OPENCODE_PLAYWRIGHT_PROFILE.meta).sort(), ["description", "name"]);
+  assert.deepEqual(Object.keys(meta).sort(), ["description", "name"]);
+  assert.equal(meta.name, "opencode-playwright");
 });
 
 function allowedServiceNames(): RegExp {

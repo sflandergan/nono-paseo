@@ -101,7 +101,7 @@ test("an opening on Linux uses the official OpenCode profile and writes no profi
   await assert.rejects(stat(openCodePlaywrightProfilePath(fixture.paseoHome)), { code: "ENOENT" });
 });
 
-test("an opening on macOS that cannot write the profile file warns once with the path and cause and uses the official OpenCode profile", async (t) => {
+test("an opening on macOS that cannot write the profile file warns once and uses the official OpenCode profile", async (t) => {
   const fixture = await createFixture(t);
   await writeFile(join(fixture.paseoHome, "nono-paseo"), "a file blocks the directory", "utf8");
 
