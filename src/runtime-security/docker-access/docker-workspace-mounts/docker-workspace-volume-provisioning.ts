@@ -51,7 +51,13 @@ async function ensureDockerWorkspaceVolume(
   if (!isCreated(created)) {
     throw daemonFailure("creating the Docker workspace volume", created);
   }
-  requireBoundTo(created.json, volume);
+  // The create reply cannot be checked itself: Docker Desktop for Mac rewrites the device in it. The
+  // check is still needed, because creating a name that exists answers 201 with the existing volume.
+  const lookedUp = await daemon.requestJson("GET", `/volumes/${volume.name}`);
+  if (!isOk(lookedUp)) {
+    throw daemonFailure("looking up the created Docker workspace volume", lookedUp);
+  }
+  requireBoundTo(lookedUp.json, volume);
 }
 
 function volumeCreateBody(agentId: AgentId, volume: DockerWorkspaceVolume): string {
