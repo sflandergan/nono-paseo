@@ -87,6 +87,13 @@ export interface FakeDockerDaemon {
   } | null;
   /** The status a volume remove answers with. */
   volumeRemoveStatus: number;
+  /**
+   * Prefixes `Options.device` with `/host_mnt` in volume create replies only, as Docker Desktop for
+   * Mac does; volume lookups keep the requested path.
+   */
+  rewritesDeviceInVolumeCreateReply: boolean;
+  /** Runs when a volume create arrives, before the daemon handles it. */
+  beforeVolumeCreate: () => void;
   /** Extra bytes padding the `GET /volumes` reply body. */
   volumeListPaddingBytes: number;
   /** Makes an unversioned lookup at `path` answer `status` with `body` instead of its usual reply. */
@@ -203,6 +210,8 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     createReply: null,
     volumeRemoveStatus: 204,
+    rewritesDeviceInVolumeCreateReply: false,
+    beforeVolumeCreate: () => {},
     volumeListPaddingBytes: 0,
     failLookup: (path, status, body) => {
       failedLookups.set(path, { status, body });
@@ -387,7 +396,7 @@ function answer(
       );
     case "POST volumes/:ref":
       return reference === "create"
-        ? createVolume(volumes, res, body)
+        ? createVolume(daemon, volumes, res, body)
         : reply(res, 404, { message: "page not found" });
     case "GET volumes/:ref": {
       const volume = volumes.get(decodeURIComponent(reference));
@@ -513,7 +522,13 @@ function replyCreateOverride(
 }
 
 /** Creates a volume, or answers with the existing one of that name as Docker does. */
-function createVolume(volumes: Map<string, FakeVolume>, res: ServerResponse, body: string): void {
+function createVolume(
+  daemon: FakeDockerDaemon,
+  volumes: Map<string, FakeVolume>,
+  res: ServerResponse,
+  body: string,
+): void {
+  daemon.beforeVolumeCreate();
   const request = requestBody(body);
   const name =
     typeof request["Name"] === "string" && request["Name"] !== ""
@@ -526,7 +541,12 @@ function createVolume(volumes: Map<string, FakeVolume>, res: ServerResponse, bod
     Labels: request["Labels"] ?? {},
   };
   volumes.set(name, volume);
-  reply(res, 201, volume);
+  reply(res, 201, daemon.rewritesDeviceInVolumeCreateReply ? withHostMntDevice(volume) : volume);
+}
+
+function withHostMntDevice(volume: FakeVolume): FakeVolume {
+  const options = volume.Options as Readonly<Record<string, string>>;
+  return { ...volume, Options: { ...options, device: `/host_mnt${options["device"]}` } };
 }
 
 function requestBody(body: string): Record<string, unknown> {

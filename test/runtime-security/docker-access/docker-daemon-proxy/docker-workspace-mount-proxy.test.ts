@@ -175,6 +175,40 @@ test("a volume of the reserved name with other options is refused", async (t) =>
   assert.equal(messageOf(reply).includes(VOLUME), false);
 });
 
+test("the first Docker workspace mount succeeds when the daemon rewrites the device in its volume create reply", async (t) => {
+  const fixture = await startWorkspaceFixture(t);
+  fixture.daemon.rewritesDeviceInVolumeCreateReply = true;
+  const reply = await createBinding(fixture, "app", fixture.workspace);
+  assert.equal(reply.status, 201, reply.text);
+});
+
+test("a volume of the reserved name with other options that appears after the first lookup is refused", async (t) => {
+  const fixture = await startWorkspaceFixture(t);
+  fixture.daemon.beforeVolumeCreate = () =>
+    fixture.daemon.addVolume(VOLUME, { type: "none", o: "bind", device: fixture.root });
+  const reply = await createBinding(fixture, "app", fixture.workspace);
+  assert.equal(reply.status, 500, reply.text);
+  assert.match(messageOf(reply), /exists with other options/);
+  assert.equal(fixture.daemon.forwarded.length, 0);
+});
+
+test("a failed lookup of the created Docker workspace volume refuses the mount and names the workspace directory instead of the volume", async (t) => {
+  const fixture = await startWorkspaceFixture(t);
+  fixture.daemon.beforeVolumeCreate = () =>
+    fixture.daemon.failLookup(`/volumes/${VOLUME}`, 500, { message: `get ${VOLUME}: broken` });
+  const reply = await createBinding(fixture, "app", fixture.workspace);
+  assert.equal(reply.status, 500, reply.text);
+  assert.equal(reply.text.includes(VOLUME), false, reply.text);
+  assert.ok(
+    messageOf(reply).includes(
+      `looking up the created Docker workspace volume failed with status 500: get ${fixture.workspace}: broken`,
+    ),
+    reply.text,
+  );
+  assert.equal(fixture.daemon.forwarded.length, 0);
+  assert.equal(fixture.resources.dockerWorkspaceVolume()?.name, VOLUME);
+});
+
 test("a failed first lookup of the Docker workspace volume names the workspace directory instead of the volume", async (t) => {
   const fixture = await startWorkspaceFixture(t);
   fixture.daemon.failLookup(`/volumes/${VOLUME}`, 500, { message: `get ${VOLUME}: broken` });
