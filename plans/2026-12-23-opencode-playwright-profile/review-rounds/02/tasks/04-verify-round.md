@@ -18,7 +18,7 @@ launches are prepared.
 - An implementer without Docker or a Mac desktop session reports the affected step as not run, and
   the round stays incomplete.
 
-- [ ] **Step 1: Run the complete gate**
+- [x] **Step 1: Run the complete gate**
 
 ```bash
 git rev-parse HEAD
@@ -34,7 +34,7 @@ Expected: the five `pnpm` commands exit 0, and `git status` lists no change to a
 integration suite passes its missing-pack pull, its Linux launch under `nolabs-ai/opencode`, and its
 step that loads the OpenCode Playwright profile with nono.
 
-- [ ] **Step 2: Install the build on a Mac**
+- [x] **Step 2: Install the build on a Mac**
 
 Use a disposable Paseo daemon with its own Paseo home, and pass that home to each command:
 
@@ -46,7 +46,7 @@ paseo plugin ls --home <absolute-paseo-home>
 
 Expected: `nono-paseo` is listed as `running`.
 
-- [ ] **Step 3: Run Playwright headless from a sandboxed agent**
+- [x] **Step 3: Run Playwright headless from a sandboxed agent**
 
 On that daemon, open a new OpenCode agent in an ordinary project directory. The agent, not a host
 shell, runs:
@@ -80,7 +80,7 @@ npx playwright test
 Expected: `1 passed`. On the host, confirm that the agent's `nono run` process names
 `<absolute-paseo-home>/nono-paseo/profiles/opencode-playwright.json` after `--profile`.
 
-- [ ] **Step 4: Report the results**
+- [x] **Step 4: Report the results**
 
 Report the commit, each gate command's exit code, the unit and integration test counts, the macOS,
 nono, Playwright, and Paseo versions, and the Playwright output. Remove `playwright-acceptance`.
