@@ -13,7 +13,7 @@ import {
   type DirectoryPath,
 } from "../../profile-application/directory-path.ts";
 import { agentPathKeyFor } from "../agent-path-key.ts";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import type { PluginLogger } from "../../plugin-logger.ts";
 import type { DockerDaemonSocket } from "../docker-daemon-socket.ts";
 import { unixSocketPath, type UnixSocketPath } from "../unix-socket-path.ts";
 import { BUILDX_BUILDER_NAME } from "./buildx-builder-name.ts";
@@ -62,7 +62,7 @@ export interface BuildxBuilderDefinitionRequest {
 /** What setting up an agent's buildx builder definition needs from the plugin process. */
 export interface BuildxBuilderDefinitionDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** The environment `docker` runs in; `PATH` locates it. */
   readonly env: NodeJS.ProcessEnv;
   /** The host's Docker daemon socket check. */

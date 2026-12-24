@@ -6,6 +6,7 @@ import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
 import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
+import type { PluginLogger } from "../../../src/runtime-security/plugin-logger.ts";
 import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { resolveFilePath } from "../../../src/runtime-security/profile-application/file-path.ts";
@@ -22,6 +23,7 @@ const usableProfileDescription = JSON.stringify({
   network: {},
   workdir: {},
 });
+const silentLogger: PluginLogger = { warn: () => {} };
 
 interface LaunchFixture {
   readonly root: string;
@@ -228,6 +230,7 @@ test("an agent whose provider is not OpenCode opens unmodified", async () => {
   const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
     docker: null,
     deadline: hookDeadlineFrom(),
+    logger: silentLogger,
   });
 
   assert.deepEqual(result, request);
@@ -238,6 +241,7 @@ test("a provider id that only resembles opencode opens unmodified", async () => 
   const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
     docker: null,
     deadline: hookDeadlineFrom(),
+    logger: silentLogger,
   });
 
   assert.deepEqual(result, request);
@@ -251,6 +255,7 @@ test("a missing Paseo home prevents an OpenCode launch", async () => {
         applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
           docker: null,
           deadline: hookDeadlineFrom(),
+          logger: silentLogger,
         }),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -277,6 +282,7 @@ test("an invalid Paseo home prevents an OpenCode launch", async () => {
           applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
             docker: null,
             deadline: hookDeadlineFrom(),
+            logger: silentLogger,
           }),
           (error: unknown) => {
             assert.ok(error instanceof Error);
@@ -309,7 +315,7 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
           metadata: { PASEO_HOME: agentPaseoHome },
         }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom() },
+        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -342,6 +348,7 @@ test("an OpenCode launch gets the profile for every opening reason and purpose",
           const result = await applyProfile(request, createContext({ directory: workspace }), {
             docker: null,
             deadline: hookDeadlineFrom(),
+            logger: silentLogger,
           });
 
           assert.ok(result.wrap, `${reason}/${purpose} should receive a launch wrap`);
@@ -351,6 +358,47 @@ test("an OpenCode launch gets the profile for every opening reason and purpose",
         }
       }
     });
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an OpenCode agent opened on macOS launches with the OpenCode Playwright profile", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(createRequest({ cwd: fixture.root }), createContext(), {
+        docker: null,
+        deadline: hookDeadlineFrom(),
+        logger: silentLogger,
+        platform: "darwin",
+      }),
+    );
+
+    assert.ok(result.wrap);
+    assert.equal(
+      argumentAfter(result.wrap, "--profile"),
+      await realpath(join(fixture.paseoHome, "nono-paseo", "profiles", "opencode-playwright.json")),
+    );
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
+test("an OpenCode agent opened on Linux launches with the official OpenCode profile", async () => {
+  const fixture = await createLaunchFixture();
+  try {
+    const result = await withFixtureEnvironment(fixture, () =>
+      applyProfile(createRequest({ cwd: fixture.root }), createContext(), {
+        docker: null,
+        deadline: hookDeadlineFrom(),
+        logger: silentLogger,
+        platform: "linux",
+      }),
+    );
+
+    assert.ok(result.wrap);
+    assert.equal(argumentAfter(result.wrap, "--profile"), "nolabs-ai/opencode");
   } finally {
     await fixture.cleanup();
   }
@@ -368,7 +416,7 @@ test("an agent attached to a local workspace scopes the profile to the workspace
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: requested }),
         createContext({ directory: workspace }),
-        { docker: null, deadline: hookDeadlineFrom() },
+        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -395,7 +443,7 @@ test("an agent attached to a worktree workspace uses the worktree rather than th
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: worktree }),
         createContext({ directory: worktree }),
-        { docker: null, deadline: hookDeadlineFrom() },
+        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -419,7 +467,7 @@ test("an OpenCode agent without a workspace scopes the profile to its requested 
       applyProfile(
         createRequest({ workspaceId: null, cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom() },
+        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -439,7 +487,7 @@ test("a missing requested directory prevents an OpenCode launch", async () => {
         applyProfile(
           createRequest({ workspaceId: null, cwd: join(fixture.root, "missing") }),
           createContext(),
-          { docker: null, deadline: hookDeadlineFrom() },
+          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -462,7 +510,7 @@ test("unavailable workspace data prevents an OpenCode launch", async () => {
         applyProfile(
           createRequest({ workspaceId: "workspace-1", cwd: fixture.root }),
           createContext({ directory: null }),
-          { docker: null, deadline: hookDeadlineFrom() },
+          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -490,7 +538,7 @@ test("an agent directory outside its workspace prevents launch", async () => {
         applyProfile(
           createRequest({ workspaceId: "workspace-1", cwd: outside }),
           createContext({ directory: workspace }),
-          { docker: null, deadline: hookDeadlineFrom() },
+          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -517,7 +565,11 @@ test("a different wrap set by an earlier hook prevents an OpenCode launch", asyn
 
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(request, createContext(), { docker: null, deadline: hookDeadlineFrom() }),
+        applyProfile(request, createContext(), {
+          docker: null,
+          deadline: hookDeadlineFrom(),
+          logger: silentLogger,
+        }),
         (error: unknown) => {
           assert.ok(error instanceof Error);
           assert.match(error.message, /different launch arguments/i);
@@ -542,12 +594,14 @@ test("re-applying the profile to an already-wrapped OpenCode request keeps the s
       const first = await applyProfile(createRequest({ cwd: requested }), createContext(), {
         docker: null,
         deadline: hookDeadlineFrom(),
+        logger: silentLogger,
       });
       assert.ok(first.wrap);
 
       const second = await applyProfile(first, createContext(), {
         docker: null,
         deadline: hookDeadlineFrom(),
+        logger: silentLogger,
       });
 
       assert.deepEqual(second.wrap, first.wrap);
@@ -580,6 +634,7 @@ test("applying the profile preserves unrelated launch settings", async () => {
       applyProfile(request, createContext({ directory: workspace }), {
         docker: null,
         deadline: hookDeadlineFrom(),
+        logger: silentLogger,
       }),
     );
 
@@ -608,6 +663,7 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
         {
           docker: { socketPath, buildx: null, dockerClientConfigurationDirectory: null },
           deadline: hookDeadlineFrom(),
+          logger: silentLogger,
         },
       ),
     );
@@ -663,6 +719,7 @@ test("a Docker client configuration is granted read-write and its plugins read-o
             },
           },
           deadline: hookDeadlineFrom(),
+          logger: silentLogger,
         },
       ),
     );
@@ -713,6 +770,7 @@ test("a Docker client configuration directory sets DOCKER_CONFIG", async () => {
             },
           },
           deadline: hookDeadlineFrom(),
+          logger: silentLogger,
         },
       ),
     );
@@ -755,6 +813,7 @@ test("a launch whose Docker client configuration directory could not be created 
             dockerClientConfigurationDirectory: null,
           },
           deadline: hookDeadlineFrom(),
+          logger: silentLogger,
         },
       ),
     );
@@ -781,7 +840,7 @@ test("a linked worktree workspace launches with write access to its git common d
       applyProfile(
         createRequest({ workspaceId: "workspace-1", cwd: worktree.scopePath }),
         createContext({ directory: worktree.scopePath }),
-        { docker: null, deadline: hookDeadlineFrom() },
+        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -807,7 +866,7 @@ test("a malformed git file launches without git grants", async () => {
       applyProfile(
         createRequest({ workspaceId: null, cwd: worktree.scopePath }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom() },
+        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -837,7 +896,7 @@ test("a host GitHub CLI configuration directory adds a read grant", async () => 
         applyProfile(
           createRequest({ cwd: requested }),
           createContext({ failOnWorkspaceAccess: true }),
-          { docker: null, deadline: hookDeadlineFrom() },
+          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
       { GH_CONFIG_DIR: gitHubPath },
     );
@@ -865,7 +924,7 @@ test("a missing GitHub CLI configuration directory launches without a GitHub CLI
         applyProfile(
           createRequest({ cwd: requested }),
           createContext({ failOnWorkspaceAccess: true }),
-          { docker: null, deadline: hookDeadlineFrom() },
+          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
       { GH_CONFIG_DIR: join(fixture.root, "missing-gh") },
     );

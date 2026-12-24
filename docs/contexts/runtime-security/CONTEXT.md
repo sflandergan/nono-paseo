@@ -58,6 +58,15 @@ _Avoid_: Workspace isolation when only harness execution is restricted
 A nono policy describing the capabilities available to sandboxed execution, including capabilities
 inherited from other policies.
 
+**Official OpenCode profile**:
+The profile that nono's `nolabs-ai/opencode` pack provides for OpenCode.
+_Avoid_: Standard profile, default profile
+
+**OpenCode Playwright profile**:
+The plugin's macOS-only profile: the official OpenCode profile plus permission to launch
+Playwright's Chromium browsers. It does not cover Playwright's WebKit.
+_Avoid_: Extended profile, browser profile
+
 **Profile application**:
 The association of a nono profile and a validated directory scope — the workspace directory, or
 the requested directory for an agent without a workspace — with a harness launch.

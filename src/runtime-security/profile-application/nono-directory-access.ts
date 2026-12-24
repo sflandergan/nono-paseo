@@ -4,7 +4,6 @@ import { isJsonObject } from "../json-object.ts";
 import type { DirectoryPath } from "./directory-path.ts";
 import { resolveFilePath } from "./file-path.ts";
 import { runNono } from "./nono-command.ts";
-import { OPENCODE_PACK } from "./nono.ts";
 
 /** Asks nono what a sandboxed agent may do in a directory and which paths its profile denies. */
 
@@ -31,7 +30,8 @@ export async function readNonoDirectoryAccess(
   directory: DirectoryPath,
   options: NonoQueryOptions,
 ): Promise<NonoDirectoryAccess> {
-  const grants = grantArguments(launchWrap);
+  const sandboxArguments = sandboxArgumentsOf(launchWrap);
+  const profile = profileArgument(sandboxArguments);
   const executable = await resolveFilePath(launchWrap[0], "nono executable");
   const run = (args: readonly string[]) =>
     runNono(executable, args, {
@@ -40,8 +40,8 @@ export async function readNonoDirectoryAccess(
       timeout: hostCommandTimeoutMs(NONO_QUERY_TIMEOUT_MS, options.deadline),
     });
   const [why, manifest] = await Promise.all([
-    run(["why", "--json", ...grants, "--path", directory, "--op", "readwrite"]),
-    run(["profile", "show", OPENCODE_PACK, "--format", "manifest"]),
+    run(["why", "--json", ...sandboxArguments, "--path", directory, "--op", "readwrite"]),
+    run(["profile", "show", profile, "--format", "manifest"]),
   ]);
   return {
     access: parseAccessLevel(why.stdout),
@@ -49,12 +49,20 @@ export async function readNonoDirectoryAccess(
   };
 }
 
-/** The profile and grant arguments of a `nono run --silent ... --` command. */
-function grantArguments(launchWrap: PluginLaunchWrap): readonly string[] {
+/** The arguments of a `nono run --silent ... --` command that define its sandbox. */
+function sandboxArgumentsOf(launchWrap: PluginLaunchWrap): readonly string[] {
   if (launchWrap[1] !== "run" || launchWrap[2] !== "--silent" || launchWrap.at(-1) !== "--") {
     throw new Error("the agent is not started through nono run");
   }
   return launchWrap.slice(3, -1);
+}
+
+/** The profile the agent runs with; both nono queries must use it. */
+function profileArgument(sandboxArguments: readonly string[]): string {
+  const index = sandboxArguments.indexOf("--profile");
+  const profile = index === -1 ? undefined : sandboxArguments[index + 1];
+  if (profile === undefined) throw new Error("the agent launch has no nono profile");
+  return profile;
 }
 
 /** An answer that names no known level is not understood, so it cannot pass as granted. */

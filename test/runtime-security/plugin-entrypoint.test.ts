@@ -324,6 +324,7 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
         const withoutDocker = await applyProfile(request, hookContext(), {
           docker: null,
           deadline: hookDeadlineFrom(),
+          logger: { warn: () => {} },
         });
         const first = await installed.open({ request }, hookContext());
         const second = await installed.open(

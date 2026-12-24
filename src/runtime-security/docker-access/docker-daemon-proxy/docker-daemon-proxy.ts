@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import type { Duplex } from "node:stream";
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import type { AgentDockerBuilder } from "../docker-builder/docker-builders.ts";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import type { PluginLogger } from "../../plugin-logger.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { UnixSocketPath } from "../unix-socket-path.ts";
 import type { DockerProxyContext } from "./docker-proxy-context.ts";
@@ -28,7 +28,7 @@ export interface DockerDaemonProxyOptions {
   /** The agent's Docker builder. */
   readonly dockerBuilder: AgentDockerBuilder;
   /** Receives warnings about failed requests and streams. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
 }
 
 /** One started Docker daemon proxy. */

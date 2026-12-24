@@ -5,7 +5,7 @@ import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import type { AgentDockerObjectsFiles } from "./agent-docker-objects-file.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
 import type { DockerBuilders } from "./docker-builder/docker-builders.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import { createDockerDaemonClient } from "./docker-daemon-client.ts";
 import {
   startDockerDaemonProxy,
@@ -32,7 +32,7 @@ export interface AgentProxyRegistry {
 /** What the agent proxy registry needs from the plugin process. */
 export interface AgentProxyRegistryDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** The host's Docker daemon socket check. */
   readonly daemonSocket: DockerDaemonSocket;
   /** Resolves the canonical Paseo home directory. */

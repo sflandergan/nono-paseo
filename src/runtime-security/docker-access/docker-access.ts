@@ -16,7 +16,7 @@ import { setupBuildxBuilderDefinition } from "./docker-builder/buildx-builder-de
 import { dockerBuilderIdleMs } from "./docker-builder/docker-builder-idle-watchdog.ts";
 import { createDockerBuilders } from "./docker-builder/docker-builders.ts";
 import { setupDockerClientConfiguration } from "./docker-client-configuration.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import type { AgentLaunchDockerAccess } from "./agent-launch-docker-access.ts";
 import { createDockerDaemonSocket } from "./docker-daemon-socket.ts";
 import { checkMountPermission } from "./docker-workspace-mounts/mount-permission-check.ts";
@@ -29,7 +29,7 @@ import { checkMountPermission } from "./docker-workspace-mounts/mount-permission
 /** What Docker access needs from the plugin process. */
 export interface DockerAccessDependencies {
   /** Receives warnings about Docker access; every message is prefixed with `nono-paseo:`. */
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** Resolves the canonical Paseo home; defaults to the trusted plugin environment's `PASEO_HOME`. */
   readonly resolvePaseoHome?: () => Promise<DirectoryPath>;
   /** Environment read for the Docker endpoint; defaults to `process.env`. */
@@ -204,7 +204,7 @@ export function createDockerAccess(deps: DockerAccessDependencies): DockerAccess
  */
 function memoizeAgentDockerObjectsFiles(
   resolvePaseoHome: () => Promise<DirectoryPath>,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): () => Promise<AgentDockerObjectsFiles> {
   let pendingFiles: Promise<AgentDockerObjectsFiles> | null = null;
   return () => {

@@ -18,6 +18,7 @@ if [ "$1" = "why" ]; then
   printf '%s\\n' "$@" > "$directory/why-arguments"
   cat "$directory/why.json"
 else
+  printf '%s\\n' "$@" > "$directory/manifest-arguments"
   pwd -P > "$directory/manifest-directory"
   cat "$directory/manifest.json"
 fi
@@ -32,12 +33,12 @@ async function createFixture(t: TestContext) {
   const workspace = await resolveDirectoryPath(join(root, "workspace"), "workspace directory");
   const nono = join(root, "nono");
   await writeFile(nono, FAKE_NONO, { mode: 0o755 });
-  const launchWrap: PluginLaunchWrap = [
+  const launchWrapFor = (profile: string): PluginLaunchWrap => [
     nono,
     "run",
     "--silent",
     "--profile",
-    "nolabs-ai/opencode",
+    profile,
     "--workdir",
     workspace,
     "--allow",
@@ -58,7 +59,8 @@ async function createFixture(t: TestContext) {
     );
   };
   await answer();
-  const check = () => checkMountPermission(workspace, launchWrap, { deadline: hookDeadlineFrom() });
+  const check = (profile = "nolabs-ai/opencode") =>
+    checkMountPermission(workspace, launchWrapFor(profile), { deadline: hookDeadlineFrom() });
   return { root, workspace, answer, check };
 }
 
@@ -76,13 +78,17 @@ test("an agent with read-write access to its workspace directory and no denied p
 
 test("nono is asked about the workspace directory with the profile and grants the agent runs with", async (t) => {
   const { root, workspace, check } = await createFixture(t);
-  await check();
-  const asked = (await readFile(join(root, "why-arguments"), "utf8")).trim().split("\n");
-  assert.deepEqual(asked, [
+  const profile = join(root, "opencode-playwright.json");
+  const argumentsOf = async (query: string) =>
+    (await readFile(join(root, `${query}-arguments`), "utf8")).trim().split("\n");
+
+  await check(profile);
+
+  assert.deepEqual(await argumentsOf("why"), [
     "why",
     "--json",
     "--profile",
-    "nolabs-ai/opencode",
+    profile,
     "--workdir",
     workspace,
     "--allow",
@@ -91,6 +97,13 @@ test("nono is asked about the workspace directory with the profile and grants th
     workspace,
     "--op",
     "readwrite",
+  ]);
+  assert.deepEqual(await argumentsOf("manifest"), [
+    "profile",
+    "show",
+    profile,
+    "--format",
+    "manifest",
   ]);
   assert.equal((await readFile(join(root, "manifest-directory"), "utf8")).trim(), workspace);
 });

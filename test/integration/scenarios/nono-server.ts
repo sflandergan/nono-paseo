@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import type { PaseoAgentHandle } from "@getpaseo/client";
 import type { TestContext } from "node:test";
-import { escapeRegExp } from "../support/commands.ts";
+import { containerPathExists, escapeRegExp } from "../support/commands.ts";
 import type { Environment } from "../support/environment.ts";
 import { WORKTREE } from "../support/fixture-worktree.ts";
 import { findAgentServer, findNonoParent } from "../support/opencode-server-processes.ts";
+import { PASEO_HOME } from "../support/paseo-daemon.ts";
 
 /** Confirms the dedicated OpenCode server is an `opencode serve` descendant of nono. */
 export async function scenarioNonoServer(
@@ -20,6 +21,14 @@ export async function scenarioNonoServer(
   const nono = findNonoParent(server);
   assert.ok(nono, "the dedicated OpenCode server has no nono parent");
   assert.match(nono.cmd, /--profile nolabs-ai\/opencode/);
+  assert.equal(
+    await containerPathExists(
+      environment.container,
+      `${PASEO_HOME}/nono-paseo/profiles/opencode-playwright.json`,
+    ),
+    false,
+    "a Linux opening wrote the macOS-only OpenCode Playwright profile",
+  );
   assert.match(nono.cmd, new RegExp(`--workdir ${escapeRegExp(WORKTREE)}`));
   assert.match(nono.cmd, new RegExp(`--allow ${escapeRegExp(WORKTREE)}`));
   assert.match(nono.cmd, /--allow \/tmp/);
