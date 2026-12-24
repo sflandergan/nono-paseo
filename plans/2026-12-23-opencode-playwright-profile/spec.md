@@ -64,8 +64,9 @@ Chromium browsers on macOS, and that WebKit is not covered.
 - **Every other platform:** the official OpenCode profile is used. The OpenCode Playwright profile
   is neither written nor passed to nono, and the launch arguments are unchanged.
 
-`prepareOpenCodeProfile` is the only place that makes this choice. On macOS it also writes the
-profile file, because nono reads the profile from disk.
+`prepareOpenCodeProfile` is the only place that makes this choice. On every platform it first checks
+the official pack and pulls it when missing, because both profiles need it. On macOS it then writes
+the profile file, because nono reads the profile from disk.
 
 ### The profile file
 
@@ -84,6 +85,7 @@ profile file, because nono reads the profile from disk.
 | The profile file cannot be written or resolved | One warning naming the path and cause; the launch uses the official OpenCode profile, so it stays sandboxed but browsers do not start |
 | `PASEO_HOME` is missing or invalid | The opening is refused, as today |
 | The official pack is missing | Pulled once, as today |
+| nono is missing, or the pack check or pull fails | The opening is refused on every platform; this never falls back |
 | nono rejects the OpenCode Playwright profile | The launch fails with nono's error; it is never retried unsandboxed |
 
 ## Architecture
@@ -97,15 +99,17 @@ All paths are below `src/runtime-security/`. No package or dependency is added.
 | `profile-application/opencode-profile.ts` | `OPENCODE_PACK` (moved from `nono.ts`), type `OpenCodeProfile` | What a launch can apply: the official pack's name or the `FilePath` of the OpenCode Playwright profile |
 | `profile-application/opencode-playwright-profile.ts` | `OPENCODE_PLAYWRIGHT_PROFILE` | The profile content; no I/O |
 | `profile-application/opencode-playwright-profile-file.ts` | `writeOpenCodePlaywrightProfile(paseoHome): Promise<FilePath>` | Writes the file and returns its validated path |
-| `profile-application/prepare-opencode-profile.ts` | `prepareOpenCodeProfile(...): Promise<OpenCodeProfile>` | Platform choice; on macOS, writes the profile file or falls back with a warning |
+| `profile-application/prepare-opencode-profile.ts` | `prepareOpenCodeProfile(...): Promise<OpenCodeProfile>` | Ensures the official pack and makes the platform choice; on macOS, writes the profile file or falls back with a warning |
+| `profile-application/opencode-pack.ts` | `ensureOpenCodePack(...)` | Checks the official pack and pulls it once when missing; moved from `nono.ts` |
+| `profile-application/nono-executable.ts` | `findNonoExecutable()` | Finds nono on the daemon `PATH`; moved from `nono.ts` |
 | `atomic-file.ts` | `writeFileAtomically(...)` | Temporary file and rename, extracted from `docker-access/agent-docker-objects-file.ts` |
 
 ### Changed modules
 
 | Module | Change |
 |---|---|
-| `profile-application/apply-profile.ts` | Calls `prepareOpenCodeProfile` and passes the result on; `ApplyProfileOptions` gains `logger`, and `platform` for tests |
-| `profile-application/nono.ts` | `BuildNonoLaunchCommandInput` gains `profile`, used for `--profile`; the pack check and pull still name the official pack |
+| `profile-application/apply-profile.ts` | Finds nono once, calls `prepareOpenCodeProfile`, and passes both results on; `ApplyProfileOptions` gains `logger`, and `platform` for tests |
+| `profile-application/nono.ts` | Only assembles launch arguments; `BuildNonoLaunchCommandInput` gains `nonoExecutable` and `profile` |
 | `profile-application/nono-directory-access.ts` | Reads denied paths from the profile named by the launch's `--profile` argument; rejects when there is none |
 | `profile-application/file-path.ts` | `FileRole` gains `"OpenCode Playwright profile"` |
 | `absolute-path.ts` | Gains `joinAbsolutePath`, which names a path below an absolute one |
@@ -118,11 +122,12 @@ All paths are below `src/runtime-security/`. No package or dependency is added.
 ```text
 index.server.ts
 ├─ applyProfile
+│  ├─ findNonoExecutable
 │  ├─ prepareOpenCodeProfile
+│  │  ├─ ensureOpenCodePack               (check, or pull when missing)
 │  │  └─ writeOpenCodePlaywrightProfile   (macOS only)
 │  │     └─ writeFileAtomically
-│  └─ buildNonoLaunchCommand({ profile, ... })
-│     ├─ check or pull the official pack
+│  └─ buildNonoLaunchCommand({ nonoExecutable, profile, ... })
 │     └─ nono run --silent --profile <profile> ...
 └─ prepareMounts
    └─ readNonoDirectoryAccess             (denied paths of the launch's own profile)
@@ -148,6 +153,7 @@ Unit tests:
 - macOS launches name the profile file, and other platforms use the official pack with unchanged
   arguments and write no file;
 - a failed write warns once and falls back to the official profile;
+- a failed pull of the official pack refuses a macOS opening instead of falling back;
 - an edited file is replaced, and concurrent writes leave a complete file and no temporary files;
 - a path denied only by the launch's own profile refuses Docker workspace mounts, and so does a
   launch without a profile;

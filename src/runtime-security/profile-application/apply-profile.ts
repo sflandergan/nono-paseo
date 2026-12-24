@@ -7,6 +7,7 @@ import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { resolveGitHubCliConfigurationDirectory } from "./github-cli-configuration-directory.ts";
 import type { DirectoryPath } from "./directory-path.ts";
+import { findNonoExecutable } from "./nono-executable.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
 import { prepareOpenCodeProfile } from "./prepare-opencode-profile.ts";
 import { resolveProfileScope } from "./profile-scope.ts";
@@ -78,26 +79,32 @@ export async function applyProfile(
 
   const scope = options.scope ?? (await resolveProfileScope(request, context));
   const paseoHome = await resolvePaseoHomeDirectory();
-  const profile = await prepareOpenCodeProfile(paseoHome, options.logger, options.platform);
+  const nonoExecutable = await findNonoExecutable();
+  const profile = await prepareOpenCodeProfile({
+    nonoExecutable,
+    paseoHome,
+    logger: options.logger,
+    signal: context.signal,
+    deadline: options.deadline,
+    platform: options.platform,
+  });
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
   const gitHubCliConfigurationDirectory = await resolveGitHubCliConfigurationDirectory();
-  const launch = await buildNonoLaunchCommand(
-    {
-      scope,
-      profile,
-      openCodeRuntimeDirectory,
-      gitDirectories,
-      gitHubCliConfigurationDirectory,
-      dockerProxySocketPath: options.docker?.socketPath ?? null,
-      buildxDirectory: options.docker?.buildx?.directory ?? null,
-      dockerClientConfigurationDirectory:
-        options.docker?.dockerClientConfigurationDirectory?.path ?? null,
-      dockerCliPluginFiles:
-        options.docker?.dockerClientConfigurationDirectory?.dockerCliPluginFiles ?? [],
-    },
-    { signal: context.signal, deadline: options.deadline },
-  );
+  const launch = buildNonoLaunchCommand({
+    nonoExecutable,
+    scope,
+    profile,
+    openCodeRuntimeDirectory,
+    gitDirectories,
+    gitHubCliConfigurationDirectory,
+    dockerProxySocketPath: options.docker?.socketPath ?? null,
+    buildxDirectory: options.docker?.buildx?.directory ?? null,
+    dockerClientConfigurationDirectory:
+      options.docker?.dockerClientConfigurationDirectory?.path ?? null,
+    dockerCliPluginFiles:
+      options.docker?.dockerClientConfigurationDirectory?.dockerCliPluginFiles ?? [],
+  });
   const dockerEnvironment = dockerEnvironmentFor(options.docker);
 
   // An earlier `agent.open.before` hook may already have set `wrap`; the SDK requires a later hook

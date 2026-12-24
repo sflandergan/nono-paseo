@@ -33,6 +33,7 @@ Browser tests on macOS have two requirements:
 - **The profile file cannot be written or resolved:** one warning, and the launch uses the official
   OpenCode profile.
 - **The Paseo home is missing or invalid:** the opening is refused.
+- **nono is missing, or the official pack cannot be checked or pulled:** the opening is refused.
 - **nono rejects the profile:** the launch fails and is never retried unsandboxed.
 - **Git or GitHub CLI discovery fails:** nothing is granted and the launch continues.
 
@@ -48,8 +49,11 @@ Browser tests on macOS have two requirements:
 - `src/runtime-security/profile-application/` — profile application: provider and scope
   selection, OpenCode runtime directory resolution, git directory resolution, GitHub CLI
   configuration directory resolution, prerequisite checks, and nono launch construction.
-- `src/runtime-security/profile-application/prepare-opencode-profile.ts` — chooses the profile
-  for the platform, writes it on macOS, and falls back to the official profile.
+- `src/runtime-security/profile-application/prepare-opencode-profile.ts` — ensures the official
+  pack, chooses the profile for the platform, writes it on macOS, and falls back to the official
+  profile when that write fails.
+- `src/runtime-security/profile-application/opencode-pack.ts` — checks the official pack and pulls
+  it when missing.
 - `src/runtime-security/profile-application/opencode-playwright-profile-file.ts` — the profile
   file's location and writing.
 
