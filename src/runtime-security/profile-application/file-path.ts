@@ -19,7 +19,7 @@ declare const filePathBrand: unique symbol;
 export type FilePath = string & { readonly [filePathBrand]: "FilePath" };
 
 /** Names the file in diagnostics produced while resolving it. */
-export type FileRole = "Docker CLI plugin" | "nono executable";
+export type FileRole = "Docker CLI plugin" | "nono executable" | "OpenCode Playwright profile";
 
 /**
  * Resolves an existing regular file into its canonical `FilePath`.

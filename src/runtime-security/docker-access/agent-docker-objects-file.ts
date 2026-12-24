@@ -1,6 +1,8 @@
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { readFile, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { type AbsolutePath, joinAbsolutePath } from "../absolute-path.ts";
 import { type AgentId } from "../agent-id.ts";
+import { writeFileAtomically } from "../atomic-file.ts";
 import { hasErrorCode } from "../error-code.ts";
 import type { DirectoryPath } from "../profile-application/directory-path.ts";
 import {
@@ -9,7 +11,7 @@ import {
   type AgentDockerObjectsState,
 } from "./agent-docker-objects.ts";
 import { agentPathKeyFor } from "./agent-path-key.ts";
-import type { DockerAccessLogger } from "./docker-access-logger.ts";
+import type { PluginLogger } from "../plugin-logger.ts";
 import { parseSavedAgentDockerObjects } from "./saved-agent-docker-objects.ts";
 import { describeError } from "../error-description.ts";
 
@@ -31,9 +33,6 @@ export interface AgentDockerObjectsFiles {
   delete(agentId: AgentId): Promise<void>;
 }
 
-const DIRECTORY_MODE = 0o700;
-const FILE_MODE = 0o600;
-
 /**
  * Creates access to the files that keep agents' Docker objects under
  * `<paseoHome>/nono-paseo/docker/agents/`, created mode 0700 when an agent's Docker objects are
@@ -44,18 +43,19 @@ const FILE_MODE = 0o600;
  */
 export function agentDockerObjectsFiles(
   paseoHome: DirectoryPath,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): AgentDockerObjectsFiles {
-  const directory = join(paseoHome, "nono-paseo", "docker", "agents");
+  const directory = joinAbsolutePath(paseoHome, "nono-paseo", "docker", "agents");
   const cachedAgentDockerObjects = new Map<AgentId, Promise<AgentDockerObjects>>();
-  const fileOf = (agentId: AgentId): string => join(directory, `${agentPathKeyFor(agentId)}.json`);
+  const fileOf = (agentId: AgentId): AbsolutePath =>
+    joinAbsolutePath(directory, `${agentPathKeyFor(agentId)}.json`);
   return {
     getOrCreate(agentId) {
       let cached = cachedAgentDockerObjects.get(agentId);
       if (cached === undefined) {
         const path = fileOf(agentId);
         const objectsForAgent = readState(path, agentId, logger).then((state) =>
-          createAgentDockerObjects(state, saveQueue(directory, path, logger)),
+          createAgentDockerObjects(state, saveQueue(path, logger)),
         );
         cached = objectsForAgent;
         cachedAgentDockerObjects.set(agentId, cached);
@@ -78,7 +78,7 @@ export function agentDockerObjectsFiles(
 async function readState(
   path: string,
   agentId: AgentId,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): Promise<AgentDockerObjectsState> {
   let text: string;
   try {
@@ -95,10 +95,7 @@ async function readState(
   return state;
 }
 
-async function listAgentIds(
-  directory: string,
-  logger: DockerAccessLogger,
-): Promise<readonly AgentId[]> {
+async function listAgentIds(directory: string, logger: PluginLogger): Promise<readonly AgentId[]> {
   let entries: string[];
   try {
     entries = await readdir(directory);
@@ -136,14 +133,13 @@ async function listAgentIds(
  * full disk cannot crash the Paseo daemon process the proxy runs in.
  */
 function saveQueue(
-  directory: string,
-  path: string,
-  logger: DockerAccessLogger,
+  path: AbsolutePath,
+  logger: PluginLogger,
 ): (state: AgentDockerObjectsState) => Promise<void> {
   let tail: Promise<void> = Promise.resolve();
   return (state) => {
     tail = tail
-      .then(() => writeStateAtomically(directory, path, state))
+      .then(() => writeFileAtomically(path, `${JSON.stringify(state)}\n`))
       .catch((error: unknown) => {
         logger.warn(
           `nono-paseo: could not save the file that keeps an agent's Docker objects ${path}: ${describeError(error)}`,
@@ -151,20 +147,6 @@ function saveQueue(
       });
     return tail;
   };
-}
-
-async function writeStateAtomically(
-  directory: string,
-  path: string,
-  state: AgentDockerObjectsState,
-): Promise<void> {
-  await mkdir(directory, { recursive: true, mode: DIRECTORY_MODE });
-  const temporaryPath = `${path}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temporaryPath, `${JSON.stringify(state)}\n`, {
-    encoding: "utf8",
-    mode: FILE_MODE,
-  });
-  await rename(temporaryPath, path);
 }
 
 function emptyState(agentId: AgentId): AgentDockerObjectsState {

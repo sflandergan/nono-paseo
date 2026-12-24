@@ -1,6 +1,6 @@
 import { STATUS_CODES, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import type { PluginLogger } from "../../plugin-logger.ts";
 import type { Deny } from "../request-policy/docker-policy-decision.ts";
 import type { UnixSocketPath } from "../unix-socket-path.ts";
 
@@ -32,7 +32,7 @@ export function deniedReply(deny: Deny): ProxyErrorReply {
 /** The 502 error reply for an unreachable daemon; also warns with the same message. */
 export function unreachableReply(
   daemonSocketPath: UnixSocketPath,
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
   reason: string,
 ): ProxyErrorReply {
   const message = `nono-paseo: Docker daemon unreachable at ${daemonSocketPath} (${reason})`;
@@ -47,7 +47,7 @@ export function unreachableReply(
  */
 export function daemonLookupErrorReply(
   daemonError: { readonly status: number; readonly message: string; readonly lookupPath: string },
-  logger: DockerAccessLogger,
+  logger: PluginLogger,
 ): ProxyErrorReply {
   logger.warn(
     `nono-paseo: Docker daemon answered ${daemonError.status} to ${daemonError.lookupPath}`,

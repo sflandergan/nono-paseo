@@ -1,6 +1,6 @@
 import type { AgentDockerObjects } from "../agent-docker-objects.ts";
 import type { AgentDockerBuilder } from "../docker-builder/docker-builders.ts";
-import type { DockerAccessLogger } from "../docker-access-logger.ts";
+import type { PluginLogger } from "../../plugin-logger.ts";
 import type { DockerApiVersion } from "../docker-api-version.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 
@@ -12,7 +12,7 @@ export interface DockerProxyContext {
   readonly objects: AgentDockerObjects;
   /** The agent's Docker builder: provisioned on its inspect or on a container list, and busy while an exec stream into it is open. */
   readonly dockerBuilder: AgentDockerBuilder;
-  readonly logger: DockerAccessLogger;
+  readonly logger: PluginLogger;
   /** The daemon's API version once a lookup succeeds; `null` retries it on the next request. */
   knownApiVersion: DockerApiVersion | null;
 }
