@@ -30,8 +30,8 @@ export async function readNonoDirectoryAccess(
   directory: DirectoryPath,
   options: NonoQueryOptions,
 ): Promise<NonoDirectoryAccess> {
-  const grants = grantArguments(launchWrap);
-  const profile = profileArgument(grants);
+  const sandboxArguments = sandboxArgumentsOf(launchWrap);
+  const profile = profileArgument(sandboxArguments);
   const executable = await resolveFilePath(launchWrap[0], "nono executable");
   const run = (args: readonly string[]) =>
     runNono(executable, args, {
@@ -40,7 +40,7 @@ export async function readNonoDirectoryAccess(
       timeout: hostCommandTimeoutMs(NONO_QUERY_TIMEOUT_MS, options.deadline),
     });
   const [why, manifest] = await Promise.all([
-    run(["why", "--json", ...grants, "--path", directory, "--op", "readwrite"]),
+    run(["why", "--json", ...sandboxArguments, "--path", directory, "--op", "readwrite"]),
     run(["profile", "show", profile, "--format", "manifest"]),
   ]);
   return {
@@ -49,21 +49,19 @@ export async function readNonoDirectoryAccess(
   };
 }
 
-/** The profile and grant arguments of a `nono run --silent ... --` command. */
-function grantArguments(launchWrap: PluginLaunchWrap): readonly string[] {
+/** The arguments of a `nono run --silent ... --` command that define its sandbox. */
+function sandboxArgumentsOf(launchWrap: PluginLaunchWrap): readonly string[] {
   if (launchWrap[1] !== "run" || launchWrap[2] !== "--silent" || launchWrap.at(-1) !== "--") {
     throw new Error("the agent is not started through nono run");
   }
   return launchWrap.slice(3, -1);
 }
 
-/** The one profile shared by the launch's why and manifest queries. */
-function profileArgument(grants: readonly string[]): string {
-  const index = grants.indexOf("--profile");
-  const profile = index === -1 ? undefined : grants[index + 1];
-  if (profile === undefined || profile === "" || profile.startsWith("--")) {
-    throw new Error("the agent launch has no nono profile");
-  }
+/** The profile the agent runs with; both nono queries must use it. */
+function profileArgument(sandboxArguments: readonly string[]): string {
+  const index = sandboxArguments.indexOf("--profile");
+  const profile = index === -1 ? undefined : sandboxArguments[index + 1];
+  if (profile === undefined) throw new Error("the agent launch has no nono profile");
   return profile;
 }
 

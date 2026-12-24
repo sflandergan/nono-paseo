@@ -155,8 +155,7 @@ Unit tests:
 - a failed write warns once and falls back to the official profile;
 - a failed pull of the official pack refuses a macOS opening instead of falling back;
 - an edited file is replaced, and concurrent writes leave a complete file and no temporary files;
-- a path denied only by the launch's own profile refuses Docker workspace mounts, and so does a
-  launch without a profile;
+- the Docker workspace mount check asks nono about the profile the launch names;
 - the existing tests for the agent Docker objects file still pass.
 
 The Docker integration suite runs on Linux. It asserts that launches still use
