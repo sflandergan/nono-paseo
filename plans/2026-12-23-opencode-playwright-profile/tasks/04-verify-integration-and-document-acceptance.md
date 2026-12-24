@@ -24,7 +24,7 @@
 - Manual acceptance uses a real sandboxed OpenCode agent, not an unsandboxed host shell. Do not widen the profile to make a failed headed check pass; record the failure and return to the user.
 - The required automated gate order is typecheck, unit tests, format check, build, integration.
 
-- [ ] **Step 1: Assert that a real Linux opening leaves no OpenCode Playwright profile**
+- [x] **Step 1: Assert that a real Linux opening leaves no OpenCode Playwright profile**
 
 In `test/integration/scenarios/nono-server.ts`, add:
 
@@ -64,7 +64,7 @@ In `test/integration/profile-application.test.ts`, rename the existing scenario 
 
 Do not change the scenario ordering, disposable daemon, real sandboxed turn, or any Docker scenario.
 
-- [ ] **Step 2: Update architecture and the compact feature maps**
+- [x] **Step 2: Update architecture and the compact feature maps**
 
 In `docs/ARCHITECTURE.md`, replace the opening paragraph with:
 
@@ -171,7 +171,7 @@ Replace the Profile application bullet in `docs/features/index.md` with:
   when it is missing.
 ```
 
-- [ ] **Step 3: Correct the README's launch-profile contract**
+- [x] **Step 3: Correct the README's launch-profile contract**
 
 In `README.md`, replace the opening paragraph with:
 
@@ -208,7 +208,7 @@ On macOS:
 - WebKit and other browsers are not covered.
 ```
 
-- [ ] **Step 4: Read the manual macOS acceptance procedure**
+- [x] **Step 4: Read the manual macOS acceptance procedure**
 
 Step 6 runs this procedure. This file holds its only copy:
 
@@ -299,7 +299,7 @@ Add the macOS, nono, and Playwright versions and the output of all three checks 
 remove `playwright-acceptance`.
 ````
 
-- [ ] **Step 5: Run the complete automated repository gate**
+- [x] **Step 5: Run the complete automated repository gate**
 
 Run from the repository root, in order:
 
@@ -317,7 +317,7 @@ real OpenCode turn, missing-pack pull, and Docker workspace mount scenarios all 
 another prerequisite is unavailable, report the exact command and exit code as unavailable/failed;
 do not call the gate passed or substitute a narrower run.
 
-- [ ] **Step 6: Perform the real-agent macOS acceptance and capture PR evidence**
+- [x] **Step 6: Perform the real-agent macOS acceptance and capture PR evidence**
 
 Follow the `Manual macOS Playwright acceptance` procedure in Step 4 exactly. Confirm
 that both Playwright runs report `1 passed` and that the Docker workspace mount prints the fixture's
@@ -327,7 +327,7 @@ Expected: headless Chromium and headed Chromium with `--disable-gpu` both render
 Docker can read the workspace mount. A headed failure blocks completion: preserve the profile rule,
 record the cause, and return to the user rather than widening permissions.
 
-- [ ] **Step 7: Inspect and commit the integration and documentation changes**
+- [x] **Step 7: Inspect and commit the integration and documentation changes**
 
 ```bash
 git diff --check

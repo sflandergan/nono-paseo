@@ -26,7 +26,7 @@
 - Exported paths use the existing `AbsolutePath` value object, not a plain path string.
 - Add no dependency.
 
-- [ ] **Step 1: Write failing tests for the atomic writer**
+- [x] **Step 1: Write failing tests for the atomic writer**
 
 Create `test/runtime-security/atomic-file.test.ts`:
 
@@ -94,7 +94,7 @@ test("concurrent writes to one file leave one complete version and no temporary 
 });
 ```
 
-- [ ] **Step 2: Run the new test and verify it fails**
+- [x] **Step 2: Run the new test and verify it fails**
 
 Run:
 
@@ -104,7 +104,7 @@ node --test test/runtime-security/atomic-file.test.ts
 
 Expected: FAIL because `atomic-file.ts` and `joinAbsolutePath` do not exist.
 
-- [ ] **Step 3: Implement the shared atomic writer**
+- [x] **Step 3: Implement the shared atomic writer**
 
 In `src/runtime-security/absolute-path.ts`, add `join` to the `node:path` import and add after `parseAbsolutePath`:
 
@@ -146,7 +146,7 @@ export async function writeFileAtomically(path: AbsolutePath, contents: string):
 }
 ```
 
-- [ ] **Step 4: Move agent Docker objects persistence onto the shared writer**
+- [x] **Step 4: Move agent Docker objects persistence onto the shared writer**
 
 In `src/runtime-security/docker-access/agent-docker-objects-file.ts`:
 
@@ -198,7 +198,7 @@ function saveQueue(
 
 Leave `readState` accepting `string`; an `AbsolutePath` remains assignable to it. Leave every Docker object operation and all existing tests unchanged.
 
-- [ ] **Step 5: Run focused tests and verify they pass**
+- [x] **Step 5: Run focused tests and verify they pass**
 
 Run:
 
@@ -210,7 +210,7 @@ pnpm run typecheck
 
 Expected: both test files PASS, including the existing concurrent-save and failed-save recovery tests; typecheck exits 0.
 
-- [ ] **Step 6: Format, re-run focused verification, and commit**
+- [x] **Step 6: Format, re-run focused verification, and commit**
 
 ```bash
 pnpm run format

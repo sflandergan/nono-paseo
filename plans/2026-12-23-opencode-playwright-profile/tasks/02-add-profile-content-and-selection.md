@@ -38,7 +38,7 @@
 - Fallback catches both write and `resolveFilePath` failures, emits exactly one warning naming the deterministic path and cause, and returns `OPENCODE_PACK`.
 - Do not add launch threading yet; that is Task 03.
 
-- [ ] **Step 1: Write the failing pure-profile tests**
+- [x] **Step 1: Write the failing pure-profile tests**
 
 Create `test/runtime-security/profile-application/opencode-playwright-profile.test.ts`:
 
@@ -91,7 +91,7 @@ test("the user's everyday Google Chrome and malformed service names stay blocked
 });
 ```
 
-- [ ] **Step 2: Write failing tests for preparing the profile on each platform**
+- [x] **Step 2: Write failing tests for preparing the profile on each platform**
 
 Create `test/runtime-security/profile-application/prepare-opencode-profile.test.ts`:
 
@@ -174,7 +174,7 @@ test("an opening on macOS that cannot write the profile file warns once with the
 
 File modes, failed-write cleanup, and concurrent writes are covered by Task 01's writer tests; do not repeat them here. Use Prettier rather than manually wrapping the long imports.
 
-- [ ] **Step 3: Run both new test files and verify they fail**
+- [x] **Step 3: Run both new test files and verify they fail**
 
 ```bash
 node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts
@@ -182,7 +182,7 @@ node --test test/runtime-security/profile-application/opencode-playwright-profil
 
 Expected: FAIL because the four profile modules do not exist.
 
-- [ ] **Step 4: Implement the profile value, file writer, and profile preparation**
+- [x] **Step 4: Implement the profile value, file writer, and profile preparation**
 
 Create `src/runtime-security/profile-application/opencode-profile.ts`:
 
@@ -295,7 +295,7 @@ import { OPENCODE_PACK } from "./opencode-profile.ts";
 
 In `nono-directory-access.ts`, replace the `OPENCODE_PACK` import from `./nono.ts` with the same import from `./opencode-profile.ts`. Task 03 removes this dependency entirely.
 
-- [ ] **Step 5: Rename the shared logger mechanically**
+- [x] **Step 5: Rename the shared logger mechanically**
 
 Run:
 
@@ -335,7 +335,7 @@ readonly logger: PluginLogger;
 
 No test imports the old named type; structurally compatible `{ warn }` fixtures stay unchanged.
 
-- [ ] **Step 6: Run new and affected regression tests**
+- [x] **Step 6: Run new and affected regression tests**
 
 ```bash
 node --test test/runtime-security/profile-application/opencode-playwright-profile.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts
@@ -346,7 +346,7 @@ pnpm run typecheck
 
 Expected: all tests PASS and typecheck exits 0. In particular, the existing launch vector still names `nolabs-ai/opencode` because Task 03 does not yet pass the prepared profile to the launch.
 
-- [ ] **Step 7: Format, re-run focused verification, and commit**
+- [x] **Step 7: Format, re-run focused verification, and commit**
 
 ```bash
 pnpm run format

@@ -33,7 +33,7 @@
 - Every non-macOS launch vector remains byte-for-byte the old vector with `nolabs-ai/opencode`.
 - The `why` query and `profile show --format manifest` query must use the same launch profile.
 
-- [ ] **Step 1: Write failing tests for the profile a launch applies**
+- [x] **Step 1: Write failing tests for the profile a launch applies**
 
 In `test/runtime-security/profile-application/apply-profile.test.ts`, add:
 
@@ -135,7 +135,7 @@ test("a launch with the OpenCode Playwright profile still checks that the offici
 });
 ```
 
-- [ ] **Step 2: Write failing tests for mount permission under the launch's own profile**
+- [x] **Step 2: Write failing tests for mount permission under the launch's own profile**
 
 Docker workspace mounts must be refused when the profile the agent runs with denies a path in the workspace. These tests prove that the check reads that profile, not always the official one.
 
@@ -194,7 +194,7 @@ test("an agent launched without a nono profile may not use Docker workspace moun
 });
 ```
 
-- [ ] **Step 3: Run the three test files and verify the new behavior fails**
+- [x] **Step 3: Run the three test files and verify the new behavior fails**
 
 ```bash
 node --test test/runtime-security/profile-application/apply-profile.test.ts
@@ -204,7 +204,7 @@ node --test test/runtime-security/docker-access/docker-workspace-mounts/mount-pe
 
 Expected: four new tests FAIL. The macOS opening and the builder test still launch with `nolabs-ai/opencode`, and both new mount tests still allow mounts. The Linux opening test already passes; it guards against changing Linux launches.
 
-- [ ] **Step 4: Pass `OpenCodeProfile` to nono launch construction**
+- [x] **Step 4: Pass `OpenCodeProfile` to nono launch construction**
 
 In `src/runtime-security/profile-application/nono.ts`, change the moved-pack import to:
 
@@ -229,7 +229,7 @@ In `buildNonoArguments`, replace only the hard-coded profile value:
 
 Leave `ensureOpenCodePack`, `inspectOpenCodeProfile`, `pullOpenCodePackOnce`, and all diagnostics using `OPENCODE_PACK` unchanged. Update the exported builder's JSDoc to state that prerequisite inspection always reads the official pack while `input.profile` alone supplies the launch's `--profile` value.
 
-- [ ] **Step 5: Prepare the profile once during profile application and pass the entrypoint logger**
+- [x] **Step 5: Prepare the profile once during profile application and pass the entrypoint logger**
 
 In `src/runtime-security/profile-application/apply-profile.ts`, add:
 
@@ -276,7 +276,7 @@ In `src/index.server.ts`, pass the already shared logger into `applyProfile`:
       });
 ```
 
-- [ ] **Step 6: Query the manifest for the launch's own profile**
+- [x] **Step 6: Query the manifest for the launch's own profile**
 
 In `src/runtime-security/profile-application/nono-directory-access.ts`, delete the `OPENCODE_PACK` import. In `readNonoDirectoryAccess`, derive the profile once from the validated grant arguments:
 
@@ -307,7 +307,7 @@ function profileArgument(grants: readonly string[]): string {
 
 Keep `grantArguments` validation and the `why` invocation unchanged; its existing `...grants` already carries this same profile.
 
-- [ ] **Step 7: Supply loggers in direct test callers**
+- [x] **Step 7: Supply loggers in direct test callers**
 
 In `test/runtime-security/profile-application/apply-profile.test.ts`, add Step 1's `logger: silentLogger,` to every existing options object passed directly to `applyProfile`, including inline compact objects. For example:
 
@@ -329,7 +329,7 @@ Do not weaken the production field to optional merely to avoid these mechanical 
 
 In `test/runtime-security/plugin-entrypoint.test.ts`, add `logger: { warn: () => {} },` to the one direct `applyProfile` options object near the `withoutDocker` call. Contribution-driven openings exercise the production `consoleLogger` passed in Step 5.
 
-- [ ] **Step 8: Run all affected tests and verify they pass**
+- [x] **Step 8: Run all affected tests and verify they pass**
 
 ```bash
 node --test test/runtime-security/profile-application/nono.test.ts
@@ -341,7 +341,7 @@ pnpm run typecheck
 
 Expected: all four files PASS and typecheck exits 0. The existing exact official launch vectors pass unchanged; macOS openings launch with the profile file; mounts are judged by the launch's own profile and refused without one; Paseo-home failures still refuse openings.
 
-- [ ] **Step 9: Format, re-run focused verification, and commit**
+- [x] **Step 9: Format, re-run focused verification, and commit**
 
 ```bash
 pnpm run format
