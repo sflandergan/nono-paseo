@@ -106,6 +106,17 @@ in a container the plugin creates on the agent's behalf, which is one of the age
 objects.
 _Avoid_: Builder, buildx container, BuildKit container, agent builder
 
+**Agent Docker image**:
+An image name an agent built, loaded, or tagged through its Docker daemon proxy, together with the
+image it pointed to at that time. It stops being the agent's when the name points to another image.
+It is not an Agent Docker object and is not removed on archive.
+_Avoid_: Local image, owned image
+
+**Docker image mirror**:
+The read-only registry inside an agent's Docker builder that serves the agent's Agent Docker images as
+build bases.
+_Avoid_: Registry, image cache, relay
+
 **Docker CLI plugin**:
 A host binary, such as `docker-compose` or `docker-buildx`, that the Docker CLI runs as a
 subcommand.
