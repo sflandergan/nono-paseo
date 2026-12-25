@@ -1,35 +1,166 @@
 # Local Images as Build Bases Implementation Plan
 
-> **For implementation agents:** Execute this plan task-by-task from the files under `tasks/`.
+**Goal:** A buildx build in an agent's Docker builder can be `FROM` any image in the host's Docker
+daemon, under any name and without a registry.
 
-**Goal:** A buildx build in an agent's Docker builder can be `FROM` an image the same agent built,
-loaded, or tagged earlier, under any name and without a registry.
+**Approach:** Each Docker builder starts a read-only Docker image mirror that BuildKit asks before a
+registry. The mirror asks the plugin over an exec the plugin opened. The plugin looks the name up in the
+daemon and copies the image into the Docker builder when it has no copy yet.
 
-**Architecture:** The Docker daemon proxy records Agent Docker images while it relays load, tag, and
-build replies. Each Docker builder starts a read-only Docker image mirror that BuildKit asks before a
-registry. The mirror asks the plugin over an exec the plugin opened, and the plugin copies recorded
-images from the daemon into the Docker builder.
+## File tree
 
-**Tech Stack:** TypeScript on Node 26 with `node:test`, busybox `sh` and `nc` in the pinned
-`moby/buildkit` rootless image, the Docker Engine API over a unix socket.
+```text
+src/runtime-security/docker-access/
+├─ docker-image-id.ts (new)
+├─ docker-image-name.ts (new)
+├─ docker-image-lookup.ts (new)
+├─ docker-raw-stream.ts (new)
+├─ text-lines.ts (new)
+├─ docker-builder/
+│  ├─ docker-builder-container.ts (modified)
+│  ├─ docker-builder-exec.ts (new)
+│  ├─ docker-builder-idle-watchdog.ts (modified)
+│  ├─ docker-builder-provisioner.ts (modified)
+│  ├─ docker-builders.ts (modified)
+│  ├─ docker-image-copy.ts (new)
+│  ├─ docker-image-mirror.ts (new)
+│  ├─ docker-image-mirror-channel.ts (new)
+│  └─ docker-image-mirror-scripts.ts (new)
+└─ docker-daemon-proxy/
+   └─ provision-docker-builder-on-request.ts (modified)
 
-## Global Constraints
+test/runtime-security/docker-access/
+├─ fake-docker-daemon.ts (modified)
+├─ fake-docker-image-mirror.ts (new)
+├─ docker-image-lookup.test.ts (new)
+├─ docker-image-name.test.ts (new)
+├─ docker-raw-stream.test.ts (new)
+├─ text-lines.test.ts (new)
+├─ docker-builder/
+│  ├─ docker-builder-container.test.ts (modified)
+│  ├─ docker-builder-provisioner.test.ts (modified)
+│  ├─ docker-builders.test.ts (modified)
+│  ├─ docker-image-copy.test.ts (new)
+│  └─ docker-image-mirror.test.ts (new)
+└─ docker-daemon-proxy/
+   ├─ docker-builder-proxy.test.ts (modified)
+   └─ proxy-test-support.ts (modified)
 
-- No new dependency and no other Docker builder image: the mirror uses the pinned image's own `sh` and
-  `nc`.
+test/integration/
+├─ profile-application.test.ts (modified)
+└─ scenarios/
+   └─ docker-local-build-bases.ts (new)
+
+docs/
+├─ ARCHITECTURE.md (modified)
+└─ features/
+   └─ docker-access.md (modified)
+
+README.md (modified)
+```
+
+## Call flow
+
+Before a build, the plugin prepares the Docker builder and its mirror:
+
+```text
+GET /containers/{name}/json (buildx inspects the Docker builder)
+└─► provisionDockerBuilderOnInspectOrList (modified)
+    └─► AgentDockerBuilder.prepareForBuild (new)
+        ├─► DockerBuilderProvisioner.provision (modified)
+        │   ├─► inspectDockerBuilderContainer (modified) ─▷ [Docker daemon]
+        │   ├─► isCurrentDockerBuilder (new)
+        │   ├─► removeDockerBuilderContainer ─▷ [Docker daemon]
+        │   ├─► createDockerBuilderContainer (modified) ─▷ [Docker daemon]
+        │   ├─► findDockerBuilderContainerByName ─▷ [Docker daemon]
+        │   └─► startDockerBuilderContainer ─▷ [Docker daemon]
+        └─► DockerImageMirror.prepare (new)
+            ├─► lookUpDockerImageIds (new) ─▷ [Docker daemon]
+            ├─► runInDockerBuilder (new) ─▷ [Docker builder]
+            ├─► DockerBuilderIdleWatchdog.hasOpenConnection (new)
+            ├─► restartDockerBuilderContainer (new) ─▷ [Docker daemon]
+            └─► openDockerImageMirrorChannel (new)
+                └─► openDockerBuilderExec (new) ─▷ [Docker builder]
+```
+
+During the build, BuildKit asks the mirror for each base. The scripts run inside the Docker builder:
+
+```text
+FROM app:dev (BuildKit asks the Docker image mirror)
+└─► serve script (new)
+    └─► channel script (new)
+        └─► answerDockerImageRequests (new)
+            └─► provideDockerImage (new)
+                ├─► lookUpDockerImageId (new) ─▷ [Docker daemon]
+                └─► copyDockerImage (new) ─▷ [Docker daemon]
+                    └─► store script (new)
+```
+
+The channel closes in three cases:
+
+```text
+Docker builder idle for 15 minutes
+└─► stopDockerBuilder (modified)
+    ├─► DockerImageMirror.closeChannel (new)
+    └─► stopDockerBuilderContainer ─▷ [Docker daemon]
+```
+
+```text
+Agent archived
+└─► DockerBuilders.forgetAgent (modified)
+    └─► DockerImageMirror.close (new)
+```
+
+```text
+Plugin closes
+└─► DockerBuilders.close (modified)
+    └─► DockerImageMirror.close (new)
+```
+
+## Decisions beyond the spec
+
+- **Unrecorded outdated Docker builders are replaced only when they use the pinned image.** One from an
+  older image still fails with the "name is held" error, as today.
+- **A build may be interrupted in one narrow case.** If a second build needs a restart for a new Docker
+  registry host in the few milliseconds between the first build's inspect and its exec connection, the
+  first build can fail. Closing that gap would need a lock on exec connections.
+- **The host list only grows.** A host stays listed after its last image is gone, because removing it
+  would need another restart and the mirror's 404 already sends BuildKit to the registry.
+- **Images are exported by image ID, not by name.** By name, a tag that moves during the export could
+  store the new image under the old ID.
+- **Preparation steps fail separately.** A failed image list, restart, or removal logs a warning, and the
+  channel is still opened, so images on already listed hosts keep working.
+- **The mirror listens on port 39514**, a fixed port in the Docker builder's own network namespace.
+- **The serve script waits 630 seconds for an answer**, slightly longer than the plugin's limit of 10
+  minutes for a copy, so the plugin's answer always comes first.
+
+## Global constraints
+
+- No new dependency and no other Docker builder image: the mirror uses the pinned image's own busybox
+  `sh` and `nc`.
 - The mirror listens only on the container's loopback address.
 - Everything the plugin runs in the Docker builder runs as its default user (uid 1000). Nothing runs as
   root, and Docker's archive API is not used.
 - The container's security options, mounts, capabilities, and network stay unchanged.
 - The plugin waits at most 5 seconds for the Docker image mirror channel. A copy is abandoned after 10
   minutes.
-- Only Agent Docker images whose names still point to the recorded image are served. Everything read
-  from the channel is untrusted.
-- A failed recording, copy, or removal logs a warning and never fails a load, tag, build, or inspect.
-- A Docker objects file without image records stays valid.
+- Everything read from the Docker builder is untrusted.
+- The plugin keeps no record of images, and the format of the saved Docker objects file is unchanged.
 - Commits carry no `Co-Authored-By` line.
 
----
+## Domain model
+
+| Glossary term | Modules and types |
+|---|---|
+| Docker image mirror | `docker-builder/docker-image-mirror.ts` (`DockerImageMirror`), `docker-image-mirror-scripts.ts` |
+| Docker image mirror channel | `docker-builder/docker-image-mirror-channel.ts` (`DockerImageMirrorChannel`, `DockerImageRequest`) |
+| Docker registry host | `DockerRegistryHost` in `docker-image-name.ts` |
+| Docker builder | `docker-builder-container.ts`, `docker-builder-exec.ts` (`DockerBuilderExec`), `docker-builder-provisioner.ts`, `docker-builders.ts` |
+
+- **New value objects:** `DockerImageName`, `DockerImageId`, `DockerRegistryHost`.
+- **Reused:** `AgentId`, `ContainerId`, `ExecId`.
+- **Infrastructure, named after its job:** `text-lines.ts`, `docker-raw-stream.ts`,
+  `docker-image-lookup.ts`, `docker-image-copy.ts`.
 
 ## Docs used
 
@@ -39,70 +170,19 @@ images from the daemon into the Docker builder.
 - `docs/features/docker-access.md` and the
   [Runtime Security glossary](../../docs/contexts/runtime-security/CONTEXT.md)
 
-## Domain model
+## Verification baseline
 
-| Glossary term | Modules and types |
-|---|---|
-| Agent Docker image | `agent-docker-image.ts` (`AgentDockerImage`); `AgentDockerObjects.dockerImages`, `recordDockerImage`, `forgetDockerImage`; `docker-daemon-proxy/agent-docker-image-recording.ts` |
-| Docker image mirror | `docker-builder/docker-image-mirror.ts` (`DockerImageMirror`), `docker-image-mirror-scripts.ts` |
-| Docker image mirror channel | `docker-builder/docker-image-mirror-channel.ts` (`DockerImageMirrorChannel`) |
-| Docker registry host | `DockerRegistryHost` in `docker-image-name.ts` |
-| Docker builder | `docker-builder-container.ts` (`DOCKER_BUILDER_START_COMMAND`, `isCurrentDockerBuilder`), `docker-builder-exec.ts` (`DockerBuilderExec`), `docker-builders.ts` |
-| Docker route policy | `DaemonResponseHandling.dockerImages`, set by the load, tag, and build route policies |
-
-- **New value objects:** `DockerImageName`, `DockerImageId`, `DockerRegistryHost`.
-- **Reused:** `AgentId`, `ContainerId`, `ExecId`.
-- **Infrastructure, named after its job:** `text-lines.ts`, `docker-raw-stream.ts`,
-  `docker-image-lookup.ts`, `docker-image-copy.ts`.
-
-"Docker image mirror channel" and "Docker registry host" are the glossary names of the spec's "mirror
-channel" and "registry host". The user approved them on 2026-12-24.
+1. After every task: `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`.
+2. After Task 05: `pnpm build`, then `pnpm test:integration`.
 
 ## Tasks
 
-| # | Objective | Primary files | Verification | File |
-|---|---|---|---|---|
-| 1 | Remember an agent's Docker images | `docker-image-name.ts`, `docker-image-id.ts`, `agent-docker-objects.ts`, `saved-agent-docker-objects.ts` | Unit tests | [tasks/01-remember-agent-docker-images.md](tasks/01-remember-agent-docker-images.md) |
-| 2 | Record images from load, tag, and build replies | `agent-docker-image-recording.ts`, `http-request-relay.ts`, `image-route-policies.ts` | Unit tests through the proxy | [tasks/02-record-images-from-replies.md](tasks/02-record-images-from-replies.md) |
-| 3 | Start Docker builders with a Docker image mirror and replace outdated ones | `docker-image-mirror-scripts.ts`, `docker-builder-container.ts`, `docker-builder-provisioner.ts` | Unit tests; throwaway container | [tasks/03-start-with-docker-image-mirror.md](tasks/03-start-with-docker-image-mirror.md) |
-| 4 | Copy images into a Docker builder | `docker-raw-stream.ts`, `docker-builder-exec.ts`, `docker-image-copy.ts` | Unit tests | [tasks/04-copy-images-into-docker-builder.md](tasks/04-copy-images-into-docker-builder.md) |
-| 5 | Serve an agent's images as build bases | `docker-image-mirror.ts`, `docker-image-mirror-channel.ts`, `docker-builders.ts` | Unit tests | [tasks/05-serve-images-as-build-bases.md](tasks/05-serve-images-as-build-bases.md) |
-| 6 | Prove local build bases and document them | `docker-local-build-bases.ts`, `docs/`, `README.md` | Integration suite; manual macOS check | [tasks/06-prove-and-document-build-bases.md](tasks/06-prove-and-document-build-bases.md) |
+Run the tasks in order.
 
-Run the tasks in order. Each one leaves the unit tests, type check, and format check passing.
-
-## Verification baseline
-
-1. After every task, together: `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`.
-2. After Task 6: `pnpm build`, then `pnpm test:integration`.
-
-## Evidence from planning
-
-The code in the task files was written and run in a scratch copy of the repository on 2026-12-24.
-After each task the type check, format check, and unit tests passed (915 tests at the end). The
-integration suite passed with the new scenario (19 tests) on Docker Desktop 29.10 for Mac. Only names,
-comments, and warning wording changed after that run.
-
-| Point the spec left to verify | Result |
-|---|---|
-| Classic image store | Works in Docker 29.10 with the containerd image store turned off |
-| Linux host | Not run directly; the integration job in CI covers it |
-| Plain HTTP to a listed `localhost` registry | BuildKit still sends it plain HTTP after the mirror answers 404 |
-| Copies longer than 90 seconds | BuildKit waited 585 seconds for an answer and then built |
-| Scripts carried in the start command | Work, also after a stop and a restart |
-| Removal of outdated copies as uid 1000 | Works |
-
-## Decisions and assumptions
-
-- **Copies are exported by image ID, not by name.** By name, a tag that moves during the export could
-  leave the new image stored under the old ID.
-- **Unrecorded outdated Docker builders are replaced only when they use the pinned image.** One from an
-  older image still fails with the "name is held" error, as today.
-- **A build may be interrupted in one narrow case.** buildx inspects the Docker builder shortly before it
-  opens its exec connection. If a second build's inspect needs a restart for a new Docker registry host
-  in that gap, the first build can fail. Simultaneous inspects share one preparation, so this needs two
-  builds a few milliseconds apart and a new host. It is accepted.
-- **Quiet legacy builds are not recorded.** With `DOCKER_BUILDKIT=0 docker build -q`, the daemon reports
-  only an image ID, and the spec records reported names. Task 6 documents this limit.
-- **`FROM` by digest** reaches the mirror without a name to check, so it is served only from an existing
-  copy. Task 6 documents this limit.
+| Done | Task | Objective | File |
+|---|---|---|---|
+| [ ] | 01 Look up images in the daemon | Image names have one full form, and the plugin can ask the daemon which image a name points to | [tasks/01-look-up-daemon-images.md](tasks/01-look-up-daemon-images.md) |
+| [ ] | 02 Start Docker builders with a Docker image mirror | Every Docker builder runs the mirror before BuildKit, and outdated ones are replaced | [tasks/02-start-with-docker-image-mirror.md](tasks/02-start-with-docker-image-mirror.md) |
+| [ ] | 03 Copy images into a Docker builder | The plugin can run commands in a Docker builder and store a complete image copy there | [tasks/03-copy-images-into-docker-builder.md](tasks/03-copy-images-into-docker-builder.md) |
+| [ ] | 04 Serve daemon images as build bases | The mirror is prepared before each build and its requests are answered from the daemon | [tasks/04-serve-images-as-build-bases.md](tasks/04-serve-images-as-build-bases.md) |
+| [ ] | 05 Prove and document build bases | Real buildx builds prove the behavior, and the docs state it with its limits | [tasks/05-prove-and-document-build-bases.md](tasks/05-prove-and-document-build-bases.md) |

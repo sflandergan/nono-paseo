@@ -4,16 +4,18 @@ Issue: [#52](https://github.com/sflandergan/nono-paseo/issues/52)
 
 ## Goal
 
-A buildx build in an agent's Docker builder can use an image the same agent built, loaded, or tagged
-earlier as its `FROM` source, without a registry. This holds for every name, including names with a
-registry host such as `ghcr.io/me/app:dev` or `localhost:5000/app:dev`.
+A buildx build in an agent's Docker builder can use any image in the host's Docker daemon as its `FROM`
+source, without a registry, like a build with Docker's default builder. This holds for every name,
+including names with a registry host such as `ghcr.io/me/app:dev` or `localhost:5000/app:dev`.
 
 Today the Docker builder resolves `FROM` only through registries, while `--load` puts results in the
 daemon's image store, which the Docker builder cannot see.
 
 ## Non-goals
 
-- Images the agent did not build, load, or tag, such as images built on the host or by other agents.
+- Separating the images of different agents. All agents and the host share the daemon's image names, and
+  an agent can already list, inspect, export, tag, and remove every image through its Docker daemon proxy.
+- Preferring the registry over a daemon image, also with `--pull`; see [Limits](#limits).
 - Builds whose result is never loaded into the daemon, such as `--push` or `--output type=local`.
 - `FROM` between images built in one bake or Compose command. Those need bake's
   `contexts = { A = "target:a" }` or Compose's `additional_contexts: service:a`.
@@ -21,27 +23,20 @@ daemon's image store, which the Docker builder cannot see.
 
 ## Terms
 
-*Agent Docker image* and *Docker image mirror* are defined in the
+*Docker image mirror*, *Docker image mirror channel*, and *Docker registry host* are defined in the
 [Runtime Security glossary](../../docs/contexts/runtime-security/CONTEXT.md). The decision is recorded
 in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.md).
 
 ## Architecture
 
-### Agent Docker images
+### Images in the daemon
 
-- The proxy records an image name and the image ID it points to after each successful:
-  - `POST /images/load`, for every name the daemon reports as loaded;
-  - `POST /images/{image}/tag`, for the new name; and
-  - `POST /build`, for every name the daemon reports as tagged.
-- Names are recorded in normalized form with their registry host: `app` becomes
+- The daemon's image store is the only source of truth. The plugin keeps no record of images and does
+  not read load, tag, or build replies.
+- Image names are compared in their full form with their registry host: `app` becomes
   `docker.io/library/app:latest`, and `ghcr.io/me/app:dev` stays as it is.
-- The record is saved before the client receives the end of the reply, so the next build sees it.
-- Replies are still passed through as they arrive; the proxy reads the names while relaying.
-- Records are saved in the agent's Docker objects file. A file without them stays valid.
-- An image is served only while its name still points to the recorded ID. A name the daemon no longer
-  has is forgotten.
-- Agent Docker images are not Agent Docker objects: archiving forgets the records and leaves the
-  images in the daemon, as today.
+- A name is looked up in the daemon each time BuildKit asks for it, so a rebuilt image is used by the
+  next build.
 
 ### Docker image mirror
 
@@ -51,9 +46,9 @@ in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.
   writes them, starts the mirror, and then runs BuildKit as today, so the mirror returns whenever the
   container starts.
 - BuildKit asks a mirror only for registry hosts its configuration lists; it has no wildcard. The
-  configuration lists `docker.io` and every registry host of the agent's Agent Docker images.
+  configuration lists `docker.io` and every registry host found among the daemon's image names.
 - The start command builds the configuration from a host list kept in the container. When buildx
-  inspects the Docker builder and an Agent Docker image has a host that is not listed, the plugin adds
+  inspects the Docker builder and an image in the daemon has a host that is not listed, the plugin adds
   the host and restarts the container before answering. The build cache is kept.
 - The restart happens only when no exec connection into the Docker builder is open. Otherwise it waits
   for a later inspect, so it never breaks a running build.
@@ -79,19 +74,20 @@ in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.
 
 ## Data flow
 
-1. The agent builds image A. buildx loads it through the proxy, which records it.
+1. The agent builds image A, and buildx loads it into the daemon.
 2. The agent builds image B, which is `FROM` A. buildx inspects the Docker builder; the plugin starts
    it if needed and opens the mirror channel.
 3. BuildKit asks the mirror for A. The mirror sends A's name over the channel.
-4. The plugin validates the name and checks it against the agent's records and the daemon.
+4. The plugin validates the name and looks up its image ID in the daemon.
 5. If the Docker builder has no copy of that image ID, the plugin streams the image from
    `GET /images/get` into the container. Concurrent requests for one image share one copy.
 6. The copy is extracted to a temporary directory and then renamed to one named after the image ID,
    so a partial copy is never served.
-7. The plugin checks that the name still points to the same ID, and answers `ready`.
+7. The plugin answers `ready` with that image ID. A name that moves during the copy is served as the
+   image it pointed to when BuildKit asked.
 8. BuildKit takes the manifest from the mirror, plus any layers its cache no longer has.
 
-Copies whose image ID no longer belongs to an Agent Docker image are removed when buildx next inspects
+Copies of images that no longer have a name in the daemon are removed when buildx next inspects
 the Docker builder and no exec connection into it is open.
 
 ## Error handling
@@ -102,33 +98,42 @@ the Docker builder and no exec connection into it is open.
 - **Channel cannot be opened:** a warning is logged and the inspect is answered normally.
 - **New registry host while another build runs:** a build `FROM` an image on that host fails as today
   until buildx connects with no other build running; a warning is logged.
-- **Failed copy, recording, or removal:** a warning is logged with the image name and reason. It never
-  fails the load, tag, or build.
+- **Failed copy or removal:** a warning is logged with the reason. It never fails the inspect; a build
+  falls back to the image's registry.
 - **Daemon without an OCI layout in `GET /images/get`:** treated as a failed copy. Docker 25 and newer
   provide it.
+
+## Limits
+
+- BuildKit asks the mirror before the registry, also with `--pull`. An old copy of a public image such
+  as `node:24` in the daemon is therefore used until `docker pull node:24` refreshes it.
+- BuildKit does not tell the mirror which platform it needs. With the containerd image store, a platform
+  missing in the daemon is fetched from the registry. An image stored for one platform only, which is
+  every image in the classic store, is served as it is, and BuildKit warns with
+  `InvalidBaseImagePlatform`.
+- `FROM` by digest reaches the mirror without a name, so it is served only from an existing copy.
 
 ## Security
 
 - The Docker builder is under the agent's control, so everything read from the channel is untrusted.
-  Lines are limited in length, names must parse as image references, and only the agent's recorded
-  images are copied.
+  Lines are limited in length, and names must parse as image names before they reach the daemon.
 - An agent that changes its own mirror affects only its own builds.
 - Registry hosts are validated before they are written into the host list, so a name cannot inject
   other BuildKit configuration.
-- The channel exposes nothing new: an agent can already export daemon images through its proxy.
-- Build steps can reach the mirror on loopback. It serves only copies of the agent's own images.
+- The channel gives an agent nothing new: it can already export every daemon image through its proxy.
+- Build steps can reach the mirror on loopback, so code run by a build can read any daemon image whose
+  name it knows. The same code run directly by the agent can already do so through the proxy. The
+  mirror offers no way to list images.
 
 ## Testing
 
 Unit tests:
 
-- recording names from load, tag, and `/build` replies, including failed operations and untagged loads;
-- name normalization, with and without a registry host;
-- adding a registry host with a restart, and deferring it while an exec connection is open;
+- full image names, with and without a registry host;
 - refusing registry hosts that could change the configuration;
-- a moved or removed name not being served;
-- saved files with and without image records;
-- malformed, overlong, and unrecorded names on the channel;
+- adding a registry host with a restart, and deferring it while an exec connection is open;
+- serving a daemon image, a rebuilt image, and a name the daemon does not have;
+- malformed and overlong requests on the channel;
 - shared, failed, and timed-out copies;
 - the channel opening, being reused, reopening, and closing; and
 - replacing a Docker builder whose start command differs, including one found by name.
@@ -141,41 +146,40 @@ Integration scenario, on the disposable daemon:
 - rebuild A and check that B uses the new A;
 - build B `FROM` an A tagged with another registry host;
 - check that a public `FROM` still works; and
-- check that a local image the agent did not create is not served.
+- build B `FROM` an image that only the host tagged.
 
 A manual check on macOS with Docker Desktop repeats the first two steps.
 
-## Evidence and unverified points
+## Evidence
 
-Throwaway containers of the pinned Docker builder image, on Docker 29.10 with the containerd image
-store, showed that:
+Throwaway containers of the pinned Docker builder image, on Docker 29.10 for Mac, showed that:
 
-- BuildKit resolves a local image through such a mirror, including after a prune with `--pull`;
+- BuildKit resolves a local image through such a mirror, including after a prune with `--pull`, with the
+  containerd and the classic image store;
 - it falls back to Docker Hub when the mirror answers 404 or is down, and to `ghcr.io` when the mirror
   answers 404;
 - it asks the mirror for `ghcr.io`, `quay.io`, and `localhost:5999` once they are listed, naming the
   host in the request, and ignores a `*` entry;
+- it still sends plain HTTP to a listed `localhost` registry after the mirror answers 404;
 - adding hosts and restarting took under a second and kept the build cache;
-- it waited 90 seconds for a copy without failing; and
-- the mirror works again after a container restart once the channel is reopened.
+- it waited 585 seconds for a copy and then built;
+- the scripts work when carried in the start command, also after a stop and a restart, once the channel
+  is reopened;
+- outdated copies can be removed as uid 1000; and
+- `--platform linux/amd64` works from a public image the daemon holds only for arm64 (containerd store),
+  while an image stored for arm64 only is used with the `InvalidBaseImagePlatform` warning.
 
-Implementation must verify:
-
-- the classic (non-containerd) image store and a Linux host;
-- that listing a `localhost` registry keeps BuildKit's plain-HTTP access to a real one;
-- copies longer than 90 seconds, up to the 10-minute limit;
-- scripts carried in the start command, because the probe copied them in as files; and
-- removal of outdated copies as uid 1000.
+A Linux host was not tried by hand; the integration job in CI covers it.
 
 ## Rollout
 
 - A Docker builder whose start command differs from the current one is out of date and is replaced at
   the next provisioning. Each existing agent loses its build cache once.
-- Images built before the upgrade have no record and must be rebuilt or tagged again.
-- Rolling back needs no migration: the older plugin ignores the image records. It keeps using an
+- Images built before the upgrade can be used at once.
+- Rolling back needs no migration: the format of saved files is unchanged. The older plugin keeps using an
   already replaced Docker builder, whose mirror answers 404 because no channel is open.
 - The implementation updates `docs/ARCHITECTURE.md` and `docs/features/docker-access.md`, including
-  the limits listed under non-goals.
+  the limits and non-goals above.
 
 ## UI Design
 
