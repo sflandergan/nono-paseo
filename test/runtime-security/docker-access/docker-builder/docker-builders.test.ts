@@ -26,7 +26,11 @@ interface Fixture {
   readonly warnings: string[];
 }
 
-async function createFixture(t: TestContext, daemonAvailable = true): Promise<Fixture> {
+async function createFixture(
+  t: TestContext,
+  daemonAvailable = true,
+  idleMs = IDLE_MS,
+): Promise<Fixture> {
   const daemon = await startFakeDockerDaemon(await temporaryDirectory(t, "docker-builders-"));
   const warnings: string[] = [];
   const builders = createDockerBuilders({
@@ -35,7 +39,7 @@ async function createFixture(t: TestContext, daemonAvailable = true): Promise<Fi
       available: async () =>
         daemonAvailable ? unixSocketPath(daemon.socketPath, "Docker daemon socket") : null,
     },
-    idleMs: IDLE_MS,
+    idleMs,
   });
   t.after(async () => {
     builders.close();
@@ -153,4 +157,49 @@ test("provisioning the Docker builder fails when the Docker daemon is unavailabl
     builders.forAgent(AGENT_ID, emptyObjects()).provision(),
     /Docker daemon is unavailable/,
   );
+});
+
+test("the Docker image mirror channel closes when the idle Docker builder stops and opens again for the next build", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  const builder = builders.forAgent(AGENT_ID, emptyObjects());
+  await builder.ensureReadyForBuild();
+  assert.equal(daemon.mirror.openChannels, 1);
+  await eventually(() => daemon.container(BUILDER_NAME)?.running === false, "the idle stop");
+  await eventually(() => daemon.mirror.openChannels === 0, "the channel to close");
+  await builder.ensureReadyForBuild();
+  assert.equal(daemon.mirror.openChannels, 1);
+});
+
+test("the Docker image mirror channel closes when the agent is archived", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  await builders.forAgent(AGENT_ID, emptyObjects()).ensureReadyForBuild();
+  await builders.forgetAgent(AGENT_ID);
+  await eventually(() => daemon.mirror.openChannels === 0, "the channel to close");
+});
+
+test("the Docker image mirror channel closes when the plugin closes and is not opened again", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  const builder = builders.forAgent(AGENT_ID, emptyObjects());
+  await builder.ensureReadyForBuild();
+  builders.close();
+  await eventually(() => daemon.mirror.openChannels === 0, "the channel to close");
+  await builder.ensureReadyForBuild();
+  assert.equal(daemon.mirror.channelsOpened, 1);
+});
+
+test("an agent's exec connection postpones the restart for ghcr.io", async (t) => {
+  const { daemon, builders } = await createFixture(t, true, 5_000);
+  const objects = emptyObjects();
+  const builder = builders.forAgent(AGENT_ID, objects);
+  await builder.ensureReadyForBuild();
+  const containerId = objects.dockerBuilder();
+  assert.ok(containerId !== null);
+  daemon.addImage("ghcr.io/me/app:dev", `sha256:${"1".repeat(64)}`);
+  const release = builder.watchExecConnection(containerId);
+  assert.ok(release !== null);
+  await builder.ensureReadyForBuild();
+  assert.deepEqual([...daemon.mirror.configuredHosts], []);
+  release();
+  await builder.ensureReadyForBuild();
+  assert.deepEqual([...daemon.mirror.configuredHosts], ["ghcr.io"]);
 });

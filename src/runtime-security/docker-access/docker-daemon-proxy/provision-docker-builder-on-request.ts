@@ -5,15 +5,17 @@ import type { DockerProxyContext } from "./docker-proxy-context.ts";
 import type { ProxyErrorReply } from "./proxy-error-reply.ts";
 
 /**
- * Provisions the agent's Docker builder before the request it triggered is decided or
- * forwarded: when buildx inspects it by name, and when the agent lists containers.
+ * Prepares the agent's Docker builder before the request it triggered is decided or forwarded:
+ * on buildx's inspect it provisions the builder and makes its Docker image mirror ready, and on a
+ * container list it provisions the builder.
  */
 
 /**
  * buildx always inspects the Docker builder's container before connecting and retries while it
- * is missing or stopped, so the inspect is the moment to create or start it. A container list
- * is the other moment an agent looks for its Docker builder (`docker ps`), so it provisions
- * too; before provisioning the container does not exist and a list legitimately shows nothing.
+ * is missing or stopped, so the inspect is the moment to create or start it and to make its
+ * Docker image mirror ready. A container list is the other moment an agent looks for its Docker
+ * builder (`docker ps`), so it provisions too; before provisioning the container does not exist
+ * and a list legitimately shows nothing.
  *
  * On a container inspect naming the Docker builder, returns the 500 reply when provisioning
  * fails (also logged). On a container list, a provisioning failure is only logged with the same
@@ -27,7 +29,8 @@ export async function provisionDockerBuilderOnInspectOrList(
 ): Promise<ProxyErrorReply | null> {
   if (!isProvisioningTrigger(matched, context)) return null;
   try {
-    await context.dockerBuilder.provision();
+    if (isContainerInspect(matched)) await context.dockerBuilder.ensureReadyForBuild();
+    else await context.dockerBuilder.provision();
     return null;
   } catch (error) {
     const message = preparationFailureMessage(error);

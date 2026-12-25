@@ -158,6 +158,12 @@ export interface FakeDockerDaemon {
   holdExports: boolean;
   /** Answers every held image export. */
   releaseExports(): void;
+  /** Makes `GET /images/json` answers wait for `releaseImageLists()`. */
+  holdImageLists: boolean;
+  /** Image list requests whose answer is withheld while `holdImageLists` is true. */
+  readonly heldImageLists: Array<() => void>;
+  /** Answers every held image list request. */
+  releaseImageLists(): void;
   /** Makes the daemon answer `GET /volumes/{name}` with a `local` volume with these options. */
   addVolume(name: string, options?: Readonly<Record<string, string>>): void;
   /** The volume of this name, or `undefined`. */
@@ -208,6 +214,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const heldExecLookups: Array<() => void> = [];
   const heldCreates: Array<() => void> = [];
   const heldExports: Array<() => void> = [];
+  const heldImageLists: Array<() => void> = [];
   const mirror = createFakeDockerImageMirror();
   const server = createServer((req, res) => {
     void readText(req).then((body) =>
@@ -218,6 +225,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
         volumes,
         images,
         heldExports,
+        heldImageLists,
         failedLookups,
         req,
         res,
@@ -309,6 +317,11 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     releaseExports: () => {
       for (const release of heldExports.splice(0)) release();
     },
+    holdImageLists: false,
+    heldImageLists,
+    releaseImageLists: () => {
+      for (const release of heldImageLists.splice(0)) release();
+    },
     addVolume: (name, options) => {
       volumes.set(name, { Name: name, Driver: "local", Options: options ?? null, Labels: {} });
     },
@@ -318,6 +331,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       daemon.releaseExecLookups();
       daemon.releaseCreates();
       daemon.releaseExports();
+      daemon.releaseImageLists();
       for (const socket of upgraded) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -369,6 +383,7 @@ function answer(
   volumes: Map<string, FakeVolume>,
   images: Map<string, FakeImage>,
   heldExports: Array<() => void>,
+  heldImageLists: Array<() => void>,
   failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
   res: ServerResponse,
@@ -396,14 +411,18 @@ function answer(
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));
   if (req.method === "GET" && path === "/images/json") {
-    return reply(
-      res,
-      200,
-      [...images.values()].map((image) => ({
-        Id: image.id,
-        RepoTags: [...image.repoTags],
-      })),
-    );
+    const answerImages = (): void =>
+      reply(
+        res,
+        200,
+        [...images.values()].map((image) => ({
+          Id: image.id,
+          RepoTags: [...image.repoTags],
+        })),
+      );
+    if (daemon.holdImageLists) heldImageLists.push(answerImages);
+    else answerImages();
+    return;
   }
   if (req.method === "GET" && path === "/images/get") {
     const answerExport = (): void =>

@@ -11,7 +11,7 @@ import { dockerBuilderStartScript } from "./docker-image-mirror-scripts.ts";
 
 /**
  * The Docker builder's container: its fixed security configuration (ADR 0004) and the daemon calls
- * that create, inspect, start, stop, and remove it on the agent's behalf.
+ * that create, inspect, start, restart, stop, and remove it on the agent's behalf.
  */
 
 /** What provisioning needs to know about a Docker builder container. */
@@ -135,6 +135,17 @@ export async function startDockerBuilderContainer(
   const answer = await daemon.requestJson("POST", `/containers/${id}/start`);
   if (!isOneOf(answer, [204, 304])) {
     throw daemonFailure("starting the Docker builder container", answer);
+  }
+}
+
+/** Restarts the running container, which keeps its files and build cache. */
+export async function restartDockerBuilderContainer(
+  daemon: DockerDaemonClient,
+  id: ContainerId,
+): Promise<void> {
+  const answer = await daemon.requestJson("POST", `/containers/${id}/restart`);
+  if (!isOneOf(answer, [204])) {
+    throw daemonFailure("restarting the Docker builder container", answer);
   }
 }
 
