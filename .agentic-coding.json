@@ -12,7 +12,7 @@
     {
       "assetId": "authored-skill:brainstorm",
       "harness": "all",
-      "releaseHash": "6336dcf5b91065db7fbaaf652ad37436c00cb13208caced076bca111189e70a5",
+      "releaseHash": "c33761cbc656d102fefe667177bb50a04a0d38d1d21cbf1a4fb087d167f52473",
       "scope": "project",
       "target": ".agents/skills/brainstorm"
     },
@@ -24,23 +24,30 @@
       "target": ".agents/skills/bugfix"
     },
     {
+      "assetId": "authored-skill:domain-modeling",
+      "harness": "all",
+      "releaseHash": "33eae606f9ac059418fc1e45b77e09d62b4ef2f8a7c974842bd4b907164838b4",
+      "scope": "project",
+      "target": ".agents/skills/domain-modeling"
+    },
+    {
       "assetId": "authored-skill:feature-documentation",
       "harness": "all",
-      "releaseHash": "048cf8af7d87d2b6ad4b51780b6f18bc7dc68f20d4a88e34803abc0a43552501",
+      "releaseHash": "57fb03177e52e494202a2a676966c9e1acdbb146262fc0e340b56e0efba5d241",
       "scope": "project",
       "target": ".agents/skills/feature-documentation"
     },
     {
       "assetId": "authored-skill:finish",
       "harness": "all",
-      "releaseHash": "587b3ec8b1d7981f9c6085a4a49b6aac1facb7a1ec39792c06f9c8557c99da86",
+      "releaseHash": "999a44a1d4d57dad6e90d46f16726bebe061c2e945c521d92e542ee1286e7532",
       "scope": "project",
       "target": ".agents/skills/finish"
     },
     {
       "assetId": "authored-skill:git-publish",
       "harness": "all",
-      "releaseHash": "6db61f44bb2b09ce04275aad014bd829944a651ad11ff87ed54e600ced5d00d6",
+      "releaseHash": "fa6653ce3087d31946bc01157406e15448aed4f97b071c8a4acd77dd7147ab13",
       "scope": "project",
       "target": ".agents/skills/git-publish"
     },
@@ -54,9 +61,16 @@
     {
       "assetId": "authored-skill:grill-with-docs",
       "harness": "all",
-      "releaseHash": "ab17be8d5d305034bd629d386e79dd14d6c9b55f40b11932a74efe1db50cf1ea",
+      "releaseHash": "202c740b276f06cb8fc670c5f19ea8097bf7e87c2828a5b399d2f9ebd7fbec94",
       "scope": "project",
       "target": ".agents/skills/grill-with-docs"
+    },
+    {
+      "assetId": "authored-skill:grilling",
+      "harness": "all",
+      "releaseHash": "2f41a54443d0699156824ebb56143b46190fb29611e6c6b41085a41df52dd56a",
+      "scope": "project",
+      "target": ".agents/skills/grilling"
     },
     {
       "assetId": "authored-skill:idea",
@@ -68,28 +82,28 @@
     {
       "assetId": "authored-skill:implement",
       "harness": "all",
-      "releaseHash": "c4ca9194abbf5325e71d96948d9aa0ba167b7d316d1df96d12716f78c8685681",
+      "releaseHash": "1621d7930b4220cc14fac34bbe3a299d1f34e04f4fa1d8c29ffbb3f36059fc41",
       "scope": "project",
       "target": ".agents/skills/implement"
     },
     {
       "assetId": "authored-skill:implement-task",
       "harness": "all",
-      "releaseHash": "4c3453fd70fd724e58d73b9c07c0ee6b9fda843a808d9e604851536da3e71c8a",
+      "releaseHash": "6983b587026efb0da058eff3cf70ac956c069a4c071daeee1cc3ff1cd1ab1545",
       "scope": "project",
       "target": ".agents/skills/implement-task"
     },
     {
       "assetId": "authored-skill:planner",
       "harness": "all",
-      "releaseHash": "4a102a65eab54b2162b7911c511b188020a9f4efafca0d64511239ae80cbf803",
+      "releaseHash": "87d29fc4fc8fce684f704696e73a7da35d6a4682969903f1b6c02f86f67f9ad2",
       "scope": "project",
       "target": ".agents/skills/planner"
     },
     {
       "assetId": "authored-skill:planning-structure",
       "harness": "all",
-      "releaseHash": "eaa75976ee9f750750089bbb22c68a99e7e32441760ad9f1eb4631fe2e77a405",
+      "releaseHash": "05e6b7f612603ca89519a981f9edd1390fe0a201165c8498632045c419d10071",
       "scope": "project",
       "target": ".agents/skills/planning-structure"
     },
@@ -103,14 +117,14 @@
     {
       "assetId": "authored-skill:review-plan",
       "harness": "all",
-      "releaseHash": "ab9f2fa055df4b0c563e8184a60906a71a546ec5c05038b8e8ca7bbf16106a33",
+      "releaseHash": "59950a313cd943d4a7eca1d6bb6cb9b0f2a5d4186b388721fb7eff9e5d41ffd7",
       "scope": "project",
       "target": ".agents/skills/review-plan"
     },
     {
       "assetId": "authored-skill:setup",
       "harness": "all",
-      "releaseHash": "8e3a7217e560b017cd8194ac8a3caf440eea1198cb26172ed3a201305bffa819",
+      "releaseHash": "5c4c89de1a5f38d55c87a1b3dd8f9404032f13c1e2e1e81993c70cad9a0c19d5",
       "scope": "project",
       "target": ".agents/skills/setup"
     },
@@ -141,20 +155,6 @@
       "releaseHash": "be05be3db0f2f7e8d64692f67f31e080c169a0f23922786b5142c562580aa28c",
       "scope": "project",
       "target": ".agents/skills/context7-cli"
-    },
-    {
-      "assetId": "third-party-skill:domain-modeling",
-      "harness": "all",
-      "releaseHash": "2d8afb403cc79dc694a35dfd0c8dabe5f47b04c7b104e8291cf0dbbb9fe41d2e",
-      "scope": "project",
-      "target": ".agents/skills/domain-modeling"
-    },
-    {
-      "assetId": "third-party-skill:grilling",
-      "harness": "all",
-      "releaseHash": "a3552e13c56293bc348b3091b5d2e82f45f77a1ca47ba3ab77dc03c926a5a03a",
-      "scope": "project",
-      "target": ".agents/skills/grilling"
     },
     {
       "assetId": "third-party-skill:impeccable",
@@ -236,8 +236,8 @@
   ],
   "release": {
     "channel": "stable",
-    "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
-    "ref": "v4.1.0"
+    "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+    "ref": "v5.0.0"
   },
   "retained": [
     {
