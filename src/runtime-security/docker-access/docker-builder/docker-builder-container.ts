@@ -43,8 +43,8 @@ export const DOCKER_BUILDER_SECURITY_OPTS: readonly string[] = [
 ];
 
 /**
- * `sh -c` with the start script; the script ends in
- * `rootlesskit buildkitd --oci-worker-no-process-sandbox`.
+ * `sh -c` with the start script; the script ends by exec'ing
+ * `rootlesskit buildkitd --oci-worker-no-process-sandbox` with the mirror's BuildKit configuration.
  */
 export const DOCKER_BUILDER_START_COMMAND: readonly string[] = [
   "sh",

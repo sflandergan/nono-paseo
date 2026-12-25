@@ -229,8 +229,8 @@ Run the tasks in order.
 
 | Done | Task | Objective | File |
 |---|---|---|---|
-| [ ] | 01 Look up images in the daemon | Image names have one full form, and the plugin can ask the daemon which image a name points to | [tasks/01-look-up-daemon-images.md](tasks/01-look-up-daemon-images.md) |
-| [ ] | 02 Start Docker builders with a Docker image mirror | Every Docker builder runs the mirror before BuildKit, and outdated ones are replaced | [tasks/02-start-with-docker-image-mirror.md](tasks/02-start-with-docker-image-mirror.md) |
-| [ ] | 03 Copy images into a Docker builder | The plugin can run commands in a Docker builder and store a complete image copy there | [tasks/03-copy-images-into-docker-builder.md](tasks/03-copy-images-into-docker-builder.md) |
-| [ ] | 04 Serve daemon images as build bases | The mirror is ready before each build and its requests are answered from the daemon | [tasks/04-serve-images-as-build-bases.md](tasks/04-serve-images-as-build-bases.md) |
-| [ ] | 05 Prove and document build bases | Real buildx builds prove the behavior, and the docs state it with its limits | [tasks/05-prove-and-document-build-bases.md](tasks/05-prove-and-document-build-bases.md) |
+| [x] | 01 Look up images in the daemon | Image names have one full form, and the plugin can ask the daemon which image a name points to | [tasks/01-look-up-daemon-images.md](tasks/01-look-up-daemon-images.md) |
+| [x] | 02 Start Docker builders with a Docker image mirror | Every Docker builder runs the mirror before BuildKit, and outdated ones are replaced | [tasks/02-start-with-docker-image-mirror.md](tasks/02-start-with-docker-image-mirror.md) |
+| [x] | 03 Copy images into a Docker builder | The plugin can run commands in a Docker builder and store a complete image copy there | [tasks/03-copy-images-into-docker-builder.md](tasks/03-copy-images-into-docker-builder.md) |
+| [x] | 04 Serve daemon images as build bases | The mirror is ready before each build and its requests are answered from the daemon | [tasks/04-serve-images-as-build-bases.md](tasks/04-serve-images-as-build-bases.md) |
+| [x] | 05 Prove and document build bases | Real buildx builds prove the behavior, and the docs state it with its limits | [tasks/05-prove-and-document-build-bases.md](tasks/05-prove-and-document-build-bases.md) |
