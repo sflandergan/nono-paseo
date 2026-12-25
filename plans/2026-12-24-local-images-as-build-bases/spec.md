@@ -8,8 +8,11 @@ A buildx build in an agent's Docker builder can use any image in the host's Dock
 source, without a registry, like a build with Docker's default builder. This holds for every name,
 including names with a registry host such as `ghcr.io/me/app:dev` or `localhost:5000/app:dev`.
 
-Today the Docker builder resolves `FROM` only through registries, while `--load` puts results in the
-daemon's image store, which the Docker builder cannot see.
+Build results already reach the host's Docker daemon. The Docker builder does not put them there itself:
+the buildx client receives the result and loads it through the Docker daemon proxy
+(`POST /images/load`). The plugin makes this the default with `default-load=true`, so `--load` is not
+needed unless a build chooses another output. This feature adds the opposite direction: today the Docker builder resolves `FROM` only
+through registries and cannot see the daemon's image store.
 
 ## Non-goals
 
@@ -42,9 +45,10 @@ in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.
 
 - The mirror is a read-only registry inside the Docker builder. It listens only on the container's
   loopback address and uses the pinned image's own `sh` and `nc`.
-- The Docker builder's start command contains the BuildKit configuration and the mirror's scripts. It
-  writes them, starts the mirror, and then runs BuildKit as today, so the mirror returns whenever the
-  container starts.
+- The mirror's scripts are part of the plugin's code. The plugin puts their full text into the command
+  of the container it creates (`sh -c "<start script>"`), so they need no mount, file copy, or custom
+  image. Each time the container starts, the start script writes them to files in the Docker builder's
+  home directory, writes the BuildKit configuration, starts the mirror, and then runs BuildKit as today.
 - BuildKit asks a mirror only for registry hosts its configuration lists; it has no wildcard. The
   configuration lists `docker.io` and every registry host found among the daemon's image names.
 - The start command builds the configuration from a host list kept in the container. When buildx
@@ -61,7 +65,9 @@ in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.
 - The mirror channel is an exec into the Docker builder, opened by the plugin directly on the daemon.
   The mirror sends image names over it and the plugin answers `ready` or `not found`.
 - The plugin opens it when buildx inspects the Docker builder, before the inspect is answered, and
-  waits at most 5 seconds. An open channel is reused and a dropped one is opened again.
+  waits at most 5 seconds. The steps before it (listing images, adding registry hosts with a restart,
+  and removing copies) share a limit of 10 seconds, so the mirror delays an inspect by at most 15
+  seconds. In the integration suite buildx gives up on failing inspects after about 20. An open channel is reused and a dropped one is opened again.
 - It is closed when the Docker builder stops, the agent is archived, or the plugin closes.
 - It is not an exec connection of the agent, so it never delays the idle stop.
 
@@ -96,6 +102,8 @@ the Docker builder and no exec connection into it is open.
   image's registry. For a local-only image the build then fails with the same kind of error as today.
 - **Slow copy:** abandoned after 10 minutes and answered `not found`.
 - **Channel cannot be opened:** a warning is logged and the inspect is answered normally.
+- **Steps before the channel exceed 10 seconds:** a warning is logged, the remaining ones are left to the
+  next inspect, and the channel is opened.
 - **New registry host while another build runs:** a build `FROM` an image on that host fails as today
   until buildx connects with no other build running; a warning is logged.
 - **Failed copy or removal:** a warning is logged with the reason. It never fails the inspect; a build
@@ -135,7 +143,8 @@ Unit tests:
 - serving a daemon image, a rebuilt image, and a name the daemon does not have;
 - malformed and overlong requests on the channel;
 - shared, failed, and timed-out copies;
-- the channel opening, being reused, reopening, and closing; and
+- the channel opening, being reused, reopening, and closing;
+- opening the channel although an earlier step exceeds its time limit; and
 - replacing a Docker builder whose start command differs, including one found by name.
 
 Integration scenario, on the disposable daemon:

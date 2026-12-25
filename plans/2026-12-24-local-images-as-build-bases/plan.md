@@ -1,7 +1,8 @@
 # Local Images as Build Bases Implementation Plan
 
 **Goal:** A buildx build in an agent's Docker builder can be `FROM` any image in the host's Docker
-daemon, under any name and without a registry.
+daemon, under any name and without a registry. Build results already reach that daemon and still do: the
+buildx client loads them there by default (`default-load=true`), not the Docker builder itself.
 
 **Approach:** Each Docker builder starts a read-only Docker image mirror that BuildKit asks before a
 registry. The mirror asks the plugin over an exec the plugin opened. The plugin looks the name up in the
@@ -61,12 +62,31 @@ README.md (modified)
 
 ## Call flow
 
-Before a build, the plugin prepares the Docker builder and its mirror:
+The mirror's scripts are text in `docker-image-mirror-scripts.ts`. They enter the container as part of
+its command, `sh -c "<start script>"`, in the request that creates it. There is no mount, file copy, or
+custom image:
+
+```text
+Docker builder is created
+└─► createDockerBuilderContainer (modified) ─▷ [Docker daemon]
+    └─► dockerBuilderStartScript (new)
+```
+
+Each time the container starts, the start script writes the other scripts to files and starts the mirror
+and BuildKit:
+
+```text
+Docker builder container starts
+└─► start script (new) ─▷ [BuildKit]
+    └─► serve script (new)
+```
+
+Before a build, the plugin makes sure that the Docker builder and its mirror are ready:
 
 ```text
 GET /containers/{name}/json (buildx inspects the Docker builder)
 └─► provisionDockerBuilderOnInspectOrList (modified)
-    └─► AgentDockerBuilder.prepareForBuild (new)
+    └─► AgentDockerBuilder.ensureReadyForBuild (new)
         ├─► DockerBuilderProvisioner.provision (modified)
         │   ├─► inspectDockerBuilderContainer (modified) ─▷ [Docker daemon]
         │   ├─► isCurrentDockerBuilder (new)
@@ -74,7 +94,7 @@ GET /containers/{name}/json (buildx inspects the Docker builder)
         │   ├─► createDockerBuilderContainer (modified) ─▷ [Docker daemon]
         │   ├─► findDockerBuilderContainerByName ─▷ [Docker daemon]
         │   └─► startDockerBuilderContainer ─▷ [Docker daemon]
-        └─► DockerImageMirror.prepare (new)
+        └─► DockerImageMirror.ensureReady (new)
             ├─► lookUpDockerImageIds (new) ─▷ [Docker daemon]
             ├─► runInDockerBuilder (new) ─▷ [Docker builder]
             ├─► DockerBuilderIdleWatchdog.hasOpenConnection (new)
@@ -83,20 +103,28 @@ GET /containers/{name}/json (buildx inspects the Docker builder)
                 └─► openDockerBuilderExec (new) ─▷ [Docker builder]
 ```
 
-During the build, BuildKit asks the mirror for each base. The scripts run inside the Docker builder:
+During the build, BuildKit asks the mirror for each base. These scripts run inside the Docker builder.
+They never talk to the daemon; the channel script only passes the request to the plugin:
 
 ```text
 FROM app:dev (BuildKit asks the Docker image mirror)
 └─► serve script (new)
-    └─► channel script (new)
-        └─► answerDockerImageRequests (new)
-            └─► provideDockerImage (new)
-                ├─► lookUpDockerImageId (new) ─▷ [Docker daemon]
-                └─► copyDockerImage (new) ─▷ [Docker daemon]
-                    └─► store script (new)
+    └─► channel script (new) ─▷ [Docker image mirror channel]
 ```
 
-The channel closes in three cases:
+The plugin, on the host, reads the request from the channel. Only the plugin talks to the daemon:
+
+```text
+Request on the Docker image mirror channel
+└─► answerDockerImageRequests (new)
+    └─► provideDockerImage (new)
+        ├─► lookUpDockerImageId (new) ─▷ [Docker daemon]
+        └─► copyDockerImage (new) ─▷ [Docker daemon]
+            └─► openDockerBuilderExec (new) ─▷ [Docker builder]
+```
+
+The channel closes in three cases. After `closeChannel` the next build opens it again; `shutDown` is
+final:
 
 ```text
 Docker builder idle for 15 minutes
@@ -108,13 +136,13 @@ Docker builder idle for 15 minutes
 ```text
 Agent archived
 └─► DockerBuilders.forgetAgent (modified)
-    └─► DockerImageMirror.close (new)
+    └─► DockerImageMirror.shutDown (new)
 ```
 
 ```text
 Plugin closes
 └─► DockerBuilders.close (modified)
-    └─► DockerImageMirror.close (new)
+    └─► DockerImageMirror.shutDown (new)
 ```
 
 ## Decisions beyond the spec
@@ -128,11 +156,13 @@ Plugin closes
   would need another restart and the mirror's 404 already sends BuildKit to the registry.
 - **Images are exported by image ID, not by name.** By name, a tag that moves during the export could
   store the new image under the old ID.
-- **Preparation steps fail separately.** A failed image list, restart, or removal logs a warning, and the
-  channel is still opened, so images on already listed hosts keep working.
+- **The steps before a build fail separately.** A failed image list, restart, or removal logs a
+  warning, and the channel is still opened, so images on already listed hosts keep working.
 - **The mirror listens on port 39514**, a fixed port in the Docker builder's own network namespace.
 - **The serve script waits 630 seconds for an answer**, slightly longer than the plugin's limit of 10
   minutes for a copy, so the plugin's answer always comes first.
+- **Text from the Docker builder has length limits:** 512 characters for an image name and 1,024 for a
+  line. Longer names are answered `not found`; longer lines are ignored.
 
 ## Global constraints
 
@@ -142,8 +172,8 @@ Plugin closes
 - Everything the plugin runs in the Docker builder runs as its default user (uid 1000). Nothing runs as
   root, and Docker's archive API is not used.
 - The container's security options, mounts, capabilities, and network stay unchanged.
-- The plugin waits at most 5 seconds for the Docker image mirror channel. A copy is abandoned after 10
-  minutes.
+- The plugin waits at most 5 seconds for the Docker image mirror channel, and at most 10 seconds for all
+  steps between provisioning and opening it. An image copy is abandoned after 10 minutes.
 - Everything read from the Docker builder is untrusted.
 - The plugin keeps no record of images, and the format of the saved Docker objects file is unchanged.
 - Commits carry no `Co-Authored-By` line.
@@ -158,6 +188,8 @@ Plugin closes
 | Docker builder | `docker-builder-container.ts`, `docker-builder-exec.ts` (`DockerBuilderExec`), `docker-builder-provisioner.ts`, `docker-builders.ts` |
 
 - **New value objects:** `DockerImageName`, `DockerImageId`, `DockerRegistryHost`.
+- Image name and image ID are Docker's own terms, and an image copy is described in the spec, so none of
+  them needs a glossary entry.
 - **Reused:** `AgentId`, `ContainerId`, `ExecId`.
 - **Infrastructure, named after its job:** `text-lines.ts`, `docker-raw-stream.ts`,
   `docker-image-lookup.ts`, `docker-image-copy.ts`.
@@ -184,5 +216,5 @@ Run the tasks in order.
 | [ ] | 01 Look up images in the daemon | Image names have one full form, and the plugin can ask the daemon which image a name points to | [tasks/01-look-up-daemon-images.md](tasks/01-look-up-daemon-images.md) |
 | [ ] | 02 Start Docker builders with a Docker image mirror | Every Docker builder runs the mirror before BuildKit, and outdated ones are replaced | [tasks/02-start-with-docker-image-mirror.md](tasks/02-start-with-docker-image-mirror.md) |
 | [ ] | 03 Copy images into a Docker builder | The plugin can run commands in a Docker builder and store a complete image copy there | [tasks/03-copy-images-into-docker-builder.md](tasks/03-copy-images-into-docker-builder.md) |
-| [ ] | 04 Serve daemon images as build bases | The mirror is prepared before each build and its requests are answered from the daemon | [tasks/04-serve-images-as-build-bases.md](tasks/04-serve-images-as-build-bases.md) |
+| [ ] | 04 Serve daemon images as build bases | The mirror is ready before each build and its requests are answered from the daemon | [tasks/04-serve-images-as-build-bases.md](tasks/04-serve-images-as-build-bases.md) |
 | [ ] | 05 Prove and document build bases | Real buildx builds prove the behavior, and the docs state it with its limits | [tasks/05-prove-and-document-build-bases.md](tasks/05-prove-and-document-build-bases.md) |

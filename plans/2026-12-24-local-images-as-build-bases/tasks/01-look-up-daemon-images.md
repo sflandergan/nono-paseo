@@ -59,12 +59,12 @@ Docker builder inspected
 **Test scenarios:**
 
 `docker-image-name.test.ts`
-- the image name app stands for docker.io/library/app:latest
-- the image name app:dev stands for docker.io/library/app:dev
-- the image name me/app stands for docker.io/me/app:latest
-- the image name index.docker.io/me/app stands for docker.io/me/app:latest
-- the image name ghcr.io/me/app:dev stands for ghcr.io/me/app:dev
-- the image name localhost/app stands for localhost/app:latest
+- the image name app resolves to docker.io/library/app:latest
+- the image name app:dev resolves to docker.io/library/app:dev
+- the image name me/app resolves to docker.io/me/app:latest
+- the image name index.docker.io/me/app resolves to docker.io/me/app:latest
+- the image name ghcr.io/me/app:dev resolves to ghcr.io/me/app:dev
+- the image name localhost/app resolves to localhost/app:latest
 - the image name localhost:5000/app belongs to the Docker registry host localhost:5000
 - the image name evil.io"]/app:dev is refused because its host contains a quote and a bracket
 - an image name whose host contains a line break is refused

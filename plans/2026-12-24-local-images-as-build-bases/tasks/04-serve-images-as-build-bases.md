@@ -1,18 +1,18 @@
 # Task 04: Serve daemon images as build bases
 
-**Objective:** Before buildx connects, the Docker image mirror is prepared and its channel is open, and its requests are answered with images from the daemon.
+**Objective:** Before buildx connects, the Docker image mirror is ready and its channel is open, and its requests are answered with images from the daemon.
 
 **Depends on:** Task 01 (names and lookup), Task 02 (mirror commands), Task 03 (exec and copy)
 
 **Files:**
 - Create: `src/runtime-security/docker-access/docker-builder/docker-image-mirror-channel.ts` — opens the channel, reads requests, and writes answers
-- Create: `src/runtime-security/docker-access/docker-builder/docker-image-mirror.ts` — prepares one agent's mirror and provides the images it asks for
+- Create: `src/runtime-security/docker-access/docker-builder/docker-image-mirror.ts` — makes one agent's mirror ready and provides the images it asks for
 - Modify: `src/runtime-security/docker-access/docker-builder/docker-builders.ts` — owns one mirror per agent and closes it
 - Modify: `src/runtime-security/docker-access/docker-builder/docker-builder-container.ts` — restarts the container
 - Modify: `src/runtime-security/docker-access/docker-builder/docker-builder-idle-watchdog.ts` — tells whether an exec connection is open
-- Modify: `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` — prepares the mirror on the inspect
+- Modify: `src/runtime-security/docker-access/docker-daemon-proxy/provision-docker-builder-on-request.ts` — makes the mirror ready on the inspect
 - Modify: `test/runtime-security/docker-access/fake-docker-daemon.ts` — restarts containers
-- Modify: `test/runtime-security/docker-access/docker-daemon-proxy/proxy-test-support.ts` — its Docker builder can prepare for a build
+- Modify: `test/runtime-security/docker-access/docker-daemon-proxy/proxy-test-support.ts` — its Docker builder has `ensureReadyForBuild`
 - Test: `test/runtime-security/docker-access/docker-builder/docker-image-mirror.test.ts`
 - Test: `test/runtime-security/docker-access/docker-builder/docker-builders.test.ts`
 - Test: `test/runtime-security/docker-access/docker-daemon-proxy/docker-builder-proxy.test.ts`
@@ -34,11 +34,15 @@ function answerDockerImageRequests(exec: DockerBuilderExec, provideImage: Docker
 
 // docker-image-mirror.ts
 interface DockerImageMirror {
-  /** Concurrent calls share one preparation. Never rejects. */
-  prepare(containerId: ContainerId): Promise<void>;
+  /**
+   * Does what is missing before a build: adds registry hosts, removes outdated image copies, and opens
+   * the channel. Concurrent calls share one run. Never rejects; a failed step is logged.
+   */
+  ensureReady(containerId: ContainerId): Promise<void>;
+  /** Closes the channel for now, because the container stops or restarts. `ensureReady` opens it again. */
   closeChannel(): void;
-  /** Later preparations do nothing. */
-  close(): void;
+  /** Closes the channel for good, because the agent is archived or the plugin closes. `ensureReady` then does nothing. */
+  shutDown(): void;
 }
 interface DockerImageMirrorDependencies {
   readonly agentId: AgentId;
@@ -53,24 +57,36 @@ function removeOutdatedCopies(containerId: ContainerId, ids: readonly DockerImag
 function provideDockerImage(containerId: ContainerId, name: DockerImageName): Promise<DockerImageId | null>;
 
 // existing modules
-interface AgentDockerBuilder { prepareForBuild(): Promise<void> } // added; rejects only when provisioning does
+interface AgentDockerBuilder { ensureReadyForBuild(): Promise<void> } // added; rejects only when provisioning does
 interface DockerBuilderIdleWatchdog { hasOpenConnection(agentId: AgentId): boolean } // added
 function restartDockerBuilderContainer(daemon: DockerDaemonClient, id: ContainerId): Promise<void>;
+// changed behavior, same signatures
+function provisionDockerBuilderOnInspectOrList(
+  matched: DockerRouteMatch, context: DockerProxyContext,
+): Promise<ProxyErrorReply | null>;
+interface DockerBuilders { forgetAgent(agentId: AgentId): Promise<void>; close(): void }
+/** Private to `createDockerBuilders`. */
+function stopDockerBuilder(agentId: AgentId): Promise<void>;
 
 // from Task 01
 function lookUpDockerImageId(daemon: DockerDaemonClient, name: DockerImageName): Promise<DockerImageId | null>;
 function lookUpDockerImageIds(daemon: DockerDaemonClient): Promise<ReadonlyMap<DockerImageName, DockerImageId>>;
 function dockerRegistryHostOf(name: DockerImageName): DockerRegistryHost;
 // from Task 02
-function mirrorChannelCommand(): readonly string[];
-function removeOtherCopiesCommand(ids: readonly DockerImageId[]): readonly string[];
-function listDockerRegistryHostsCommand(hosts: readonly DockerRegistryHost[]): readonly string[];
+/** Program and arguments of an exec in the Docker builder. */
+type DockerBuilderCommand = readonly string[];
+/** Runs the channel script: it prints the mirror's image requests and reads the plugin's answers from stdin. */
+function openMirrorChannel(): DockerBuilderCommand;
+/** Runs the remove-copies script: it deletes every image copy except those of these images. */
+function keepOnlyImageCopies(ids: readonly DockerImageId[]): DockerBuilderCommand;
+/** Runs the list-hosts script: it adds the hosts to the host list and prints whether BuildKit needs a restart. */
+function addDockerRegistryHosts(hosts: readonly DockerRegistryHost[]): DockerBuilderCommand;
 // from Task 03
 function openDockerBuilderExec(
-  daemon: DockerDaemonClient, containerId: ContainerId, command: readonly string[], signal: AbortSignal,
+  daemon: DockerDaemonClient, containerId: ContainerId, command: DockerBuilderCommand, signal: AbortSignal,
 ): Promise<DockerBuilderExec>;
 function runInDockerBuilder(
-  daemon: DockerDaemonClient, containerId: ContainerId, command: readonly string[], signal: AbortSignal,
+  daemon: DockerDaemonClient, containerId: ContainerId, command: DockerBuilderCommand, signal: AbortSignal,
 ): Promise<string>;
 function copyDockerImage(
   daemon: DockerDaemonClient, containerId: ContainerId, id: DockerImageId, signal: AbortSignal,
@@ -82,21 +98,21 @@ function copyDockerImage(
 ```text
 GET /containers/{name}/json (buildx inspects the Docker builder)
 └─► provisionDockerBuilderOnInspectOrList(matched, context) → ProxyErrorReply | null (modified)
-    └─► AgentDockerBuilder.prepareForBuild() (new)
+    └─► AgentDockerBuilder.ensureReadyForBuild() (new)
         ├─► DockerBuilderProvisioner.provision()
-        └─► DockerImageMirror.prepare(containerId) (new)
+        └─► DockerImageMirror.ensureReady(containerId) (new)
             ├─► lookUpDockerImageIds(daemon) → image ID by name
             ├─► listDockerRegistryHosts(containerId, names) (new)
-            │   ├─► runInDockerBuilder(daemon, containerId, list-hosts command, 5 s) → "configured" | "restart"
+            │   ├─► runInDockerBuilder(daemon, containerId, addDockerRegistryHosts(hosts), signal) → "configured" | "restart"
             │   ├─► DockerBuilderIdleWatchdog.hasOpenConnection(agentId) → boolean (new)
             │   ├─► DockerImageMirror.closeChannel() (new)
             │   └─► restartDockerBuilderContainer(daemon, containerId) (new)
             │       └─▷ [Docker daemon] POST /containers/{id}/restart
             ├─► removeOutdatedCopies(containerId, image IDs) (new)
             │   ├─► DockerBuilderIdleWatchdog.hasOpenConnection(agentId) → boolean (new)
-            │   └─► runInDockerBuilder(daemon, containerId, remove-copies command, 5 s) → "removed"
+            │   └─► runInDockerBuilder(daemon, containerId, keepOnlyImageCopies(ids), signal) → "removed"
             └─► openDockerImageMirrorChannel(daemon, containerId, provideDockerImage) → DockerImageMirrorChannel (new)
-                └─► openDockerBuilderExec(daemon, containerId, channel command, 5 s) → DockerBuilderExec
+                └─► openDockerBuilderExec(daemon, containerId, openMirrorChannel(), 5 s) → DockerBuilderExec
 ```
 
 ```text
@@ -113,13 +129,13 @@ Docker builder idle, agent archived, or plugin closes
 ├─► stopDockerBuilder(agentId) (modified)
 │   └─► DockerImageMirror.closeChannel() (new)
 ├─► DockerBuilders.forgetAgent(agentId) (modified)
-│   └─► DockerImageMirror.close() (new)
+│   └─► DockerImageMirror.shutDown() (new)
 └─► DockerBuilders.close() (modified)
-    └─► DockerImageMirror.close() (new)
+    └─► DockerImageMirror.shutDown() (new)
 ```
 
-1. `provisionDockerBuilderOnInspectOrList`: only the inspect prepares the mirror; a container list still only provisions. The inspect is answered after the preparation.
-2. `DockerImageMirror.prepare`: a failed step logs a warning naming the agent, the step, and the reason. Without the image list, hosts and copies are left as they are, and the channel is opened in every case. An open channel is reused; a closed one is opened again.
+1. `provisionDockerBuilderOnInspectOrList`: only the inspect calls `ensureReadyForBuild`; a container list still only provisions. The inspect is answered afterwards. `ensureReadyForBuild` takes the container ID from the agent's `objects.dockerBuilder()` once `provision()` has resolved.
+2. `DockerImageMirror.ensureReady`: all steps before the channel share one limit of 10 seconds. When it passes, the running step counts as failed, no further one starts, and the channel is opened with its own limit of 5 seconds. A failed step logs a warning naming the agent, the step, and the reason. Without the image list, hosts and copies are left as they are, and the channel is opened in every case. An open channel is reused; a closed one is opened again.
 3. `listDockerRegistryHosts`: passes the distinct hosts of all names except `docker.io`, and runs no command when there are none. On `restart` it restarts at once, or, while an exec connection is open, leaves the Docker builder alone and logs that a build is running; the next inspect tries again.
 4. `removeOutdatedCopies`: keeps the copies of images that have a name in the daemon. It does nothing while an exec connection is open, or when neither the container nor the image IDs changed since the last removal that succeeded.
 5. `answerDockerImageRequests`: a line that is not `<1 to 10 digits> <text>` is ignored; an invalid image name is answered `not found`. Requests are answered independently, so a slow copy never delays another answer.
@@ -142,6 +158,7 @@ Docker builder idle, agent archived, or plugin closes
 - images on docker.io alone do not restart the Docker builder
 - the restart for ghcr.io waits until no build is running
 - the copy of an image without a name in the daemon is removed once no build is running
+- a daemon that needs longer than 10 seconds to list its images still gets app:dev served through the opened channel
 - a daemon that cannot list its images leaves the Docker image mirror channel open for app:dev
 
 `docker-builders.test.ts`
@@ -157,8 +174,9 @@ Docker builder idle, agent archived, or plugin closes
 
 **Constraints:**
 - Parse every line from the Docker builder before using it; only a parsed `DockerImageName` reaches the daemon.
-- When an agent's Docker objects are replaced on reopening, close the previous mirror before creating the new one.
-- A preparation that finishes after `close` must not leave a channel open.
+- When an agent's Docker objects are replaced on reopening, call `shutDown` on the previous mirror before creating the new one.
+- An `ensureReady` that finishes after `shutDown` must not leave a channel open.
+- `DockerDaemonClient.requestJson` takes no `AbortSignal` and waits up to 15 seconds, so stop waiting for the image list and the restart when the 10 seconds pass.
 - `createDockerImageMirror` and `createDockerBuilders` may exceed 40 lines as closures over shared state, like the existing factories in this directory.
 
 **Verify:** `node --test test/runtime-security/docker-access/docker-builder/docker-image-mirror.test.ts test/runtime-security/docker-access/docker-builder/docker-builders.test.ts test/runtime-security/docker-access/docker-daemon-proxy/docker-builder-proxy.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`

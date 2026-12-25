@@ -2,7 +2,7 @@
 
 **Objective:** The plugin can run its own commands in a Docker builder and store a complete copy of a daemon image there.
 
-**Depends on:** Task 01 (`DockerImageId`), Task 02 (`storeCopyCommand`)
+**Depends on:** Task 01 (`DockerImageId`), Task 02 (`DockerBuilderCommand`, `storeImageCopy`)
 
 **Files:**
 - Create: `src/runtime-security/docker-access/text-lines.ts` — splits a byte stream into lines of limited length
@@ -35,22 +35,28 @@ interface DockerBuilderExec {
   close(): void;
 }
 function openDockerBuilderExec(
-  daemon: DockerDaemonClient, containerId: ContainerId, command: readonly string[], signal: AbortSignal,
+  daemon: DockerDaemonClient, containerId: ContainerId, command: DockerBuilderCommand, signal: AbortSignal,
 ): Promise<DockerBuilderExec>;
-/** Runs a command without input and returns the first line it prints. */
+/**
+ * Runs a command that needs no input and returns its result. The mirror's scripts print their result as
+ * one line, such as `configured`, `restart`, or `removed`.
+ */
 function runInDockerBuilder(
-  daemon: DockerDaemonClient, containerId: ContainerId, command: readonly string[], signal: AbortSignal,
+  daemon: DockerDaemonClient, containerId: ContainerId, command: DockerBuilderCommand, signal: AbortSignal,
 ): Promise<string>;
 
 // docker-image-copy.ts
 function copyDockerImage(
   daemon: DockerDaemonClient, containerId: ContainerId, id: DockerImageId, signal: AbortSignal,
 ): Promise<void>;
-/** Private. */
+/** Private. Starts the daemon's export of the image and returns the archive as a stream. */
 function exportDockerImage(daemon: DockerDaemonClient, id: DockerImageId, signal: AbortSignal): Promise<IncomingMessage>;
 
 // from Task 02
-function storeCopyCommand(id: DockerImageId): readonly string[];
+/** Program and arguments of an exec in the Docker builder. */
+type DockerBuilderCommand = readonly string[];
+/** Runs the store script: it saves the image archive from stdin as an image copy, unless that copy exists. */
+function storeImageCopy(id: DockerImageId): DockerBuilderCommand;
 ```
 
 **Flow:**
@@ -58,7 +64,7 @@ function storeCopyCommand(id: DockerImageId): readonly string[];
 ```text
 Image needed in the Docker builder
 └─► copyDockerImage(daemon, containerId, id, signal) (new)
-    ├─► openDockerBuilderExec(daemon, containerId, store command, signal) → DockerBuilderExec (new)
+    ├─► openDockerBuilderExec(daemon, containerId, storeImageCopy(id), signal) → DockerBuilderExec (new)
     │   ├─▷ [Docker daemon] POST /containers/{id}/exec (command, no user) → Id
     │   ├─▷ [Docker daemon] POST /exec/{id}/start (upgrade) → stdin and output stream
     │   ├─► readDockerRawStream(stream) → stdout and stderr pieces (new)
@@ -71,7 +77,7 @@ Image needed in the Docker builder
 
 1. `copyDockerImage`: `stored` as the first line means the copy exists, and nothing is exported. Only after `send` is the image exported and streamed into the command's stdin.
 2. `copyDockerImage`: succeeds only when the archive was sent completely and the command then prints `stored`. It closes the exec in every case.
-3. `exportDockerImage`: any status but 200 fails with that status.
+3. `exportDockerImage`: when the daemon answers the export with any status but 200, the copy fails with an error that names this status.
 4. `DockerBuilderExec.nextLine`: when the command ends early, the error is its stderr, limited to 1,024 characters, or the abort reason when `signal` fired.
 5. `LineSplitter.push`: a line over the limit is left out and the next line is returned normally; stdout lines are limited to 1,024 characters.
 6. `openDockerBuilderExec`: an abort of `signal` ends the command at any time, before or after it started.
@@ -80,7 +86,7 @@ Image needed in the Docker builder
 
 `text-lines.test.ts`
 - a line that arrives in two chunks is returned once it is complete
-- a line longer than 5 characters is left out and the line after it is returned
+- a line longer than 1,024 characters is left out and the line after it is returned
 
 `docker-raw-stream.test.ts`
 - stdout and stderr sent over one connection are told apart
