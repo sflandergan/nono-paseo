@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { agentIdFrom } from "../../../../src/runtime-security/agent-id.ts";
 import {
+  DOCKER_BUILDER_START_COMMAND,
   createDockerBuilderContainer,
   findDockerBuilderContainerByName,
   inspectDockerBuilderContainer,
@@ -36,14 +37,15 @@ async function createBuilder(client: DockerDaemonClient): Promise<ContainerId> {
   return creation.id;
 }
 
-test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit with only seccomp and apparmor unconfined widened", async (t) => {
+test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit behind its Docker image mirror with only seccomp and apparmor unconfined widened", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = await createBuilder(client);
   const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
   assert.equal(created?.path, `/containers/create?name=${BUILDER_NAME}`);
   assert.deepEqual(JSON.parse(created?.body ?? ""), {
     Image: DOCKER_BUILDER_IMAGE,
-    Cmd: ["--oci-worker-no-process-sandbox"],
+    Entrypoint: ["sh", "-c"],
+    Cmd: [DOCKER_BUILDER_START_COMMAND[2]],
     Labels: { "nono-paseo.agent": "agent-1" },
     HostConfig: { SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"] },
   });
@@ -64,7 +66,7 @@ test("finding the agent's Docker builder by name returns the container the plugi
   assert.equal(await findDockerBuilderContainerByName(client, AGENT_ID), id);
 });
 
-test("inspecting a Docker builder container reports its image, security options, and whether it runs", async (t) => {
+test("inspecting a Docker builder container reports its image, security options, start command, and whether it runs", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = parseContainerId("b".repeat(64));
   assert.ok(id !== null);
@@ -72,11 +74,14 @@ test("inspecting a Docker builder container reports its image, security options,
     image: DOCKER_BUILDER_IMAGE,
     running: false,
     securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    entrypoint: ["sh", "-c"],
+    command: ["buildkitd"],
   });
   assert.deepEqual(await inspectDockerBuilderContainer(client, id), {
     image: DOCKER_BUILDER_IMAGE,
     running: false,
     securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    startCommand: ["sh", "-c", "buildkitd"],
   });
 });
 

@@ -7,6 +7,7 @@ import { parseContainerId, type ContainerId } from "../docker-object-id.ts";
 import { OWNER_LABEL } from "../request-policy/owner-label.ts";
 import { DOCKER_BUILDER_IMAGE } from "./docker-builder-image.ts";
 import { dockerBuilderNameFor } from "./docker-builder-name.ts";
+import { dockerBuilderStartScript } from "./docker-image-mirror-scripts.ts";
 
 /**
  * The Docker builder's container: its fixed security configuration (ADR 0004) and the daemon calls
@@ -20,6 +21,8 @@ export interface DockerBuilderContainerState {
   readonly running: boolean;
   /** The container's `HostConfig.SecurityOpt` entries; empty when the daemon reports none. */
   readonly securityOpt: readonly string[];
+  /** The container's entrypoint followed by its command. */
+  readonly startCommand: readonly string[];
 }
 
 /**
@@ -39,12 +42,31 @@ export const DOCKER_BUILDER_SECURITY_OPTS: readonly string[] = [
   "apparmor=unconfined",
 ];
 
+/**
+ * `sh -c` with the start script; the script ends in
+ * `rootlesskit buildkitd --oci-worker-no-process-sandbox`.
+ */
+export const DOCKER_BUILDER_START_COMMAND: readonly string[] = [
+  "sh",
+  "-c",
+  dockerBuilderStartScript(),
+];
+
+/**
+ * Whether the container is what the plugin creates today: the pinned image, the widened security
+ * options, and the current start command. Any other Docker builder is out of date and is replaced.
+ */
+export function isCurrentDockerBuilder(state: DockerBuilderContainerState): boolean {
+  return (
+    state.image === DOCKER_BUILDER_IMAGE &&
+    isDockerBuilderSecurityOpt(state.securityOpt) &&
+    isSameList(state.startCommand, DOCKER_BUILDER_START_COMMAND)
+  );
+}
+
 /** Whether the options are exactly the Docker builder's widened security options. */
 export function isDockerBuilderSecurityOpt(options: readonly string[]): boolean {
-  return (
-    options.length === DOCKER_BUILDER_SECURITY_OPTS.length &&
-    options.every((option, index) => option === DOCKER_BUILDER_SECURITY_OPTS[index])
-  );
+  return isSameList(options, DOCKER_BUILDER_SECURITY_OPTS);
 }
 
 /**
@@ -71,7 +93,7 @@ export async function createDockerBuilderContainer(
   return { kind: "created", id };
 }
 
-/** Reads the container's image, security options, and running state; `null` when it is missing. */
+/** Reads the container's image, security options, start command, and running state; `null` when it is missing. */
 export async function inspectDockerBuilderContainer(
   daemon: DockerDaemonClient,
   id: ContainerId,
@@ -92,7 +114,7 @@ export async function inspectDockerBuilderContainer(
  * the agent's ID, the image the pinned Docker builder image, and `HostConfig.SecurityOpt` exactly
  * `["seccomp=unconfined", "apparmor=unconfined"]`. The Docker request policy fixes the owner label
  * to the agent and refuses those security options, so only the plugin can create a container that
- * matches.
+ * matches. The container may still be out of date, because an earlier plugin version created it.
  */
 export async function findDockerBuilderContainerByName(
   daemon: DockerDaemonClient,
@@ -139,17 +161,18 @@ export async function removeDockerBuilderContainer(
 }
 
 /**
- * The container create body of an agent's Docker builder: rootless BuildKit without its process
- * sandbox, `seccomp=unconfined` and `apparmor=unconfined` as the only widened options (rootless
- * BuildKit needs a user namespace, which Docker's default seccomp profile and Ubuntu's AppArmor
- * user-namespace restriction block), and nothing else added — no capabilities, host mounts,
- * devices, restart policy, or non-default network. Only the plugin sends this; the Docker request
- * policy still refuses both options from agents.
+ * The container create body of an agent's Docker builder: the Docker image mirror and then rootless
+ * BuildKit without its process sandbox, `seccomp=unconfined` and `apparmor=unconfined` as the only
+ * widened options (rootless BuildKit needs a user namespace, which Docker's default seccomp profile
+ * and Ubuntu's AppArmor user-namespace restriction block), and nothing else added — no capabilities,
+ * host mounts, devices, restart policy, or non-default network. Only the plugin sends this; the
+ * Docker request policy still refuses both options from agents.
  */
 function dockerBuilderContainerBody(agentId: AgentId): Readonly<Record<string, unknown>> {
   return {
     Image: DOCKER_BUILDER_IMAGE,
-    Cmd: ["--oci-worker-no-process-sandbox"],
+    Entrypoint: DOCKER_BUILDER_START_COMMAND.slice(0, 2),
+    Cmd: DOCKER_BUILDER_START_COMMAND.slice(2),
     Labels: { [OWNER_LABEL]: agentId },
     HostConfig: { SecurityOpt: [...DOCKER_BUILDER_SECURITY_OPTS] },
   };
@@ -163,7 +186,12 @@ function readState(json: unknown): DockerBuilderContainerState | null {
   const image = parseDockerImageReference(config["Image"]);
   const running = state["Running"];
   return image !== null && typeof running === "boolean"
-    ? { image, running, securityOpt: securityOptOf(json) }
+    ? {
+        image,
+        running,
+        securityOpt: securityOptOf(json),
+        startCommand: [...stringsOf(config["Entrypoint"]), ...stringsOf(config["Cmd"])],
+      }
     : null;
 }
 
@@ -183,10 +211,17 @@ function readBuilderId(json: unknown, agentId: AgentId): ContainerId | null {
 function securityOptOf(json: Record<string, unknown>): string[] {
   const hostConfig = json["HostConfig"];
   if (!isJsonObject(hostConfig)) return [];
-  const securityOpt = hostConfig["SecurityOpt"];
-  return Array.isArray(securityOpt)
-    ? securityOpt.filter((entry): entry is string => typeof entry === "string")
+  return stringsOf(hostConfig["SecurityOpt"]);
+}
+
+function stringsOf(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
     : [];
+}
+
+function isSameList(left: readonly string[], right: readonly string[]): boolean {
+  return left.length === right.length && left.every((entry, index) => entry === right[index]);
 }
 
 function isOneOf(answer: DockerDaemonAnswer, statuses: readonly number[]): boolean {

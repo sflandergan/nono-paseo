@@ -5,6 +5,7 @@ import {
   createAgentDockerObjects,
   type AgentDockerObjects,
 } from "../../../../src/runtime-security/docker-access/agent-docker-objects.ts";
+import { DOCKER_BUILDER_START_COMMAND } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-container.ts";
 import { createDockerBuilderProvisioner } from "../../../../src/runtime-security/docker-access/docker-builder/docker-builder-provisioner.ts";
 import {
   DOCKER_BUILDER_IMAGE,
@@ -23,6 +24,15 @@ import { daemonClientFor, temporaryDirectory } from "../docker-daemon-proxy/prox
 
 const AGENT_ID = agentIdFrom("agent-1");
 const BUILDER_NAME = dockerBuilderNameFor(AGENT_ID);
+
+/** How the daemon describes a Docker builder this plugin version created. */
+const CURRENT_BUILDER = {
+  image: DOCKER_BUILDER_IMAGE,
+  labels: { [OWNER_LABEL]: AGENT_ID },
+  securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+  entrypoint: DOCKER_BUILDER_START_COMMAND.slice(0, 2),
+  command: DOCKER_BUILDER_START_COMMAND.slice(2),
+};
 
 interface Fixture {
   readonly daemon: FakeDockerDaemon;
@@ -86,11 +96,7 @@ test("the first build of an agent pulls the pinned image, then creates, records,
 test("a stopped recorded Docker builder is started again and no second one is created", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
-  daemon.addContainer(BUILDER_NAME, id, {
-    image: DOCKER_BUILDER_IMAGE,
-    running: false,
-    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
-  });
+  daemon.addContainer(BUILDER_NAME, id, { ...CURRENT_BUILDER, running: false });
   await objects.recordDockerBuilder(id);
   await provision();
   assert.equal(creations(daemon), 0);
@@ -100,11 +106,7 @@ test("a stopped recorded Docker builder is started again and no second one is cr
 test("a recorded Docker builder that is running is left alone", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
-  daemon.addContainer(BUILDER_NAME, id, {
-    image: DOCKER_BUILDER_IMAGE,
-    running: true,
-    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
-  });
+  daemon.addContainer(BUILDER_NAME, id, { ...CURRENT_BUILDER, running: true });
   await objects.recordDockerBuilder(id);
   await provision();
   assert.equal(creations(daemon), 0);
@@ -141,6 +143,27 @@ test("a recorded Docker builder created without apparmor unconfined is replaced 
   assert.equal(objects.dockerBuilder(), builder?.id);
 });
 
+for (const recorded of [true, false]) {
+  test(`${recorded ? "a recorded" : "an unrecorded"} Docker builder that starts BuildKit without the Docker image mirror is replaced by one that starts the mirror`, async (t) => {
+    const { daemon, objects, provision } = await createFixture(t);
+    const old = containerIdOf("b");
+    daemon.addContainer(BUILDER_NAME, old, {
+      ...CURRENT_BUILDER,
+      running: true,
+      entrypoint: ["rootlesskit", "buildkitd"],
+      command: ["--oci-worker-no-process-sandbox"],
+    });
+    if (recorded) await objects.recordDockerBuilder(old);
+    await provision();
+    assert.equal(daemon.container(old), undefined);
+    const builder = daemon.container(BUILDER_NAME);
+    assert.deepEqual(builder?.command, DOCKER_BUILDER_START_COMMAND.slice(2));
+    assert.equal(builder?.running, true);
+    assert.deepEqual(objects.containers(), [builder?.id]);
+    assert.equal(objects.dockerBuilder(), builder?.id);
+  });
+}
+
 test("a recorded Docker builder the daemon no longer has is created again", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const gone = containerIdOf("b");
@@ -166,15 +189,10 @@ test("a build after a failed Docker builder creation tries again", async (t) => 
   assert.equal(daemon.container(BUILDER_NAME)?.running, true);
 });
 
-test("an unrecorded Docker builder holding its name is adopted, recorded, and started", async (t) => {
+test("an unrecorded Docker builder with the current start command is adopted, recorded, and started", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const id = containerIdOf("b");
-  daemon.addContainer(BUILDER_NAME, id, {
-    image: DOCKER_BUILDER_IMAGE,
-    running: false,
-    labels: { [OWNER_LABEL]: AGENT_ID },
-    securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
-  });
+  daemon.addContainer(BUILDER_NAME, id, { ...CURRENT_BUILDER, running: false });
   await provision();
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
   assert.equal(objects.dockerBuilder(), id);

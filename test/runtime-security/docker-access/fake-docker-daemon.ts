@@ -30,6 +30,8 @@ export interface FakeContainerView {
   readonly image: string;
   readonly running: boolean;
   readonly securityOpt: readonly string[];
+  readonly entrypoint: readonly string[];
+  readonly command: readonly string[];
 }
 
 /** A fake volume as tests observe it. */
@@ -100,7 +102,7 @@ export interface FakeDockerDaemon {
   failLookup(path: string, status: number, body: unknown): void;
   /**
    * Adds a container; it runs unless `running` is false, its image defaults to `alpine`, and its
-   * labels and security options default to empty.
+   * labels, security options, entrypoint, and command default to empty.
    */
   addContainer(
     name: string,
@@ -110,6 +112,8 @@ export interface FakeDockerDaemon {
       readonly running?: boolean;
       readonly labels?: Readonly<Record<string, string>>;
       readonly securityOpt?: readonly string[];
+      readonly entrypoint?: readonly string[];
+      readonly command?: readonly string[];
       readonly mounts?: readonly Record<string, unknown>[];
       readonly inheritedMounts?: readonly Record<string, unknown>[];
     },
@@ -156,6 +160,8 @@ interface FakeContainer {
   running: boolean;
   labels: Record<string, string>;
   securityOpt: string[];
+  entrypoint: string[];
+  command: string[];
   mounts: Record<string, unknown>[];
   inheritedMounts: Record<string, unknown>[];
 }
@@ -244,6 +250,8 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
         running: options.running ?? true,
         labels: { ...options.labels },
         securityOpt: [...(options.securityOpt ?? [])],
+        entrypoint: [...(options.entrypoint ?? [])],
+        command: [...(options.command ?? [])],
         mounts: [...(options.mounts ?? [])],
         inheritedMounts: [...(options.inheritedMounts ?? [])],
       };
@@ -386,7 +394,12 @@ function answer(
         : reply(res, 200, {
             Id: container.id,
             Name: `/${container.name}`,
-            Config: { Image: container.image, Labels: container.labels },
+            Config: {
+              Image: container.image,
+              Labels: container.labels,
+              Entrypoint: container.entrypoint,
+              Cmd: container.command,
+            },
             State: { Running: container.running, Error: daemon.stateError },
             HostConfig: {
               SecurityOpt: container.securityOpt,
@@ -486,6 +499,8 @@ function createContainer(
       running: false,
       labels: labelsFrom(request),
       securityOpt: securityOptFrom(request),
+      entrypoint: stringsFrom(request["Entrypoint"]),
+      command: stringsFrom(request["Cmd"]),
       mounts: mountsFrom(request),
     });
     if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
@@ -627,9 +642,12 @@ function labelsFrom(request: Record<string, unknown>): Record<string, string> {
 function securityOptFrom(request: Record<string, unknown>): string[] {
   const hostConfig = request["HostConfig"];
   if (typeof hostConfig !== "object" || hostConfig === null || Array.isArray(hostConfig)) return [];
-  const securityOpt = (hostConfig as Record<string, unknown>)["SecurityOpt"];
-  return Array.isArray(securityOpt)
-    ? securityOpt.filter((entry): entry is string => typeof entry === "string")
+  return stringsFrom((hostConfig as Record<string, unknown>)["SecurityOpt"]);
+}
+
+function stringsFrom(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
     : [];
 }
 
