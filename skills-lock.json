@@ -145,9 +145,9 @@
       "sourceType": "github"
     },
     "setup": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "8e3a7217e560b017cd8194ac8a3caf440eea1198cb26172ed3a201305bffa819",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "5c4c89de1a5f38d55c87a1b3dd8f9404032f13c1e2e1e81993c70cad9a0c19d5",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/setup/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
