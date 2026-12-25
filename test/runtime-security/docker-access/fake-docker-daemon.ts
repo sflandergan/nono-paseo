@@ -116,8 +116,16 @@ export interface FakeDockerDaemon {
   ): void;
   /** The container with this name or ID, or `undefined`. */
   container(reference: string): FakeContainerView | undefined;
-  /** Makes the daemon answer image lookups for `reference` with 200. */
-  addImage(reference: string): void;
+  /**
+   * Adds a named image reference pointing at `id`; a repeated `id` gives one image several names,
+   * and a missing `id` creates a new image.
+   */
+  addImage(reference: string, id?: string): void;
+  /**
+   * Removes a named image reference. An image whose last name is removed stays listed without a
+   * name, as a dangling image in the daemon does.
+   */
+  removeImage(reference: string): void;
   hasImage(reference: string): boolean;
   /** References pulled through `POST /images/create`, as `repository@digest` or `repository:tag`. */
   readonly pulls: string[];
@@ -157,13 +165,18 @@ interface FakeExec {
   readonly containerId: string;
 }
 
+interface FakeImage {
+  readonly id: string;
+  readonly repoTags: string[];
+}
+
 export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 
 export async function startFakeDockerDaemon(directory: string): Promise<FakeDockerDaemon> {
   const containers = new Map<string, FakeContainer>();
   const execs = new Map<string, FakeExec>();
   const volumes = new Map<string, FakeVolume>();
-  const images = new Set<string>();
+  const images = new Map<string, FakeImage>();
   const pulls: string[] = [];
   const failedLookups = new Map<string, { readonly status: number; readonly body: unknown }>();
   const upgraded = new Set<Duplex>();
@@ -238,10 +251,19 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       containers.set(id, container);
     },
     container: (reference) => containers.get(reference),
-    addImage: (reference) => {
-      images.add(reference);
+    addImage: (reference, id) => {
+      addNamedImage(images, reference, id);
     },
-    hasImage: (reference) => images.has(reference),
+    removeImage: (reference) => {
+      for (const image of images.values()) {
+        const index = image.repoTags.indexOf(reference);
+        if (index !== -1) {
+          image.repoTags.splice(index, 1);
+          return;
+        }
+      }
+    },
+    hasImage: (reference) => findImageByReference(images, reference) !== undefined,
     hasContainer: (id) => containers.has(id),
     addVolume: (name, options) => {
       volumes.set(name, { Name: name, Driver: "local", Options: options ?? null, Labels: {} });
@@ -293,7 +315,7 @@ function answer(
   containers: Map<string, FakeContainer>,
   execs: Map<string, FakeExec>,
   volumes: Map<string, FakeVolume>,
-  images: Set<string>,
+  images: Map<string, FakeImage>,
   failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
   res: ServerResponse,
@@ -320,11 +342,22 @@ function answer(
   if (failedLookup !== undefined) return reply(res, failedLookup.status, failedLookup.body);
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));
+  if (req.method === "GET" && path === "/images/json") {
+    return reply(
+      res,
+      200,
+      [...images.values()].map((image) => ({
+        Id: image.id,
+        RepoTags: [...image.repoTags],
+      })),
+    );
+  }
   const imageInspect = req.method === "GET" ? /^\/images\/(.+)\/json$/.exec(path) : null;
   if (imageInspect !== null) {
-    return images.has(decodeURIComponent(imageInspect[1]))
-      ? reply(res, 200, { Id: `sha256:${"a".repeat(64)}` })
-      : reply(res, 404, { message: "No such image" });
+    const image = findImageByReference(images, decodeURIComponent(imageInspect[1]));
+    return image === undefined
+      ? reply(res, 404, { message: "No such image" })
+      : reply(res, 200, { Id: image.id });
   }
   if (req.method === "POST" && path === "/images/create") {
     return pullImage(daemon, images, url, res);
@@ -464,7 +497,7 @@ function createContainer(
 
 function pullImage(
   daemon: FakeDockerDaemon,
-  images: Set<string>,
+  images: Map<string, FakeImage>,
   url: URL,
   res: ServerResponse,
 ): void {
@@ -473,8 +506,29 @@ function pullImage(
   const tag = url.searchParams.get("tag") ?? "latest";
   const reference = tag.startsWith("sha256:") ? `${fromImage}@${tag}` : `${fromImage}:${tag}`;
   daemon.pulls.push(reference);
-  images.add(reference);
+  addNamedImage(images, reference);
   reply(res, 200, '{"status":"Pull complete"}');
+}
+
+function addNamedImage(images: Map<string, FakeImage>, reference: string, id?: string): void {
+  if (findImageByReference(images, reference) !== undefined) return;
+  const imageId = id ?? `sha256:${randomBytes(32).toString("hex")}`;
+  const existing = images.get(imageId);
+  if (existing !== undefined) {
+    existing.repoTags.push(reference);
+    return;
+  }
+  images.set(imageId, { id: imageId, repoTags: [reference] });
+}
+
+function findImageByReference(
+  images: ReadonlyMap<string, FakeImage>,
+  reference: string,
+): FakeImage | undefined {
+  for (const image of images.values()) {
+    if (image.repoTags.includes(reference)) return image;
+  }
+  return undefined;
 }
 
 function startContainer(
