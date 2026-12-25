@@ -179,6 +179,6 @@ Docker builder idle, agent archived, or plugin closes
 - `DockerDaemonClient.requestJson` takes no `AbortSignal` and waits up to 15 seconds, so stop waiting for the image list and the restart when the 10 seconds pass.
 - `createDockerImageMirror` and `createDockerBuilders` may exceed 40 lines as closures over shared state, like the existing factories in this directory.
 
-**Verify:** `node --test test/runtime-security/docker-access/docker-builder/docker-image-mirror.test.ts test/runtime-security/docker-access/docker-builder/docker-builders.test.ts test/runtime-security/docker-access/docker-daemon-proxy/docker-builder-proxy.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`
+**Verify:** `node --experimental-import-text --test test/runtime-security/docker-access/docker-builder/docker-image-mirror.test.ts test/runtime-security/docker-access/docker-builder/docker-builders.test.ts test/runtime-security/docker-access/docker-daemon-proxy/docker-builder-proxy.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`
 
 **Commit:** `feat: serve daemon images as build bases (#52)`

@@ -9,6 +9,7 @@
 - Test: `test/integration/profile-application.test.ts` — runs the scenario after the BuildKit scenario
 - Modify: `README.md` — what a Dockerfile can be `FROM`
 - Modify: `docs/ARCHITECTURE.md` — the plugin's responsibility and the trust boundary of the mirror
+- Modify: `docs/TESTING.md` — the Node flag for running a single test file
 - Modify: `docs/features/docker-access.md` — the capability, its limits, and the new modules
 
 **Declarations:**
@@ -30,9 +31,10 @@ pnpm test:integration
 
 1. `scenarioDockerLocalBuildBases`: the base writes a known text to a file and the derived build prints it, so each step proves which image was used. It removes its images and archives its agent also after a failure, and then reports the last 50 log lines of the Docker builder.
 2. `README.md`: state that a Dockerfile can be `FROM` any image in the host's Docker daemon, and link to the limits in the feature map.
-3. `docs/ARCHITECTURE.md`: add serving daemon images through the Docker image mirror to the plugin's responsibilities. State that requests from the Docker builder are untrusted, that the plugin's commands there run as its non-root user, and that build steps can read any daemon image whose name they know; link ADR 0010.
+3. `docs/ARCHITECTURE.md`: add serving daemon images through the Docker image mirror to the plugin's responsibilities. State that requests from the Docker builder are untrusted, that the plugin's commands there run as its non-root user, and that build steps can read any daemon image whose name they know; link ADR 0010. Under "Source and installable artifact", state that `src/docker/` holds the shell files that run inside containers and that the build bundles them as text.
 4. `docs/features/docker-access.md`: describe the mirror, the restart for a new Docker registry host and its delay while a build runs, and copies being made on first use and removed later. List the new modules, link ADR 0010, and state that Docker 25 or newer is needed.
-5. `docs/features/docker-access.md`: list these limits: a local copy of a public image wins over the registry even with `--pull` until `docker pull` refreshes it; an image stored for one platform is used for other platforms with a BuildKit warning; `FROM` by digest works only from an existing copy; results never loaded into the daemon are not found; images of one bake or Compose build need `contexts` or `additional_contexts`.
+5. `docs/TESTING.md`: state that running a single test file whose code imports a shell file needs `node --experimental-import-text --test <file>`, which `pnpm test` sets.
+6. `docs/features/docker-access.md`: list these limits: a local copy of a public image wins over the registry even with `--pull` until `docker pull` refreshes it; an image stored for one platform is used for other platforms with a BuildKit warning; `FROM` by digest works only from an existing copy; results never loaded into the daemon are not found; images of one bake or Compose build need `contexts` or `additional_contexts`.
 
 **Test scenarios:**
 

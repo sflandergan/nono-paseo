@@ -105,6 +105,6 @@ Image needed in the Docker builder
 - Stream the archive; never hold it in memory.
 - `git show c043890:plans/2026-12-24-local-images-as-build-bases/tasks/04-copy-images-into-docker-builder.md` holds a tested version of these modules.
 
-**Verify:** `node --test test/runtime-security/docker-access/text-lines.test.ts test/runtime-security/docker-access/docker-raw-stream.test.ts test/runtime-security/docker-access/docker-builder/docker-image-copy.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`
+**Verify:** `node --experimental-import-text --test test/runtime-security/docker-access/text-lines.test.ts test/runtime-security/docker-access/docker-raw-stream.test.ts test/runtime-security/docker-access/docker-builder/docker-image-copy.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`
 
 **Commit:** `feat: copy images into a Docker builder (#52)`

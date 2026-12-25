@@ -5,7 +5,15 @@
 **Depends on:** Task 01 (`DockerImageId`, `DockerRegistryHost`)
 
 **Files:**
-- Create: `src/runtime-security/docker-access/docker-builder/docker-image-mirror-scripts.ts` — the text of the shell scripts that run inside the Docker builder, and the exec commands with which the plugin runs them there
+- Create: `src/docker/docker-image-mirror/start.sh` — runs at every container start; prepares the mirror and becomes BuildKit
+- Create: `src/docker/docker-image-mirror/serve.sh` — answers one registry request
+- Create: `src/docker/docker-image-mirror/channel.sh` — passes image requests to the plugin and answers back
+- Create: `src/docker/docker-image-mirror/store.sh` — saves an image archive as an image copy
+- Create: `src/docker/docker-image-mirror/remove-copies.sh` — deletes image copies that are no longer needed
+- Create: `src/docker/docker-image-mirror/list-hosts.sh` — adds Docker registry hosts to the host list
+- Create: `src/shell-script.d.ts` — tells TypeScript that an imported `.sh` file is a string
+- Create: `src/runtime-security/docker-access/docker-builder/docker-image-mirror-scripts.ts` — imports the shell files as text, builds the start script from them, and builds the exec commands that run them
+- Modify: `package.json` — the `test` script runs `node --experimental-import-text --test …`
 - Modify: `src/runtime-security/docker-access/docker-builder/docker-builder-container.ts` — owns the start command and the check for an outdated Docker builder
 - Modify: `src/runtime-security/docker-access/docker-builder/docker-builder-provisioner.ts` — replaces outdated Docker builders
 - Modify: `test/runtime-security/docker-access/fake-docker-daemon.ts` — containers have an entrypoint and a command
@@ -15,11 +23,15 @@
 **Declarations:**
 
 ```ts
+// shell-script.d.ts
+declare module "*.sh" { const text: string; export default text; }
+
 // docker-image-mirror-scripts.ts
-/** The shell scripts the start command writes into the Docker builder. */
+import serve from "../../../docker/docker-image-mirror/serve.sh" with { type: "text" }; // one import per script
+/** The shell files, except `start.sh`, which the start script writes into the Docker builder. */
 const SCRIPTS: Readonly<Record<"serve" | "channel" | "store" | "remove-copies" | "list-hosts", string>>;
-/** Returns the text of the shell script the container starts with. It contains all of `SCRIPTS`. */
-function dockerBuilderStartScript(buildkitCommand: string): string;
+/** The text the container starts with: it exports the variables, creates the mirror's directories, writes all of `SCRIPTS` to files, and continues with `start.sh`. */
+function dockerBuilderStartScript(): string;
 /** Program and arguments of an exec in the Docker builder. The functions below only build it; Task 03 runs it. */
 type DockerBuilderCommand = readonly string[];
 /** Runs the channel script: it prints the mirror's image requests and reads the plugin's answers from stdin. */
@@ -63,7 +75,7 @@ buildx inspects the Docker builder, or the agent lists containers
     ├─► removeDockerBuilderContainer(daemon, outdated ID)
     │   └─▷ [Docker daemon] DELETE /containers/{id}
     ├─► createDockerBuilderContainer(daemon, agentId) → created | name-conflict (modified)
-    │   ├─► dockerBuilderStartScript(BuildKit command) → start script text (new)
+    │   ├─► dockerBuilderStartScript() → start script text (new)
     │   └─▷ [Docker daemon] POST /containers/create (start command, unchanged security options) → Id
     ├─► adoptUnrecordedDockerBuilder(daemon, deps) → ContainerId | null (modified)
     │   ├─► findDockerBuilderContainerByName(daemon, agentId) → ContainerId | null
@@ -99,13 +111,15 @@ Docker builder container starts
 - an unrecorded Docker builder with the current start command is adopted, recorded, and started
 
 **Constraints:**
-- Start from the scripts in `git show c043890:plans/2026-12-24-local-images-as-build-bases/tasks/03-start-with-docker-image-mirror.md`. They were run against real BuildKit on both daemon image stores; this task needs no change to them. The TypeScript functions there have older names: `startWithDockerImageMirror` is now `dockerBuilderStartScript`, `mirrorChannelCommand` is `openMirrorChannel`, `storeCopyCommand` is `storeImageCopy`, `removeOtherCopiesCommand` is `keepOnlyImageCopies`, and `listDockerRegistryHostsCommand` is `addDockerRegistryHosts`.
+- Take the content of the shell files from the template strings in `git show c043890:plans/2026-12-24-local-images-as-build-bases/tasks/03-start-with-docker-image-mirror.md`. Those scripts were run against real BuildKit on both daemon image stores. Change only what the move to files needs: undo the TypeScript escapes (every `\\` becomes `\`, for example `\\r` becomes `\r`, `\${` becomes `${`) and replace the TypeScript substitutions with the shell variables below. The TypeScript functions there have older names: `startWithDockerImageMirror` is now `dockerBuilderStartScript`, `mirrorChannelCommand` is `openMirrorChannel`, `storeCopyCommand` is `storeImageCopy`, `removeOtherCopiesCommand` is `keepOnlyImageCopies`, and `listDockerRegistryHostsCommand` is `addDockerRegistryHosts`.
+- The shell files contain no placeholders for TypeScript to fill in. They read `MIRROR_DIRECTORY`, `RUN_DIRECTORY`, `MIRROR_HOST`, and `MIRROR_PORT` from the environment. `docker-image-mirror-scripts.ts` defines the four values once and exports them at the top of the start script and of each `DockerBuilderCommand`.
+- `start.sh` itself names the BuildKit command, `rootlesskit buildkitd --oci-worker-no-process-sandbox`.
+- `dist/` still contains only `index.server.ts` and `paseo-plugin.json`; `scripts/build.mjs` needs no change.
 - Channel protocol, one line each: the script prints `open`, then `<request number> <image name>`; the plugin answers `<request number> ready <copy name>` or `<request number> not found`.
 - Store protocol: the script prints `stored` when the copy exists. Otherwise it prints `send`, reads an image archive from stdin, and prints `stored`.
 - Host list, configuration, scripts, and image copies live under `$HOME/docker-image-mirror` and survive a restart. Pipes and the ready mark live under `/dev/shm`, which is empty at every start.
 - Hosts reach the configuration only as `DockerRegistryHost` values.
-- `docker-image-mirror-scripts.ts` may reach about 250 lines: the scripts share directories and file names.
 
-**Verify:** `node --test test/runtime-security/docker-access/docker-builder/docker-builder-container.test.ts test/runtime-security/docker-access/docker-builder/docker-builder-provisioner.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`. Also start a throwaway container of the pinned image with the start command: `/v2/` on port 39514 answers 200, an unknown manifest answers 404, and `buildctl debug workers` lists one worker. Remove the container afterwards.
+**Verify:** `node --experimental-import-text --test test/runtime-security/docker-access/docker-builder/docker-builder-container.test.ts test/runtime-security/docker-access/docker-builder/docker-builder-provisioner.test.ts` — all scenarios pass; then `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`. Then `pnpm build`: `dist/index.server.ts` contains the text of `serve.sh` and no import of a `.sh` file. Also start a throwaway container of the pinned image with the start command: `/v2/` on port 39514 answers 200, an unknown manifest answers 404, and `buildctl debug workers` lists one worker. Remove the container afterwards.
 
 **Commit:** `feat: start Docker builders with a Docker image mirror (#52)`

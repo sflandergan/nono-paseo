@@ -45,7 +45,8 @@ in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.
 
 - The mirror is a read-only registry inside the Docker builder. It listens only on the container's
   loopback address and uses the pinned image's own `sh` and `nc`.
-- The mirror's scripts are part of the plugin's code. The plugin puts their full text into the command
+- The mirror's scripts are shell files in the plugin's source, outside the TypeScript code. The build
+  bundles them as text into the plugin. The plugin puts their full text into the command
   of the container it creates (`sh -c "<start script>"`), so they need no mount, file copy, or custom
   image. Each time the container starts, the start script writes them to files in the Docker builder's
   home directory, writes the BuildKit configuration, starts the mirror, and then runs BuildKit as today.

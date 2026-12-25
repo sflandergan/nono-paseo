@@ -11,6 +11,18 @@ daemon and copies the image into the Docker builder when it has no copy yet.
 ## File tree
 
 ```text
+package.json (modified)
+
+src/
+├─ shell-script.d.ts (new)
+└─ docker/docker-image-mirror/
+   ├─ start.sh (new)
+   ├─ serve.sh (new)
+   ├─ channel.sh (new)
+   ├─ store.sh (new)
+   ├─ remove-copies.sh (new)
+   └─ list-hosts.sh (new)
+
 src/runtime-security/docker-access/
 ├─ docker-image-id.ts (new)
 ├─ docker-image-name.ts (new)
@@ -54,6 +66,7 @@ test/integration/
 
 docs/
 ├─ ARCHITECTURE.md (modified)
+├─ TESTING.md (modified)
 └─ features/
    └─ docker-access.md (modified)
 
@@ -62,8 +75,9 @@ README.md (modified)
 
 ## Call flow
 
-The mirror's scripts are text in `docker-image-mirror-scripts.ts`. They enter the container as part of
-its command, `sh -c "<start script>"`, in the request that creates it. There is no mount, file copy, or
+The mirror's scripts are shell files in `src/docker/docker-image-mirror/`.
+`docker-image-mirror-scripts.ts` imports them as text, and the build bundles that text into the plugin.
+They enter the container as part of its command, `sh -c "<start script>"`, in the request that creates it. There is no mount, file copy, or
 custom image:
 
 ```text
@@ -158,6 +172,13 @@ Plugin closes
   store the new image under the old ID.
 - **The steps before a build fail separately.** A failed image list, restart, or removal logs a
   warning, and the channel is still opened, so images on already listed hosts keep working.
+- **The scripts travel in the start command, not in a custom image or a mounted file.** A custom image
+  would have to be published for each architecture and rebuilt with every BuildKit update. A mounted
+  file must exist where the daemon runs, and ADR 0004 excludes host mounts. If the mirror needs more
+  than these six scripts or a real HTTP server, move to a custom image.
+- **The scripts are imported with `with { type: "text" }`.** esbuild and TypeScript support this in the
+  pinned versions. Node runs it only with `--experimental-import-text`, so `pnpm test` sets that flag.
+  The built plugin contains the text and needs no flag.
 - **The mirror listens on port 39514**, a fixed port in the Docker builder's own network namespace.
 - **The serve script waits 630 seconds for an answer**, slightly longer than the plugin's limit of 10
   minutes for a copy, so the plugin's answer always comes first.
