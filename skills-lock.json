@@ -1,17 +1,17 @@
 {
   "skills": {
     "brainstorm": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "6336dcf5b91065db7fbaaf652ad37436c00cb13208caced076bca111189e70a5",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "c33761cbc656d102fefe667177bb50a04a0d38d1d21cbf1a4fb087d167f52473",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/brainstorm/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "bugfix": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "d5ad1deb00ebf6525640a2a0c8689aaa7a3c2e8e359b51cf4b1ccbf42b5dac88",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/bugfix/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
@@ -25,65 +25,65 @@
       "sourceType": "github"
     },
     "domain-modeling": {
-      "commit": "272f99b22574f50e4266791c86b9302682970e23",
-      "computedHash": "2d8afb403cc79dc694a35dfd0c8dabe5f47b04c7b104e8291cf0dbbb9fe41d2e",
-      "ref": "272f99b22574f50e4266791c86b9302682970e23",
-      "skillPath": "skills/engineering/domain-modeling/SKILL.md",
-      "source": "mattpocock/skills",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "33eae606f9ac059418fc1e45b77e09d62b4ef2f8a7c974842bd4b907164838b4",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "skillPath": "skills/domain-modeling/SKILL.md",
+      "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "feature-documentation": {
-      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
-      "computedHash": "048cf8af7d87d2b6ad4b51780b6f18bc7dc68f20d4a88e34803abc0a43552501",
-      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "57fb03177e52e494202a2a676966c9e1acdbb146262fc0e340b56e0efba5d241",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/feature-documentation/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "finish": {
-      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
-      "computedHash": "587b3ec8b1d7981f9c6085a4a49b6aac1facb7a1ec39792c06f9c8557c99da86",
-      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "999a44a1d4d57dad6e90d46f16726bebe061c2e945c521d92e542ee1286e7532",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/finish/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "git-publish": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "6db61f44bb2b09ce04275aad014bd829944a651ad11ff87ed54e600ced5d00d6",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "fa6653ce3087d31946bc01157406e15448aed4f97b071c8a4acd77dd7147ab13",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/git-publish/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "github-pr-comments": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "cc5f7d625839a3423e62c087851817da18513572f90de86594d0e041e56e26b8",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/github-pr-comments/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "grill-with-docs": {
-      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
-      "computedHash": "ab17be8d5d305034bd629d386e79dd14d6c9b55f40b11932a74efe1db50cf1ea",
-      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "202c740b276f06cb8fc670c5f19ea8097bf7e87c2828a5b399d2f9ebd7fbec94",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/grill-with-docs/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "grilling": {
-      "commit": "272f99b22574f50e4266791c86b9302682970e23",
-      "computedHash": "a3552e13c56293bc348b3091b5d2e82f45f77a1ca47ba3ab77dc03c926a5a03a",
-      "ref": "272f99b22574f50e4266791c86b9302682970e23",
-      "skillPath": "skills/productivity/grilling/SKILL.md",
-      "source": "mattpocock/skills",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "2f41a54443d0699156824ebb56143b46190fb29611e6c6b41085a41df52dd56a",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "skillPath": "skills/grilling/SKILL.md",
+      "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "idea": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "06245b1d64682422c0dd42db02c4bba37d76a94c5dab620059b0e2f01387e834",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/idea/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
@@ -97,57 +97,57 @@
       "sourceType": "github"
     },
     "implement": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "c4ca9194abbf5325e71d96948d9aa0ba167b7d316d1df96d12716f78c8685681",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "1621d7930b4220cc14fac34bbe3a299d1f34e04f4fa1d8c29ffbb3f36059fc41",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/implement/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "implement-task": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "4c3453fd70fd724e58d73b9c07c0ee6b9fda843a808d9e604851536da3e71c8a",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "6983b587026efb0da058eff3cf70ac956c069a4c071daeee1cc3ff1cd1ab1545",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/implement-task/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "planner": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "4a102a65eab54b2162b7911c511b188020a9f4efafca0d64511239ae80cbf803",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "87d29fc4fc8fce684f704696e73a7da35d6a4682969903f1b6c02f86f67f9ad2",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/planner/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "planning-structure": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "eaa75976ee9f750750089bbb22c68a99e7e32441760ad9f1eb4631fe2e77a405",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "05e6b7f612603ca89519a981f9edd1390fe0a201165c8498632045c419d10071",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/planning-structure/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "review-code": {
-      "commit": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "eb0b5d51144349a8ccdf9a2ab5a980af0f1ca3a66009840a64ee5fbf088ba330",
-      "ref": "6aad3d73a47ea4aae602c857da899072ca05473a",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/review-code/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "review-plan": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "ab9f2fa055df4b0c563e8184a60906a71a546ec5c05038b8e8ca7bbf16106a33",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "59950a313cd943d4a7eca1d6bb6cb9b0f2a5d4186b388721fb7eff9e5d41ffd7",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/review-plan/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "setup": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
-      "computedHash": "8e3a7217e560b017cd8194ac8a3caf440eea1198cb26172ed3a201305bffa819",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
+      "computedHash": "5c4c89de1a5f38d55c87a1b3dd8f9404032f13c1e2e1e81993c70cad9a0c19d5",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/setup/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
@@ -161,25 +161,25 @@
       "sourceType": "github"
     },
     "ui-design": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "b6b9a11ab7149a8dcb77f1d95a7ab2334d13d83baab551148e57c2525b125f36",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/ui-design/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "ui-design-task": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "e83b352faf2f71114dd7c4db6a1fec62d31d8a74de7e6e752cf3a5a538304820",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/ui-design-task/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
     },
     "verification-before-completion": {
-      "commit": "1d36002f3893123ab235323d99840afb38c26450",
+      "commit": "b306e65baebe0496a48e580c13be0eb325213bca",
       "computedHash": "9cdf81628a782978222643f2957b594b24ee9f6838745b2a6506abd342e0708b",
-      "ref": "1d36002f3893123ab235323d99840afb38c26450",
+      "ref": "b306e65baebe0496a48e580c13be0eb325213bca",
       "skillPath": "skills/verification-before-completion/SKILL.md",
       "source": "sflandergan/agentic-coding-next",
       "sourceType": "github"
