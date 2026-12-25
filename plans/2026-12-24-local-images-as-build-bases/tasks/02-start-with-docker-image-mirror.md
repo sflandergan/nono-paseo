@@ -112,6 +112,7 @@ Docker builder container starts
 
 **Constraints:**
 - Take the content of the shell files from the template strings in `git show c043890:plans/2026-12-24-local-images-as-build-bases/tasks/03-start-with-docker-image-mirror.md`. Those scripts were run against real BuildKit on both daemon image stores. Change only what the move to files needs: undo the TypeScript escapes (every `\\` becomes `\`, for example `\\r` becomes `\r`, `\${` becomes `${`) and replace the TypeScript substitutions with the shell variables below. The TypeScript functions there have older names: `startWithDockerImageMirror` is now `dockerBuilderStartScript`, `mirrorChannelCommand` is `openMirrorChannel`, `storeCopyCommand` is `storeImageCopy`, `removeOtherCopiesCommand` is `keepOnlyImageCopies`, and `listDockerRegistryHostsCommand` is `addDockerRegistryHosts`.
+- Ship the scripts as `docs/adr/0011-ship-container-scripts-in-the-plugin-bundle.md` decides.
 - The shell files contain no placeholders for TypeScript to fill in. They read `MIRROR_DIRECTORY`, `RUN_DIRECTORY`, `MIRROR_HOST`, and `MIRROR_PORT` from the environment. `docker-image-mirror-scripts.ts` defines the four values once and exports them at the top of the start script and of each `DockerBuilderCommand`.
 - `start.sh` itself names the BuildKit command, `rootlesskit buildkitd --oci-worker-no-process-sandbox`.
 - `dist/` still contains only `index.server.ts` and `paseo-plugin.json`; `scripts/build.mjs` needs no change.

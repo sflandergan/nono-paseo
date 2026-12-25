@@ -14,3 +14,4 @@ Architecture decisions are recorded as ADRs under `docs/adr/`.
 | 0008 | Serve Docker workspace mounts through volume subpaths | Accepted | [0008-docker-workspace-mounts-through-volume-subpaths.md](0008-docker-workspace-mounts-through-volume-subpaths.md) |
 | 0009 | Apply an OpenCode Playwright profile on macOS | Accepted | [0009-opencode-playwright-profile-on-macos.md](0009-opencode-playwright-profile-on-macos.md) |
 | 0010 | Serve local build bases through a Docker image mirror in the Docker builder | Accepted | [0010-local-build-bases-through-docker-image-mirror.md](0010-local-build-bases-through-docker-image-mirror.md) |
+| 0011 | Ship the Docker builder's scripts in the plugin bundle | Accepted | [0011-ship-container-scripts-in-the-plugin-bundle.md](0011-ship-container-scripts-in-the-plugin-bundle.md) |

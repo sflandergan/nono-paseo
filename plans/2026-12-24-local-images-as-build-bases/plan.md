@@ -77,8 +77,9 @@ README.md (modified)
 
 The mirror's scripts are shell files in `src/docker/docker-image-mirror/`.
 `docker-image-mirror-scripts.ts` imports them as text, and the build bundles that text into the plugin.
-They enter the container as part of its command, `sh -c "<start script>"`, in the request that creates it. There is no mount, file copy, or
-custom image:
+They enter the container as part of its command, `sh -c "<start script>"`, in the request that creates
+it. There is no mount, file copy, or custom image;
+[ADR 0011](../../docs/adr/0011-ship-container-scripts-in-the-plugin-bundle.md) explains why:
 
 ```text
 Docker builder is created
@@ -172,13 +173,6 @@ Plugin closes
   store the new image under the old ID.
 - **The steps before a build fail separately.** A failed image list, restart, or removal logs a
   warning, and the channel is still opened, so images on already listed hosts keep working.
-- **The scripts travel in the start command, not in a custom image or a mounted file.** A custom image
-  would have to be published for each architecture and rebuilt with every BuildKit update. A mounted
-  file must exist where the daemon runs, and ADR 0004 excludes host mounts. If the mirror needs more
-  than these six scripts or a real HTTP server, move to a custom image.
-- **The scripts are imported with `with { type: "text" }`.** esbuild and TypeScript support this in the
-  pinned versions. Node runs it only with `--experimental-import-text`, so `pnpm test` sets that flag.
-  The built plugin contains the text and needs no flag.
 - **The mirror listens on port 39514**, a fixed port in the Docker builder's own network namespace.
 - **The serve script waits 630 seconds for an answer**, slightly longer than the plugin's limit of 10
   minutes for a copy, so the plugin's answer always comes first.
@@ -218,7 +212,8 @@ Plugin closes
 ## Docs used
 
 - [spec.md](spec.md) and [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.md),
-  with ADRs 0003, 0004, and 0006
+  [ADR 0011](../../docs/adr/0011-ship-container-scripts-in-the-plugin-bundle.md),
+  and ADRs 0003, 0004, and 0006
 - `docs/ARCHITECTURE.md`, `docs/CODING_GUIDELINES.md`, `docs/TESTING.md`, `docs/LOGGING.md` (empty)
 - `docs/features/docker-access.md` and the
   [Runtime Security glossary](../../docs/contexts/runtime-security/CONTEXT.md)

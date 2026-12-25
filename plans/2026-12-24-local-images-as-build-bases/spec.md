@@ -28,7 +28,8 @@ through registries and cannot see the daemon's image store.
 
 *Docker image mirror*, *Docker image mirror channel*, and *Docker registry host* are defined in the
 [Runtime Security glossary](../../docs/contexts/runtime-security/CONTEXT.md). The decision is recorded
-in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.md).
+in [ADR 0010](../../docs/adr/0010-local-build-bases-through-docker-image-mirror.md), and how the mirror's
+scripts are shipped in [ADR 0011](../../docs/adr/0011-ship-container-scripts-in-the-plugin-bundle.md).
 
 ## Architecture
 
