@@ -10,6 +10,7 @@ import { scenarioDeniedPaths } from "./scenarios/denied-paths.ts";
 import { scenarioDockerAccess } from "./scenarios/docker-access.ts";
 import { scenarioDockerBuilds } from "./scenarios/docker-builds.ts";
 import { scenarioDockerCompose } from "./scenarios/docker-compose.ts";
+import { scenarioDockerLocalBuildBases } from "./scenarios/docker-local-build-bases.ts";
 import { scenarioDockerWorkspaceMounts } from "./scenarios/docker-workspace-mounts.ts";
 import { scenarioNonoServer } from "./scenarios/nono-server.ts";
 import { scenarioOpenCodePlaywrightProfile } from "./scenarios/opencode-playwright-profile.ts";
@@ -81,6 +82,9 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   );
   await runStep(t, "a sandboxed agent builds images with BuildKit through its Docker builder", () =>
     scenarioDockerBuilds(t, environment),
+  );
+  await runStep(t, "a sandboxed agent builds images from images in the host's Docker daemon", () =>
+    scenarioDockerLocalBuildBases(t, environment),
   );
   await runStep(
     t,

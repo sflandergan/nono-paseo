@@ -18,6 +18,9 @@ the artifact into a disposable daemon, requires the exact plugin to reach `runni
 in the listing, and drives a real sandboxed OpenCode turn against that daemon. Keep plugin
 reload/status, real turns, and daemon cleanup on that disposable daemon.
 
+Running one unit test file whose code imports a shell file as text needs
+`node --experimental-import-text --test <file>`; `pnpm test` sets that flag.
+
 The integration image carries the Docker CLI with its buildx and compose plugins only in
 `/usr/local/libexec/docker/cli-plugins`, which the sandbox cannot read, so sandboxed
 `docker compose` and `docker buildx` work only through the links in each agent's Docker client
