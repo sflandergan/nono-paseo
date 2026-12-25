@@ -9,6 +9,10 @@ import {
 } from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import {
+  createFakeDockerImageMirror,
+  type FakeDockerImageMirror,
+} from "./fake-docker-image-mirror.ts";
 
 /**
  * In-process stand-in for the host Docker daemon on a unix socket, serving the Docker access tests
@@ -146,6 +150,14 @@ export interface FakeDockerDaemon {
   /** How long a container stop takes before it is marked stopped and answered; 0 by default. */
   stopDelayMs: number;
   hasContainer(id: string): boolean;
+  /** The Docker image mirror in the daemon's Docker builder. */
+  readonly mirror: FakeDockerImageMirror;
+  /** The status an image export answers with. */
+  exportStatus: number;
+  /** Makes image exports wait for `releaseExports()`. */
+  holdExports: boolean;
+  /** Answers every held image export. */
+  releaseExports(): void;
   /** Makes the daemon answer `GET /volumes/{name}` with a `local` volume with these options. */
   addVolume(name: string, options?: Readonly<Record<string, string>>): void;
   /** The volume of this name, or `undefined`. */
@@ -169,12 +181,16 @@ interface FakeContainer {
 interface FakeExec {
   readonly id: string;
   readonly containerId: string;
+  readonly command: readonly string[];
 }
 
 interface FakeImage {
   readonly id: string;
   readonly repoTags: string[];
 }
+
+const UPGRADED_HEAD =
+  "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n";
 
 export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 
@@ -191,11 +207,25 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const heldWaits: Array<() => void> = [];
   const heldExecLookups: Array<() => void> = [];
   const heldCreates: Array<() => void> = [];
+  const heldExports: Array<() => void> = [];
+  const mirror = createFakeDockerImageMirror();
   const server = createServer((req, res) => {
     void readText(req).then((body) =>
-      answer(daemon, containers, execs, volumes, images, failedLookups, req, res, body, () => {
-        closedHeldWaits += 1;
-      }),
+      answer(
+        daemon,
+        containers,
+        execs,
+        volumes,
+        images,
+        heldExports,
+        failedLookups,
+        req,
+        res,
+        body,
+        () => {
+          closedHeldWaits += 1;
+        },
+      ),
     );
   });
   const daemon: FakeDockerDaemon = {
@@ -273,6 +303,12 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
     },
     hasImage: (reference) => findImageByReference(images, reference) !== undefined,
     hasContainer: (id) => containers.has(id),
+    mirror,
+    exportStatus: 200,
+    holdExports: false,
+    releaseExports: () => {
+      for (const release of heldExports.splice(0)) release();
+    },
     addVolume: (name, options) => {
       volumes.set(name, { Name: name, Driver: "local", Options: options ?? null, Labels: {} });
     },
@@ -281,12 +317,22 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       daemon.releaseWaits();
       daemon.releaseExecLookups();
       daemon.releaseCreates();
+      daemon.releaseExports();
       for (const socket of upgraded) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const exec = execs.get((req.url ?? "").split("/").at(-2) ?? "");
+    if (exec !== undefined && mirror.handles(exec.command)) {
+      upgraded.add(socket);
+      socket.once("close", () => upgraded.delete(socket));
+      socket.on("error", () => socket.destroy());
+      socket.write(UPGRADED_HEAD);
+      mirror.run(exec.command, socket);
+      return;
+    }
     upgraded.add(socket);
     daemon.upgrades.push({
       method: req.method ?? "",
@@ -307,9 +353,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       );
       return;
     }
-    socket.write(
-      "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
-    );
+    socket.write(UPGRADED_HEAD);
     socket.on("data", (chunk: Buffer) => socket.write(chunk));
   });
   server.listen(daemon.socketPath);
@@ -324,6 +368,7 @@ function answer(
   execs: Map<string, FakeExec>,
   volumes: Map<string, FakeVolume>,
   images: Map<string, FakeImage>,
+  heldExports: Array<() => void>,
   failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
   res: ServerResponse,
@@ -359,6 +404,13 @@ function answer(
         RepoTags: [...image.repoTags],
       })),
     );
+  }
+  if (req.method === "GET" && path === "/images/get") {
+    const answerExport = (): void =>
+      reply(res, daemon.exportStatus, `archive of ${url.searchParams.get("names")}`);
+    if (daemon.holdExports) heldExports.push(answerExport);
+    else answerExport();
+    return;
   }
   const imageInspect = req.method === "GET" ? /^\/images\/(.+)\/json$/.exec(path) : null;
   if (imageInspect !== null) {
@@ -413,8 +465,13 @@ function answer(
       return startContainer(daemon, container, res);
     case "POST containers/:ref/stop":
       return stopContainer(daemon, container, res);
+    case "POST containers/:ref/restart":
+      if (container === undefined) return reply(res, 404, { message: "No such container" });
+      daemon.mirror.containerStopped();
+      container.running = true;
+      return reply(res, 204, "");
     case "POST containers/:ref/exec":
-      return createExec(execs, container, res);
+      return createExec(execs, container, res, body);
     case "GET exec/:ref/json": {
       const exec = execs.get(decodeURIComponent(reference));
       if (exec === undefined) return reply(res, 404, { message: "No such exec instance" });
@@ -566,6 +623,7 @@ function stopContainer(
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   const answer = (): void => {
     container.running = false;
+    daemon.mirror.containerStopped();
     reply(res, 204, "");
   };
   if (daemon.stopDelayMs > 0) setTimeout(answer, daemon.stopDelayMs);
@@ -655,10 +713,12 @@ function createExec(
   execs: Map<string, FakeExec>,
   container: FakeContainer | undefined,
   res: ServerResponse,
+  body: string,
 ): void {
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   const id = randomBytes(32).toString("hex");
-  execs.set(id, { id, containerId: container.id });
+  const command = stringsFrom(requestBody(body)["Cmd"]);
+  execs.set(id, { id, containerId: container.id, command });
   reply(res, 201, { Id: id });
 }
 
