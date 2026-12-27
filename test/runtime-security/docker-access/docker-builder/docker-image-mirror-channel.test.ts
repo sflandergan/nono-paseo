@@ -80,7 +80,7 @@ async function waitUntilStable(read: () => number, label: string): Promise<numbe
   throw new Error(`timed out waiting for ${label} to stop growing`);
 }
 
-test("a Docker builder that never reads its answers stops being asked for more requests", async (t) => {
+test("a Docker builder that never reads its answers stops the plugin from reading more image requests", async (t) => {
   let provided = 0;
   const { daemon } = await createChannel(t, async () => {
     provided += 1;
@@ -89,13 +89,14 @@ test("a Docker builder that never reads its answers stops being asked for more r
   daemon.mirror.stopReadingAnswers();
   daemon.mirror.sendRaw(requestLines(MANY_REQUESTS));
   const handled = await waitUntilStable(() => provided, "image request");
+  // 100,000 answers exceed the socket buffers, so the provider call count stops far below them.
   assert.ok(
     handled < MANY_REQUESTS / 5,
     `expected fewer than ${MANY_REQUESTS / 5} image requests, got ${handled}`,
   );
 });
 
-test("requests held back while answers were unread are answered once the Docker builder reads again", async (t) => {
+test("image requests held back while answers are unread are all answered after the Docker builder resumes reading", async (t) => {
   let provided = 0;
   const { daemon } = await createChannel(t, async () => {
     provided += 1;
@@ -104,6 +105,12 @@ test("requests held back while answers were unread are answered once the Docker 
   daemon.mirror.stopReadingAnswers();
   const answers = Array.from({ length: MANY_REQUESTS }, () => daemon.mirror.ask(IMAGE));
   await waitUntilStable(() => provided, "image request");
+  const heldBack = provided;
+  assert.ok(heldBack > 0, "expected some image requests to be handled while answers are unread");
+  assert.ok(
+    heldBack < MANY_REQUESTS / 5,
+    `expected fewer than ${MANY_REQUESTS / 5} image requests while answers are unread, got ${heldBack}`,
+  );
   daemon.mirror.resumeReadingAnswers();
   const received = await withTimeout(Promise.all(answers), 30_000, "all image answers");
   assert.ok(
@@ -112,23 +119,38 @@ test("requests held back while answers were unread are answered once the Docker 
   );
 });
 
-test("a 65th request waits until one of 64 running requests is answered", async (t) => {
-  let started = 0;
-  const resolvers: Array<(id: DockerImageId | null) => void> = [];
+test("the plugin runs at most 64 image requests in parallel", async (t) => {
+  let active = 0;
+  let maxActive = 0;
+  const resolvers: Array<() => void> = [];
   const { daemon } = await createChannel(t, () => {
-    started += 1;
-    return new Promise((resolve) => resolvers.push(resolve));
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    return new Promise((resolve) => {
+      resolvers.push(() => {
+        active -= 1;
+        resolve(imageIdOf(COPY_NAME));
+      });
+    });
   });
-  daemon.mirror.sendRaw(requestLines(65));
-  await eventually(() => started >= 64, "64 image requests to start");
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.equal(started, 64);
-  resolvers[0]?.(imageIdOf(COPY_NAME));
-  await eventually(() => started === 65, "the 65th image request to start");
-  for (const resolve of resolvers) resolve(imageIdOf(COPY_NAME));
+  const answers = Array.from({ length: 65 }, () => daemon.mirror.ask(IMAGE));
+  await eventually(() => resolvers.length === 64, "64 image requests to start");
+  assert.equal(resolvers.length, 64);
+  assert.equal(maxActive, 64);
+  const first = resolvers[0];
+  assert.ok(first !== undefined);
+  first();
+  await eventually(() => resolvers.length === 65, "the 65th image request to start");
+  assert.equal(maxActive, 64);
+  for (const resolve of resolvers.slice(1)) resolve();
+  const received = await Promise.all(answers);
+  assert.ok(
+    received.every((answer) => answer === EXPECTED_ANSWER),
+    "expected every image request to be answered",
+  );
 });
 
-test("a channel closed while it waits for unread answers reports that it is not open", async (t) => {
+test("closing a channel while its request loop waits for unread answers marks it closed", async (t) => {
   let provided = 0;
   const { daemon, channel } = await createChannel(t, async () => {
     provided += 1;
@@ -138,5 +160,8 @@ test("a channel closed while it waits for unread answers reports that it is not 
   daemon.mirror.sendRaw(requestLines(MANY_REQUESTS));
   await waitUntilStable(() => provided, "image request");
   daemon.mirror.dropChannels();
-  await eventually(() => !channel.isOpen(), "the closed channel to report that it is not open");
+  await eventually(
+    () => !channel.isOpen() && daemon.mirror.openChannels === 0,
+    "the closed channel to report that it is not open with no channel left open",
+  );
 });
