@@ -177,7 +177,15 @@ test("the Docker image mirror channel closes when the agent is archived", async 
   await eventually(() => daemon.mirror.openChannels === 0, "the channel to close");
 });
 
-test("the Docker image mirror channel closes when the plugin closes and is not opened again", async (t) => {
+test("closing the plugin closes the open Docker image mirror channel", async (t) => {
+  const { daemon, builders } = await createFixture(t);
+  const builder = builders.forAgent(AGENT_ID, emptyObjects());
+  await builder.ensureReadyForBuild();
+  builders.close();
+  await eventually(() => daemon.mirror.openChannels === 0, "the channel to close");
+});
+
+test("a build after the plugin closes does not reopen the Docker image mirror channel", async (t) => {
   const { daemon, builders } = await createFixture(t);
   const builder = builders.forAgent(AGENT_ID, emptyObjects());
   await builder.ensureReadyForBuild();
@@ -185,9 +193,10 @@ test("the Docker image mirror channel closes when the plugin closes and is not o
   await eventually(() => daemon.mirror.openChannels === 0, "the channel to close");
   await builder.ensureReadyForBuild();
   assert.equal(daemon.mirror.channelsOpened, 1);
+  assert.equal(daemon.mirror.openChannels, 0);
 });
 
-test("an agent's exec connection postpones the restart for ghcr.io", async (t) => {
+test("a Docker builder with an open agent exec connection postpones the restart for a new Docker registry host until it closes", async (t) => {
   const { daemon, builders } = await createFixture(t, true, 5_000);
   const objects = emptyObjects();
   const builder = builders.forAgent(AGENT_ID, objects);
