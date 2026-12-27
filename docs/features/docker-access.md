@@ -27,7 +27,7 @@ and Testcontainers-style libraries) without the daemon becoming a way around non
 
 Paseo owns agent lifecycle, nono owns sandbox enforcement, and this plugin owns the Docker daemon
 proxy, the Docker request policy, and the agent's Docker objects. The agent's Docker builder and
-local images as build bases are in the [Docker builder feature map](docker-builder.md). The Linux
+local images as build bases are in the [Docker builder feature description](docker-builder.md). The Linux
 raw-socket bypass gap is documented in
 [ADR 0003](../adr/0003-docker-access-through-filtering-proxy.md).
 
