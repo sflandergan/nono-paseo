@@ -19,7 +19,11 @@ import {
   openDockerImageMirrorChannel,
   type DockerImageMirrorChannel,
 } from "./docker-image-mirror-channel.ts";
-import { addDockerRegistryHosts, keepOnlyImageCopies } from "./docker-image-mirror-scripts.ts";
+import {
+  addDockerRegistryHosts,
+  DOCKER_IMAGE_MIRROR_ADDRESS,
+  keepOnlyImageCopies,
+} from "./docker-image-mirror-scripts.ts";
 
 /**
  * The plugin's side of one agent's Docker image mirror: makes the mirror ready before a build and
@@ -222,10 +226,16 @@ export function createDockerImageMirror(deps: DockerImageMirrorDependencies): Do
   }
 }
 
-/** The Docker registry hosts of the image names, without `docker.io`, which BuildKit always lists. */
+/**
+ * The Docker registry hosts of the image names, without `docker.io`, which BuildKit always lists,
+ * or the mirror's own address, which is not a mirrored host.
+ */
 function registryHostsOf(names: readonly DockerImageName[]): readonly DockerRegistryHost[] {
   const hosts = new Set<DockerRegistryHost>();
-  for (const name of names) hosts.add(dockerRegistryHostOf(name));
+  for (const name of names) {
+    const host = dockerRegistryHostOf(name);
+    if (host !== DOCKER_IMAGE_MIRROR_ADDRESS) hosts.add(host);
+  }
   hosts.delete(DOCKER_HUB_HOST);
   return [...hosts].sort();
 }

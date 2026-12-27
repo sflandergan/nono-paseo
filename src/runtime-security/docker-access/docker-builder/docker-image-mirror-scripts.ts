@@ -37,6 +37,9 @@ const SCRIPTS: Readonly<
   "list-hosts": listHosts,
 };
 
+/** The Docker image mirror's own loopback address; it is not a mirrored Docker registry host. */
+export const DOCKER_IMAGE_MIRROR_ADDRESS: string = `${MIRROR_HOST}:${MIRROR_PORT}`;
+
 /**
  * The text the container starts with: it exports the variables, creates the mirror's directories,
  * writes all of `SCRIPTS` to files, and continues with `start.sh`.

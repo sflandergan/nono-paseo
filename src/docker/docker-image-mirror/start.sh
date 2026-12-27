@@ -5,6 +5,7 @@ touch hosts
 {
   printf '[registry."%s"]\n  http = true\n' "$MIRROR_HOST:$MIRROR_PORT"
   { echo docker.io; cat hosts; } | sort -u | while read -r host; do
+    [ "$host" = "$MIRROR_HOST:$MIRROR_PORT" ] && continue
     printf '[registry."%s"]\n  mirrors = ["%s"]\n' "$host" "$MIRROR_HOST:$MIRROR_PORT"
   done
 } > buildkitd.toml

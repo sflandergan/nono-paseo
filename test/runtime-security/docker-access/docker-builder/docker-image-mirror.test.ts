@@ -25,6 +25,7 @@ const AGENT_ID = agentIdFrom("agent-1");
 const APP = "docker.io/library/app:dev";
 const TOOL = "docker.io/library/tool:1";
 const GHCR_APP = "ghcr.io/me/app:dev";
+const MIRROR_ADDRESS_APP = "127.0.0.1:39514/library/app:dev";
 const OLD_COPY = "1".repeat(64);
 const NEW_COPY = "2".repeat(64);
 
@@ -196,6 +197,15 @@ test("images on docker.io alone do not restart the Docker builder", async (t) =>
   daemon.addImage(APP, imageId(OLD_COPY));
   await ensureReady();
   assert.equal(restarts(), 0);
+});
+
+test("an image whose Docker registry host is the mirror's own address adds no mirror host configuration or restart", async (t) => {
+  const { daemon, ensureReady, restarts } = await createFixture(t);
+  daemon.addImage(MIRROR_ADDRESS_APP, imageId(OLD_COPY));
+  await ensureReady();
+  assert.deepEqual([...daemon.mirror.configuredHosts], []);
+  assert.equal(restarts(), 0);
+  assert.equal(await daemon.mirror.ask(MIRROR_ADDRESS_APP), `ready ${OLD_COPY}`);
 });
 
 test("the restart for ghcr.io waits until no build is running", async (t) => {
