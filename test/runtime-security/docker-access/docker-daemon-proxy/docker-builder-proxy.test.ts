@@ -122,3 +122,27 @@ test("an exec stream into the Docker builder keeps it running and its close lets
     "the Docker builder to stop",
   );
 });
+
+test("inspecting the Docker builder makes a daemon image available as a build base before the inspect is answered", async (t) => {
+  const fixture = await startFixture(t);
+  const copy = "1".repeat(64);
+  fixture.daemon.addImage("docker.io/library/app:dev", `sha256:${copy}`);
+  const reply = await send(fixture, "GET", `/v1.56/containers/${fixture.builderName}/json`);
+  assert.equal(reply.status, 200, reply.text);
+  assert.equal(fixture.daemon.mirror.openChannels, 1);
+  assert.equal(await fixture.daemon.mirror.ask("docker.io/library/app:dev"), `ready ${copy}`);
+});
+
+test("listing containers opens no Docker image mirror channel", async (t) => {
+  const fixture = await startFixture(t);
+  await send(fixture, "GET", "/v1.56/containers/json?all=1");
+  assert.equal(fixture.daemon.mirror.channelsOpened, 0);
+});
+
+test("a Docker image mirror channel that cannot be opened leaves the inspect of the Docker builder successful", async (t) => {
+  const fixture = await startFixture(t);
+  fixture.daemon.mirror.refusesChannels = true;
+  const reply = await send(fixture, "GET", `/v1.56/containers/${fixture.builderName}/json`);
+  assert.equal(reply.status, 200, reply.text);
+  assert.match(fixture.warnings[0], /opening the Docker image mirror channel .* failed/);
+});

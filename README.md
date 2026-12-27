@@ -251,6 +251,10 @@ the agent first builds, lists containers, or buildx inspects it,
 stops after 15 minutes without a build, and removes when the agent is archived. It is one of the
 agent's Docker objects, so builds cannot reach another agent's builds or the daemon's own BuildKit.
 
+A Dockerfile can be `FROM` any image in the host's Docker daemon, under any name, without a
+registry. The [feature map](docs/features/docker-builder.md#local-images-as-build-bases) lists the
+limits.
+
 Containers, networks, and volumes an agent creates are its agent Docker objects: the Docker daemon
 proxy recognises containers and networks by full ID and volumes by name, they survive the agent
 closing and reopening (the proxy keeps listening until the agent is archived), they are shown in

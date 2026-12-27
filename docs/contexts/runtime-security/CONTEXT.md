@@ -106,6 +106,21 @@ in a container the plugin creates on the agent's behalf, which is one of the age
 objects.
 _Avoid_: Builder, buildx container, BuildKit container, agent builder
 
+**Docker image mirror**:
+The read-only registry inside an agent's Docker builder that serves images of the host's Docker
+daemon as build bases.
+_Avoid_: Registry, image cache, relay
+
+**Docker image mirror channel**:
+The connection over which an agent's Docker image mirror asks the plugin for an image and learns
+whether it is ready to serve. The plugin opens it; it is not an exec connection of the agent.
+_Avoid_: Mirror socket, relay connection
+
+**Docker registry host**:
+The host, with an optional port, of the registry a Docker image name belongs to, such as `ghcr.io` or
+`localhost:5000`; `docker.io` when the name has none.
+_Avoid_: Registry, registry URL
+
 **Docker CLI plugin**:
 A host binary, such as `docker-compose` or `docker-buildx`, that the Docker CLI runs as a
 subcommand.

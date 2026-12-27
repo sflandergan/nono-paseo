@@ -14,6 +14,8 @@ export interface DockerBuilderIdleWatchdog {
    * countdown.
    */
   connectionOpened(agentId: AgentId): () => void;
+  /** Whether an exec connection into the agent's Docker builder is open. */
+  hasOpenConnection(agentId: AgentId): boolean;
   /** Starts the full idle countdown, replacing a running one, unless a connection is open. */
   start(agentId: AgentId): void;
   /** Cancels the agent's countdown and drops everything known about it; used when it is archived. */
@@ -96,6 +98,7 @@ export function createDockerBuilderIdleWatchdog(
         }
       };
     },
+    hasOpenConnection: (agentId) => (activity.get(agentId)?.openConnections ?? 0) > 0,
     start(agentId) {
       const current = activityOf(agentId);
       if (current.openConnections === 0) startCountdown(agentId, current);

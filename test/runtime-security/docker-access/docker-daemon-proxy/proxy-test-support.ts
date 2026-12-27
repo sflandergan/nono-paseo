@@ -127,6 +127,7 @@ export function nonProvisioningDockerBuilderFor(agentId: AgentId): AgentDockerBu
   return {
     name: dockerBuilderNameFor(agentId),
     provision: async () => {},
+    ensureReadyForBuild: async () => {},
     watchExecConnection: () => null,
   };
 }

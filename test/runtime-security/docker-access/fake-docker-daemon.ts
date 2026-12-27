@@ -9,6 +9,10 @@ import {
 } from "node:http";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
+import {
+  createFakeDockerImageMirror,
+  type FakeDockerImageMirror,
+} from "./fake-docker-image-mirror.ts";
 
 /**
  * In-process stand-in for the host Docker daemon on a unix socket, serving the Docker access tests
@@ -30,6 +34,8 @@ export interface FakeContainerView {
   readonly image: string;
   readonly running: boolean;
   readonly securityOpt: readonly string[];
+  readonly entrypoint: readonly string[];
+  readonly command: readonly string[];
 }
 
 /** A fake volume as tests observe it. */
@@ -100,7 +106,7 @@ export interface FakeDockerDaemon {
   failLookup(path: string, status: number, body: unknown): void;
   /**
    * Adds a container; it runs unless `running` is false, its image defaults to `alpine`, and its
-   * labels and security options default to empty.
+   * labels, security options, entrypoint, and command default to empty.
    */
   addContainer(
     name: string,
@@ -110,14 +116,24 @@ export interface FakeDockerDaemon {
       readonly running?: boolean;
       readonly labels?: Readonly<Record<string, string>>;
       readonly securityOpt?: readonly string[];
+      readonly entrypoint?: readonly string[];
+      readonly command?: readonly string[];
       readonly mounts?: readonly Record<string, unknown>[];
       readonly inheritedMounts?: readonly Record<string, unknown>[];
     },
   ): void;
   /** The container with this name or ID, or `undefined`. */
   container(reference: string): FakeContainerView | undefined;
-  /** Makes the daemon answer image lookups for `reference` with 200. */
-  addImage(reference: string): void;
+  /**
+   * Adds a named image reference pointing at `id`; a repeated `id` gives one image several names,
+   * and a missing `id` creates a new image.
+   */
+  addImage(reference: string, id?: string): void;
+  /**
+   * Removes a named image reference. An image whose last name is removed stays listed without a
+   * name, as a dangling image in the daemon does.
+   */
+  removeImage(reference: string): void;
   hasImage(reference: string): boolean;
   /** References pulled through `POST /images/create`, as `repository@digest` or `repository:tag`. */
   readonly pulls: string[];
@@ -134,6 +150,20 @@ export interface FakeDockerDaemon {
   /** How long a container stop takes before it is marked stopped and answered; 0 by default. */
   stopDelayMs: number;
   hasContainer(id: string): boolean;
+  /** The Docker image mirror in the daemon's Docker builder. */
+  readonly mirror: FakeDockerImageMirror;
+  /** The status an image export answers with. */
+  exportStatus: number;
+  /** Makes image exports wait for `releaseExports()`. */
+  holdExports: boolean;
+  /** Answers every held image export. */
+  releaseExports(): void;
+  /** Makes `GET /images/json` answers wait for `releaseImageLists()`. */
+  holdImageLists: boolean;
+  /** Image list requests whose answer is withheld while `holdImageLists` is true. */
+  readonly heldImageLists: Array<() => void>;
+  /** Answers every held image list request. */
+  releaseImageLists(): void;
   /** Makes the daemon answer `GET /volumes/{name}` with a `local` volume with these options. */
   addVolume(name: string, options?: Readonly<Record<string, string>>): void;
   /** The volume of this name, or `undefined`. */
@@ -148,6 +178,8 @@ interface FakeContainer {
   running: boolean;
   labels: Record<string, string>;
   securityOpt: string[];
+  entrypoint: string[];
+  command: string[];
   mounts: Record<string, unknown>[];
   inheritedMounts: Record<string, unknown>[];
 }
@@ -155,7 +187,16 @@ interface FakeContainer {
 interface FakeExec {
   readonly id: string;
   readonly containerId: string;
+  readonly command: readonly string[];
 }
+
+interface FakeImage {
+  readonly id: string;
+  readonly repoTags: string[];
+}
+
+const UPGRADED_HEAD =
+  "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n";
 
 export const BRIDGE_NETWORK = { Id: "1".repeat(64), Name: "bridge" };
 
@@ -163,7 +204,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const containers = new Map<string, FakeContainer>();
   const execs = new Map<string, FakeExec>();
   const volumes = new Map<string, FakeVolume>();
-  const images = new Set<string>();
+  const images = new Map<string, FakeImage>();
   const pulls: string[] = [];
   const failedLookups = new Map<string, { readonly status: number; readonly body: unknown }>();
   const upgraded = new Set<Duplex>();
@@ -172,11 +213,27 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
   const heldWaits: Array<() => void> = [];
   const heldExecLookups: Array<() => void> = [];
   const heldCreates: Array<() => void> = [];
+  const heldExports: Array<() => void> = [];
+  const heldImageLists: Array<() => void> = [];
+  const mirror = createFakeDockerImageMirror();
   const server = createServer((req, res) => {
     void readText(req).then((body) =>
-      answer(daemon, containers, execs, volumes, images, failedLookups, req, res, body, () => {
-        closedHeldWaits += 1;
-      }),
+      answer(
+        daemon,
+        containers,
+        execs,
+        volumes,
+        images,
+        heldExports,
+        heldImageLists,
+        failedLookups,
+        req,
+        res,
+        body,
+        () => {
+          closedHeldWaits += 1;
+        },
+      ),
     );
   });
   const daemon: FakeDockerDaemon = {
@@ -231,6 +288,8 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
         running: options.running ?? true,
         labels: { ...options.labels },
         securityOpt: [...(options.securityOpt ?? [])],
+        entrypoint: [...(options.entrypoint ?? [])],
+        command: [...(options.command ?? [])],
         mounts: [...(options.mounts ?? [])],
         inheritedMounts: [...(options.inheritedMounts ?? [])],
       };
@@ -238,11 +297,31 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       containers.set(id, container);
     },
     container: (reference) => containers.get(reference),
-    addImage: (reference) => {
-      images.add(reference);
+    addImage: (reference, id) => {
+      addNamedImage(images, reference, id);
     },
-    hasImage: (reference) => images.has(reference),
+    removeImage: (reference) => {
+      for (const image of images.values()) {
+        const index = image.repoTags.indexOf(reference);
+        if (index !== -1) {
+          image.repoTags.splice(index, 1);
+          return;
+        }
+      }
+    },
+    hasImage: (reference) => findImageByReference(images, reference) !== undefined,
     hasContainer: (id) => containers.has(id),
+    mirror,
+    exportStatus: 200,
+    holdExports: false,
+    releaseExports: () => {
+      for (const release of heldExports.splice(0)) release();
+    },
+    holdImageLists: false,
+    heldImageLists,
+    releaseImageLists: () => {
+      for (const release of heldImageLists.splice(0)) release();
+    },
     addVolume: (name, options) => {
       volumes.set(name, { Name: name, Driver: "local", Options: options ?? null, Labels: {} });
     },
@@ -251,12 +330,23 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       daemon.releaseWaits();
       daemon.releaseExecLookups();
       daemon.releaseCreates();
+      daemon.releaseExports();
+      daemon.releaseImageLists();
       for (const socket of upgraded) socket.destroy();
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
     },
   };
   server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    const exec = execs.get((req.url ?? "").split("/").at(-2) ?? "");
+    if (exec !== undefined && mirror.handles(exec.command)) {
+      upgraded.add(socket);
+      socket.once("close", () => upgraded.delete(socket));
+      socket.on("error", () => socket.destroy());
+      socket.write(UPGRADED_HEAD);
+      mirror.run(exec.command, socket);
+      return;
+    }
     upgraded.add(socket);
     daemon.upgrades.push({
       method: req.method ?? "",
@@ -277,9 +367,7 @@ export async function startFakeDockerDaemon(directory: string): Promise<FakeDock
       );
       return;
     }
-    socket.write(
-      "HTTP/1.1 101 UPGRADED\r\nContent-Type: application/vnd.docker.raw-stream\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n",
-    );
+    socket.write(UPGRADED_HEAD);
     socket.on("data", (chunk: Buffer) => socket.write(chunk));
   });
   server.listen(daemon.socketPath);
@@ -293,7 +381,9 @@ function answer(
   containers: Map<string, FakeContainer>,
   execs: Map<string, FakeExec>,
   volumes: Map<string, FakeVolume>,
-  images: Set<string>,
+  images: Map<string, FakeImage>,
+  heldExports: Array<() => void>,
+  heldImageLists: Array<() => void>,
   failedLookups: Map<string, { readonly status: number; readonly body: unknown }>,
   req: IncomingMessage,
   res: ServerResponse,
@@ -320,11 +410,33 @@ function answer(
   if (failedLookup !== undefined) return reply(res, failedLookup.status, failedLookup.body);
   const [, first = "", reference = "", action = ""] = path.split("/");
   const container = containers.get(decodeURIComponent(reference));
+  if (req.method === "GET" && path === "/images/json") {
+    const answerImages = (): void =>
+      reply(
+        res,
+        200,
+        [...images.values()].map((image) => ({
+          Id: image.id,
+          RepoTags: [...image.repoTags],
+        })),
+      );
+    if (daemon.holdImageLists) heldImageLists.push(answerImages);
+    else answerImages();
+    return;
+  }
+  if (req.method === "GET" && path === "/images/get") {
+    const answerExport = (): void =>
+      reply(res, daemon.exportStatus, `archive of ${url.searchParams.get("names")}`);
+    if (daemon.holdExports) heldExports.push(answerExport);
+    else answerExport();
+    return;
+  }
   const imageInspect = req.method === "GET" ? /^\/images\/(.+)\/json$/.exec(path) : null;
   if (imageInspect !== null) {
-    return images.has(decodeURIComponent(imageInspect[1]))
-      ? reply(res, 200, { Id: `sha256:${"a".repeat(64)}` })
-      : reply(res, 404, { message: "No such image" });
+    const image = findImageByReference(images, decodeURIComponent(imageInspect[1]));
+    return image === undefined
+      ? reply(res, 404, { message: "No such image" })
+      : reply(res, 200, { Id: image.id });
   }
   if (req.method === "POST" && path === "/images/create") {
     return pullImage(daemon, images, url, res);
@@ -353,7 +465,12 @@ function answer(
         : reply(res, 200, {
             Id: container.id,
             Name: `/${container.name}`,
-            Config: { Image: container.image, Labels: container.labels },
+            Config: {
+              Image: container.image,
+              Labels: container.labels,
+              Entrypoint: container.entrypoint,
+              Cmd: container.command,
+            },
             State: { Running: container.running, Error: daemon.stateError },
             HostConfig: {
               SecurityOpt: container.securityOpt,
@@ -367,8 +484,13 @@ function answer(
       return startContainer(daemon, container, res);
     case "POST containers/:ref/stop":
       return stopContainer(daemon, container, res);
+    case "POST containers/:ref/restart":
+      if (container === undefined) return reply(res, 404, { message: "No such container" });
+      daemon.mirror.containerStopped();
+      container.running = true;
+      return reply(res, 204, "");
     case "POST containers/:ref/exec":
-      return createExec(execs, container, res);
+      return createExec(execs, container, res, body);
     case "GET exec/:ref/json": {
       const exec = execs.get(decodeURIComponent(reference));
       if (exec === undefined) return reply(res, 404, { message: "No such exec instance" });
@@ -453,6 +575,8 @@ function createContainer(
       running: false,
       labels: labelsFrom(request),
       securityOpt: securityOptFrom(request),
+      entrypoint: stringsFrom(request["Entrypoint"]),
+      command: stringsFrom(request["Cmd"]),
       mounts: mountsFrom(request),
     });
     if (daemon.createReply !== null) return replyCreateOverride(daemon.createReply, res);
@@ -464,7 +588,7 @@ function createContainer(
 
 function pullImage(
   daemon: FakeDockerDaemon,
-  images: Set<string>,
+  images: Map<string, FakeImage>,
   url: URL,
   res: ServerResponse,
 ): void {
@@ -473,8 +597,29 @@ function pullImage(
   const tag = url.searchParams.get("tag") ?? "latest";
   const reference = tag.startsWith("sha256:") ? `${fromImage}@${tag}` : `${fromImage}:${tag}`;
   daemon.pulls.push(reference);
-  images.add(reference);
+  addNamedImage(images, reference);
   reply(res, 200, '{"status":"Pull complete"}');
+}
+
+function addNamedImage(images: Map<string, FakeImage>, reference: string, id?: string): void {
+  if (findImageByReference(images, reference) !== undefined) return;
+  const imageId = id ?? `sha256:${randomBytes(32).toString("hex")}`;
+  const existing = images.get(imageId);
+  if (existing !== undefined) {
+    existing.repoTags.push(reference);
+    return;
+  }
+  images.set(imageId, { id: imageId, repoTags: [reference] });
+}
+
+function findImageByReference(
+  images: ReadonlyMap<string, FakeImage>,
+  reference: string,
+): FakeImage | undefined {
+  for (const image of images.values()) {
+    if (image.repoTags.includes(reference)) return image;
+  }
+  return undefined;
 }
 
 function startContainer(
@@ -497,6 +642,7 @@ function stopContainer(
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   const answer = (): void => {
     container.running = false;
+    daemon.mirror.containerStopped();
     reply(res, 204, "");
   };
   if (daemon.stopDelayMs > 0) setTimeout(answer, daemon.stopDelayMs);
@@ -573,9 +719,12 @@ function labelsFrom(request: Record<string, unknown>): Record<string, string> {
 function securityOptFrom(request: Record<string, unknown>): string[] {
   const hostConfig = request["HostConfig"];
   if (typeof hostConfig !== "object" || hostConfig === null || Array.isArray(hostConfig)) return [];
-  const securityOpt = (hostConfig as Record<string, unknown>)["SecurityOpt"];
-  return Array.isArray(securityOpt)
-    ? securityOpt.filter((entry): entry is string => typeof entry === "string")
+  return stringsFrom((hostConfig as Record<string, unknown>)["SecurityOpt"]);
+}
+
+function stringsFrom(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
     : [];
 }
 
@@ -583,10 +732,12 @@ function createExec(
   execs: Map<string, FakeExec>,
   container: FakeContainer | undefined,
   res: ServerResponse,
+  body: string,
 ): void {
   if (container === undefined) return reply(res, 404, { message: "No such container" });
   const id = randomBytes(32).toString("hex");
-  execs.set(id, { id, containerId: container.id });
+  const command = stringsFrom(requestBody(body)["Cmd"]);
+  execs.set(id, { id, containerId: container.id, command });
   reply(res, 201, { Id: id });
 }
 

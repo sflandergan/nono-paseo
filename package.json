@@ -6,7 +6,7 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "node --test test/runtime-security/*.test.ts test/runtime-security/profile-application/*.test.ts test/runtime-security/docker-access/*.test.ts test/runtime-security/docker-access/docker-builder/*.test.ts test/runtime-security/docker-access/docker-daemon-proxy/*.test.ts test/runtime-security/docker-access/request-policy/*.test.ts test/runtime-security/docker-access/docker-workspace-mounts/*.test.ts",
+    "test": "node --experimental-import-text --test test/runtime-security/*.test.ts test/runtime-security/profile-application/*.test.ts test/runtime-security/docker-access/*.test.ts test/runtime-security/docker-access/docker-builder/*.test.ts test/runtime-security/docker-access/docker-daemon-proxy/*.test.ts test/runtime-security/docker-access/request-policy/*.test.ts test/runtime-security/docker-access/docker-workspace-mounts/*.test.ts",
     "test:integration": "node --test test/integration/profile-application.test.ts",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "format:check": "prettier --check \"src/**/*.ts\" \"test/**/*.ts\""

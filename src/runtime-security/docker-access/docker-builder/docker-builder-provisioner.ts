@@ -6,11 +6,11 @@ import {
   createDockerBuilderContainer,
   findDockerBuilderContainerByName,
   inspectDockerBuilderContainer,
-  isDockerBuilderSecurityOpt,
+  isCurrentDockerBuilder,
   removeDockerBuilderContainer,
   startDockerBuilderContainer,
 } from "./docker-builder-container.ts";
-import { DOCKER_BUILDER_IMAGE, type DockerBuilderImage } from "./docker-builder-image.ts";
+import type { DockerBuilderImage } from "./docker-builder-image.ts";
 import { dockerBuilderNameFor } from "./docker-builder-name.ts";
 
 /**
@@ -72,17 +72,18 @@ async function provisionDockerBuilder(deps: DockerBuilderProvisionerDependencies
   const recorded = deps.objects.dockerBuilder();
   if (recorded !== null && (await runRecordedBuilder(daemon, recorded, deps.objects))) return;
   await deps.image.ensurePresent(daemon);
-  const creation = await createDockerBuilderContainer(daemon, deps.agentId);
   const id =
-    creation.kind === "created" ? creation.id : await adoptUnrecordedDockerBuilder(daemon, deps);
+    (await createDockerBuilder(daemon, deps)) ??
+    (await adoptUnrecordedDockerBuilder(daemon, deps)) ??
+    (await createDockerBuilder(daemon, deps));
+  if (id === null) throw nameHeldError(deps);
   await deps.objects.recordDockerBuilder(id);
   await startDockerBuilderContainer(daemon, id);
 }
 
 /**
- * Starts the recorded Docker builder when it is current (pinned image and widened security
- * options) and stopped. Returns false after it forgets a builder that is missing or stale,
- * removing the latter.
+ * Starts the recorded Docker builder when it is current and stopped. Returns false after it forgets
+ * a builder that is missing or out of date, removing the latter.
  */
 async function runRecordedBuilder(
   daemon: DockerDaemonClient,
@@ -90,7 +91,7 @@ async function runRecordedBuilder(
   objects: AgentDockerObjects,
 ): Promise<boolean> {
   const state = await inspectDockerBuilderContainer(daemon, id);
-  if (state?.image === DOCKER_BUILDER_IMAGE && isDockerBuilderSecurityOpt(state.securityOpt)) {
+  if (state !== null && isCurrentDockerBuilder(state)) {
     if (!state.running) await startDockerBuilderContainer(daemon, id);
     return true;
   }
@@ -99,19 +100,34 @@ async function runRecordedBuilder(
   return false;
 }
 
+/** Creates the container; `null` when the Docker builder name is already held. */
+async function createDockerBuilder(
+  daemon: DockerDaemonClient,
+  deps: DockerBuilderProvisionerDependencies,
+): Promise<ContainerId | null> {
+  const creation = await createDockerBuilderContainer(daemon, deps.agentId);
+  return creation.kind === "created" ? creation.id : null;
+}
+
 /**
- * Runs after a name conflict: finds the agent's Docker builder that still holds its name; throws
- * when another container holds the name.
+ * Runs after a name conflict: finds the agent's Docker builder that still holds its name. Returns
+ * `null` when the name is free again, because that builder was out of date and is now removed;
+ * throws when another container holds the name.
  */
 async function adoptUnrecordedDockerBuilder(
   daemon: DockerDaemonClient,
   deps: DockerBuilderProvisionerDependencies,
-): Promise<ContainerId> {
+): Promise<ContainerId | null> {
   const id = await findDockerBuilderContainerByName(daemon, deps.agentId);
-  if (id === null) {
-    throw new Error(
-      `the Docker builder name ${dockerBuilderNameFor(deps.agentId)} is held by a container that is not the agent's Docker builder`,
-    );
-  }
-  return id;
+  if (id === null) throw nameHeldError(deps);
+  const state = await inspectDockerBuilderContainer(daemon, id);
+  if (state !== null && isCurrentDockerBuilder(state)) return id;
+  if (state !== null) await removeDockerBuilderContainer(daemon, id);
+  return null;
+}
+
+function nameHeldError(deps: DockerBuilderProvisionerDependencies): Error {
+  return new Error(
+    `the Docker builder name ${dockerBuilderNameFor(deps.agentId)} is held by a container that is not the agent's Docker builder`,
+  );
 }
