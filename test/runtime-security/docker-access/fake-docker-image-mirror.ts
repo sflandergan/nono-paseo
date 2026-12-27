@@ -26,6 +26,10 @@ export interface FakeDockerImageMirror {
   ask(name: string): Promise<string>;
   /** Sends text over the open channel as it is. */
   sendRaw(text: string): void;
+  /** Stops reading answers from open channels until `resumeReadingAnswers()`. */
+  stopReadingAnswers(): void;
+  /** Resumes reading answers sent while reading was stopped. */
+  resumeReadingAnswers(): void;
   /** Drops every open channel. */
   dropChannels(): void;
   /** Whether this exec command runs one of the mirror's scripts. */
@@ -43,18 +47,30 @@ export function createFakeDockerImageMirror(): FakeDockerImageMirror {
   const answers = new Map<string, (answer: string) => void>();
   let requests = 0;
   let channelsOpened = 0;
+  let readingAnswers = true;
 
   function openChannel(socket: Duplex): void {
     channelsOpened += 1;
     channels.add(socket);
     socket.once("close", () => channels.delete(socket));
     socket.on("end", () => socket.end());
+    let unread = "";
     socket.on("data", (chunk: Buffer) => {
-      for (const line of chunk.toString("utf8").split("\n")) {
+      unread += chunk.toString("utf8");
+      let newline = unread.indexOf("\n");
+      while (newline !== -1) {
+        const line = unread.slice(0, newline);
+        unread = unread.slice(newline + 1);
         const [request = "", ...answer] = line.split(" ");
-        answers.get(request)?.(answer.join(" "));
+        const resolve = answers.get(request);
+        if (resolve !== undefined) {
+          answers.delete(request);
+          resolve(answer.join(" "));
+        }
+        newline = unread.indexOf("\n");
       }
     });
+    if (!readingAnswers) socket.pause();
     if (mirror.refusesChannels) socket.end();
     else if (!mirror.silent) print(socket, "open\n");
   }
@@ -101,6 +117,14 @@ export function createFakeDockerImageMirror(): FakeDockerImageMirror {
       return answer;
     },
     sendRaw,
+    stopReadingAnswers() {
+      readingAnswers = false;
+      for (const socket of channels) socket.pause();
+    },
+    resumeReadingAnswers() {
+      readingAnswers = true;
+      for (const socket of channels) socket.resume();
+    },
     dropChannels() {
       for (const socket of channels) socket.destroy();
     },

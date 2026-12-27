@@ -1,3 +1,4 @@
+import type { Writable } from "node:stream";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { DockerImageId } from "../docker-image-id.ts";
 import { parseDockerImageName, type DockerImageName } from "../docker-image-name.ts";
@@ -27,6 +28,8 @@ export interface DockerImageRequest {
 export type DockerImageProvider = (name: DockerImageName) => Promise<DockerImageId | null>;
 
 const CHANNEL_OPENING_TIMEOUT_MS = 5_000;
+/** How many image requests of one channel are handled at the same time. */
+const MAX_CONCURRENT_REQUESTS = 64;
 const IMAGE_REQUEST_PATTERN = /^(\d{1,10}) (\S+)$/;
 
 /**
@@ -89,21 +92,58 @@ async function openChannelExec(
 
 /**
  * Answers each request independently, so a slow copy never delays another answer. A malformed line
- * is ignored, and an invalid image name is answered `not found` without asking the provider.
+ * is ignored, and an invalid image name is answered `not found` without asking the provider. At most
+ * 64 requests run at once, and no line is read while the input is full, so a Docker builder that
+ * never reads its answers cannot make the plugin hold unlimited requests or answers.
  */
 async function answerDockerImageRequests(
   exec: DockerBuilderExec,
   provideImage: DockerImageProvider,
 ): Promise<void> {
+  const wait: ChannelRoomWait = { wake: null };
+  let inProgress = 0;
+  const isClosed = (): boolean => exec.input.destroyed;
   for (;;) {
+    while (!isClosed() && (inProgress >= MAX_CONCURRENT_REQUESTS || exec.input.writableNeedDrain)) {
+      await waitForChannelRoom(exec.input, wait);
+    }
+    if (isClosed()) return;
     const line = await exec.lines.next();
-    if (line.done === true) return;
+    if (line.done === true || isClosed()) return;
     const request = parseDockerImageRequest(line.value);
     if (request === null) continue;
+    inProgress += 1;
     const provided = request.name === null ? Promise.resolve(null) : provideImage(request.name);
     void provided.then((id) => {
       const answer = id === null ? "not found" : `ready ${copyNameOf(id)}`;
-      if (exec.input.writable) exec.input.write(`${request.number} ${answer}\n`);
+      if (!isClosed() && exec.input.writable) {
+        exec.input.write(`${request.number} ${answer}\n`);
+      }
+      inProgress -= 1;
+      wait.wake?.();
     });
   }
+}
+
+/** A pending wait of the request loop, which a finished answer can wake. */
+interface ChannelRoomWait {
+  wake: (() => void) | null;
+}
+
+/** Waits until the channel input drains or closes, or a request answer frees a place. */
+function waitForChannelRoom(input: Writable, wait: ChannelRoomWait): Promise<void> {
+  return new Promise((resolve) => {
+    let waiting = true;
+    const finish = (): void => {
+      if (!waiting) return;
+      waiting = false;
+      wait.wake = null;
+      input.off("drain", finish);
+      input.off("close", finish);
+      resolve();
+    };
+    wait.wake = finish;
+    input.on("drain", finish);
+    input.on("close", finish);
+  });
 }
