@@ -1,6 +1,7 @@
 import type { Duplex, Writable } from "node:stream";
 import { describeError } from "../../error-description.ts";
 import { isJsonObject } from "../../json-object.ts";
+import { untilAborted } from "../../until-aborted.ts";
 import { isCreated } from "../docker-daemon-answer.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import { daemonFailure } from "../docker-daemon-failure.ts";
@@ -154,14 +155,4 @@ async function* stdoutLines(
     if (stream === "stdout") yield* splitter.push(bytes);
     else onErrorOutput(bytes.toString("utf8"));
   }
-}
-
-/** The promise's result, or a rejection with the abort reason when the signal aborts first. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = (): void => reject(signal.reason);
-    if (signal.aborted) abort();
-    signal.addEventListener("abort", abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
 }

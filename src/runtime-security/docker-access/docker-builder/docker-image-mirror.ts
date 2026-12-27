@@ -1,6 +1,7 @@
 import type { AgentId } from "../../agent-id.ts";
 import { describeError } from "../../error-description.ts";
 import type { PluginLogger } from "../../plugin-logger.ts";
+import { untilAborted } from "../../until-aborted.ts";
 import type { DockerDaemonClient } from "../docker-daemon-client.ts";
 import type { DockerImageId } from "../docker-image-id.ts";
 import { lookUpDockerImageId, lookUpDockerImageIds } from "../docker-image-lookup.ts";
@@ -219,25 +220,6 @@ export function createDockerImageMirror(deps: DockerImageMirrorDependencies): Do
     }
     return copy;
   }
-}
-
-/** Rejects with the signal's reason when it aborts before `promise` settles. */
-function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const abort = (): void => reject(signal.reason);
-    if (signal.aborted) abort();
-    else signal.addEventListener("abort", abort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", abort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        signal.removeEventListener("abort", abort);
-        reject(error);
-      },
-    );
-  });
 }
 
 /** The Docker registry hosts of the image names, without `docker.io`, which BuildKit always lists. */
