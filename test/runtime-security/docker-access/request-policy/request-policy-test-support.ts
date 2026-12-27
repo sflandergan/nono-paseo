@@ -253,6 +253,8 @@ export interface RequestOptions {
 export interface DecideOptions extends RequestOptions {
   /** The daemon's API version used to judge the request; defaults to the test version 1.56. */
   readonly daemonApiVersion?: DockerApiVersion;
+  /** The agent's Docker objects used to judge the request; defaults to the fixture snapshot. */
+  readonly agent?: AgentDockerObjectsSnapshot;
 }
 
 /**
@@ -313,7 +315,7 @@ function decideRequest(
   if (isDeny(dockerRequest)) return dockerRequest;
   return policy.judgeDockerRequest(
     dockerRequest,
-    snapshot(),
+    request.agent ?? snapshot(),
     resolved,
     request.daemonApiVersion ?? testApiVersion("1.56"),
   );

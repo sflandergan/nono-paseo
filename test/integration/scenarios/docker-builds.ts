@@ -42,11 +42,11 @@ const FULL_CAPABILITIES = /Cap(?:Eff|Bnd):\s*(?:000001ffffffffff|0000003ffffffff
  * through its own Docker builder: `docker buildx build --load`, plain `docker build`, and
  * `docker compose build` of a Dockerfile
  * that uses `# syntax=` succeed and leave the image in the daemon; a build that asks for
- * `security.insecure` does not run privileged; a build sent to the daemon's own BuildKit is
- * refused; a Docker builder that cannot be provisioned fails the build after buildx retries the
- * failed inspect, while a direct inspect reports the plugin's message; the Docker builder stops
- * when idle and starts again for the next build; archiving the agent removes it. Runs on its own
- * agents and archives them.
+ * `security.insecure` does not run privileged; an exec as root into the Docker builder is
+ * refused; a build sent to the daemon's own BuildKit is refused; a Docker builder that cannot be
+ * provisioned fails the build after buildx retries the failed inspect, while a direct inspect
+ * reports the plugin's message; the Docker builder stops when idle and starts again for the next
+ * build; archiving the agent removes it. Runs on its own agents and archives them.
  */
 export async function scenarioDockerBuilds(
   t: TestContext,
@@ -180,10 +180,16 @@ async function assertBuildsSucceed(
   const first = await runScriptedTurn(environment, agent, uniqueName("buildx"), {
     writeBuildxDockerfile: `mkdir -p ${names.directory} && printf '%b' '# syntax=docker/dockerfile:1\\nFROM alpine:3.20\\nRUN echo built-${names.token} > /built\\n' > ${names.directory}/Dockerfile`,
     buildWithBuildx: `docker buildx build --load -t ${names.buildx} ${names.directory}`,
+    execAsRootInBuilder: `docker exec -u 0 ${names.builder} id`,
     inspectBuiltImage: `docker image inspect ${names.buildx}`,
   });
   assertSuccess(first.writeBuildxDockerfile);
   assertSuccess(first.buildWithBuildx);
+  assertDockerRefused(
+    first.execAsRootInBuilder,
+    "an exec as root in the Docker builder",
+    /nono-paseo: User must be empty when exec'ing into the Docker builder, which runs only as its default user; omit docker exec's --user\/-u flag/,
+  );
   assertSuccess(first.inspectBuiltImage);
   const second = await runScriptedTurn(environment, agent, uniqueName("plainbuild"), {
     buildPlain: `docker build -t ${names.plain} ${names.directory}`,
