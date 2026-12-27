@@ -100,12 +100,12 @@ async function answerDockerImageRequests(
   exec: DockerBuilderExec,
   provideImage: DockerImageProvider,
 ): Promise<void> {
-  const wait: ChannelRoomWait = { wake: null };
+  const wait: RequestLoopWait = { wake: null };
   let inProgress = 0;
   const isClosed = (): boolean => exec.input.destroyed;
   for (;;) {
     while (!isClosed() && (inProgress >= MAX_CONCURRENT_REQUESTS || exec.input.writableNeedDrain)) {
-      await waitForChannelRoom(exec.input, wait);
+      await waitUntilRequestLoopResumes(exec.input, wait);
     }
     if (isClosed()) return;
     const line = await exec.lines.next();
@@ -126,12 +126,12 @@ async function answerDockerImageRequests(
 }
 
 /** A pending wait of the request loop, which a finished answer can wake. */
-interface ChannelRoomWait {
+interface RequestLoopWait {
   wake: (() => void) | null;
 }
 
 /** Waits until the channel input drains or closes, or a request answer frees a place. */
-function waitForChannelRoom(input: Writable, wait: ChannelRoomWait): Promise<void> {
+function waitUntilRequestLoopResumes(input: Writable, wait: RequestLoopWait): Promise<void> {
   return new Promise((resolve) => {
     let waiting = true;
     const finish = (): void => {
