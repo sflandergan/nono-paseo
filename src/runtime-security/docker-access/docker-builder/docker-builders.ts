@@ -16,10 +16,12 @@ import {
   createDockerBuilderProvisioner,
   type DockerBuilderProvisioner,
 } from "./docker-builder-provisioner.ts";
+import { createDockerImageMirror, type DockerImageMirror } from "./docker-image-mirror.ts";
 
 /**
- * The plugin-wide Docker builders: composes the pinned image, each agent's provisioning, and the
- * idle watchdog, and gives each agent's Docker daemon proxy its view of its own Docker builder.
+ * The plugin-wide Docker builders: composes the pinned image, each agent's provisioning and Docker
+ * image mirror, and the idle watchdog, and gives each agent's Docker daemon proxy its view of its
+ * own Docker builder.
  */
 
 /** One agent's Docker builder as its Docker daemon proxy sees it. */
@@ -31,6 +33,11 @@ export interface AgentDockerBuilder {
    * agent was forgotten, or the plugin is closed. Rejects with the reason when it cannot.
    */
   provision(): Promise<void>;
+  /**
+   * Provisions the Docker builder and makes its Docker image mirror ready, so the build that
+   * connects next can use the daemon's images as bases. Rejects only when provisioning does.
+   */
+  ensureReadyForBuild(): Promise<void>;
   /**
    * Counts an exec connection into `containerId` as Docker builder activity when it is the
    * agent's recorded Docker builder; returns the function to call when the connection closes, or
@@ -55,14 +62,14 @@ export interface DockerBuilders {
    */
   startIdleWatchdog(agentId: AgentId, objects: AgentDockerObjects): Promise<void>;
   /**
-   * Forgets an archived agent: stops its idle watchdog, so no countdown runs for it again, and
-   * resolves once any provisioning in progress has finished, so the caller sees every container
-   * that provisioning recorded.
+   * Forgets an archived agent: closes its Docker image mirror channel for good, stops its idle
+   * watchdog, so no countdown runs for it again, and resolves once any provisioning in progress
+   * has finished, so the caller sees every container that provisioning recorded.
    */
   forgetAgent(agentId: AgentId): Promise<void>;
   /**
-   * Cancels every idle countdown and prevents a later provisioning from starting another; running
-   * Docker builders are left running.
+   * Closes every Docker image mirror channel for good, cancels every idle countdown, and prevents
+   * a later provisioning from starting another; running Docker builders are left running.
    */
   close(): void;
 }
@@ -81,6 +88,7 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
   const image = createDockerBuilderImage();
   const objectsByAgent = new Map<AgentId, AgentDockerObjects>();
   const provisioners = new Map<AgentId, DockerBuilderProvisioner>();
+  const mirrors = new Map<AgentId, DockerImageMirror>();
   const stopsInFlight = new Map<AgentId, Promise<void>>();
   let closed = false;
 
@@ -105,6 +113,7 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
   }
 
   async function stopDockerBuilder(agentId: AgentId): Promise<void> {
+    mirrors.get(agentId)?.closeChannel();
     const id = objectsByAgent.get(agentId)?.dockerBuilder() ?? null;
     const stopping =
       id === null
@@ -123,6 +132,11 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
     return {
       name: dockerBuilderNameFor(agentId),
       provision: () => provisionAgentDockerBuilder(agentId, objects, provisioner),
+      async ensureReadyForBuild() {
+        await provisionAgentDockerBuilder(agentId, objects, provisioner);
+        const id = objects.dockerBuilder();
+        if (id !== null) await mirrors.get(agentId)?.ensureReady(id);
+      },
       watchExecConnection: (containerId) =>
         objects.dockerBuilder() === containerId ? idleWatchdog.connectionOpened(agentId) : null,
     };
@@ -135,6 +149,12 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
     objectsByAgent.set(agentId, objects);
     const provisioner = createDockerBuilderProvisioner({ agentId, objects, daemon, image });
     provisioners.set(agentId, provisioner);
+    mirrors.get(agentId)?.shutDown();
+    const hasOpenConnection = (): boolean => idleWatchdog.hasOpenConnection(agentId);
+    mirrors.set(
+      agentId,
+      createDockerImageMirror({ agentId, daemon, hasOpenConnection, logger: deps.logger }),
+    );
     return provisioner;
   }
 
@@ -173,6 +193,8 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
   }
 
   async function forgetAgent(agentId: AgentId): Promise<void> {
+    mirrors.get(agentId)?.shutDown();
+    mirrors.delete(agentId);
     const provisioner = provisioners.get(agentId);
     objectsByAgent.delete(agentId);
     provisioners.delete(agentId);
@@ -183,6 +205,7 @@ export function createDockerBuilders(deps: DockerBuildersDependencies): DockerBu
 
   function close(): void {
     closed = true;
+    for (const mirror of mirrors.values()) mirror.shutDown();
     idleWatchdog.close();
   }
 }

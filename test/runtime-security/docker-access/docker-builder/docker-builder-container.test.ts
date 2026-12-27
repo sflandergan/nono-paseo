@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { agentIdFrom } from "../../../../src/runtime-security/agent-id.ts";
 import {
+  DOCKER_BUILDER_START_COMMAND,
   createDockerBuilderContainer,
   findDockerBuilderContainerByName,
   inspectDockerBuilderContainer,
@@ -36,18 +37,39 @@ async function createBuilder(client: DockerDaemonClient): Promise<ContainerId> {
   return creation.id;
 }
 
-test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit with only seccomp and apparmor unconfined widened", async (t) => {
+test("the Docker builder container request uses the pinned image, sh -c entrypoint, owner label, and only seccomp and apparmor unconfined", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = await createBuilder(client);
   const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
   assert.equal(created?.path, `/containers/create?name=${BUILDER_NAME}`);
   assert.deepEqual(JSON.parse(created?.body ?? ""), {
     Image: DOCKER_BUILDER_IMAGE,
-    Cmd: ["--oci-worker-no-process-sandbox"],
+    Entrypoint: ["sh", "-c"],
+    Cmd: [DOCKER_BUILDER_START_COMMAND[2]],
     Labels: { "nono-paseo.agent": "agent-1" },
     HostConfig: { SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"] },
   });
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
+});
+
+test("the Docker builder start script serves its Docker image mirror on loopback and runs rootless BuildKit using the mirror's configuration", async (t) => {
+  const { daemon, client } = await startDaemon(t);
+  await createBuilder(client);
+  const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
+  const body = JSON.parse(created?.body ?? "") as { Cmd?: readonly string[] };
+  const script = body.Cmd?.[0] ?? "";
+  assert.match(script, /^export MIRROR_HOST="127\.0\.0\.1"$/m);
+  assert.match(
+    script,
+    /nc -lk -s "\$MIRROR_HOST" -p "\$MIRROR_PORT" -e sh "\$MIRROR_DIRECTORY\/serve\.sh"/,
+  );
+  assert.ok(
+    script
+      .trimEnd()
+      .endsWith(
+        'exec rootlesskit buildkitd --oci-worker-no-process-sandbox --config "$MIRROR_DIRECTORY/buildkitd.toml"',
+      ),
+  );
 });
 
 test("creating the Docker builder container under a taken name reports a name conflict", async (t) => {
@@ -64,7 +86,7 @@ test("finding the agent's Docker builder by name returns the container the plugi
   assert.equal(await findDockerBuilderContainerByName(client, AGENT_ID), id);
 });
 
-test("inspecting a Docker builder container reports its image, security options, and whether it runs", async (t) => {
+test("inspecting a Docker builder container reports its image, security options, start command, and whether it runs", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = parseContainerId("b".repeat(64));
   assert.ok(id !== null);
@@ -72,11 +94,14 @@ test("inspecting a Docker builder container reports its image, security options,
     image: DOCKER_BUILDER_IMAGE,
     running: false,
     securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    entrypoint: ["sh", "-c"],
+    command: ["buildkitd"],
   });
   assert.deepEqual(await inspectDockerBuilderContainer(client, id), {
     image: DOCKER_BUILDER_IMAGE,
     running: false,
     securityOpt: ["seccomp=unconfined", "apparmor=unconfined"],
+    startCommand: ["sh", "-c", "buildkitd"],
   });
 });
 
