@@ -64,5 +64,5 @@ No glossary terms are added or changed.
 
 | Done | Task | Objective | Plan |
 |---|---|---|---|
-| [ ] | 01 — Carry the Docker builder ID in the agent snapshot | Request policy snapshots report the agent's recorded Docker builder ID. | [tasks/01-carry-docker-builder-id-in-agent-snapshot.md](tasks/01-carry-docker-builder-id-in-agent-snapshot.md) |
-| [ ] | 02 — Refuse an explicit User on an exec into the Docker builder | An exec-create into the agent's Docker builder with a non-empty `User` is refused with the clear message, while other containers and builds are unchanged. | [tasks/02-refuse-explicit-user-on-docker-builder-exec.md](tasks/02-refuse-explicit-user-on-docker-builder-exec.md) |
+| [x] | 01 — Carry the Docker builder ID in the agent snapshot | Request policy snapshots report the agent's recorded Docker builder ID. | [tasks/01-carry-docker-builder-id-in-agent-snapshot.md](tasks/01-carry-docker-builder-id-in-agent-snapshot.md) |
+| [x] | 02 — Refuse an explicit User on an exec into the Docker builder | An exec-create into the agent's Docker builder with a non-empty `User` is refused with the clear message, while other containers and builds are unchanged. | [tasks/02-refuse-explicit-user-on-docker-builder-exec.md](tasks/02-refuse-explicit-user-on-docker-builder-exec.md) |
