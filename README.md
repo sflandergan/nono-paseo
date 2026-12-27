@@ -252,7 +252,7 @@ stops after 15 minutes without a build, and removes when the agent is archived. 
 agent's Docker objects, so builds cannot reach another agent's builds or the daemon's own BuildKit.
 
 A Dockerfile can be `FROM` any image in the host's Docker daemon, under any name, without a
-registry. The [feature map](docs/features/docker-access.md#local-images-as-build-bases) lists the
+registry. The [feature map](docs/features/docker-builder.md#local-images-as-build-bases) lists the
 limits.
 
 Containers, networks, and volumes an agent creates are its agent Docker objects: the Docker daemon
