@@ -42,13 +42,27 @@ test("the Docker builder container is created under the agent's Docker builder n
   const id = await createBuilder(client);
   const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
   assert.equal(created?.path, `/containers/create?name=${BUILDER_NAME}`);
-  assert.deepEqual(JSON.parse(created?.body ?? ""), {
+  const body = JSON.parse(created?.body ?? "") as { Cmd?: readonly string[] };
+  assert.deepEqual(body, {
     Image: DOCKER_BUILDER_IMAGE,
     Entrypoint: ["sh", "-c"],
     Cmd: [DOCKER_BUILDER_START_COMMAND[2]],
     Labels: { "nono-paseo.agent": "agent-1" },
     HostConfig: { SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"] },
   });
+  const script = body.Cmd?.[0] ?? "";
+  assert.match(script, /^export MIRROR_HOST="127\.0\.0\.1"$/m);
+  assert.match(
+    script,
+    /nc -lk -s "\$MIRROR_HOST" -p "\$MIRROR_PORT" -e sh "\$MIRROR_DIRECTORY\/serve\.sh"/,
+  );
+  assert.ok(
+    script
+      .trimEnd()
+      .endsWith(
+        'exec rootlesskit buildkitd --oci-worker-no-process-sandbox --config "$MIRROR_DIRECTORY/buildkitd.toml"',
+      ),
+  );
   assert.equal(daemon.container(BUILDER_NAME)?.id, id);
 });
 

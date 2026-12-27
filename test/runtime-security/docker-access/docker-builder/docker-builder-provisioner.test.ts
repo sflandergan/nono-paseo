@@ -164,6 +164,27 @@ for (const recorded of [true, false]) {
   });
 }
 
+test("a recorded Docker builder with an outdated start script is replaced by one with the current script", async (t) => {
+  const { daemon, objects, provision } = await createFixture(t);
+  const old = containerIdOf("b");
+  daemon.addContainer(BUILDER_NAME, old, {
+    ...CURRENT_BUILDER,
+    running: true,
+    entrypoint: ["sh", "-c"],
+    command: ["exec rootlesskit buildkitd --oci-worker-no-process-sandbox"],
+  });
+  await objects.recordDockerBuilder(old);
+  await provision();
+  assert.equal(daemon.container(old), undefined);
+  assert.equal(objects.hasContainer(old), false);
+  const builder = daemon.container(BUILDER_NAME);
+  assert.deepEqual(builder?.entrypoint, ["sh", "-c"]);
+  assert.deepEqual(builder?.command, DOCKER_BUILDER_START_COMMAND.slice(2));
+  assert.equal(builder?.running, true);
+  assert.deepEqual(objects.containers(), [builder?.id]);
+  assert.equal(objects.dockerBuilder(), builder?.id);
+});
+
 test("a recorded Docker builder the daemon no longer has is created again", async (t) => {
   const { daemon, objects, provision } = await createFixture(t);
   const gone = containerIdOf("b");
