@@ -29,6 +29,8 @@ export interface AgentDockerObjectsSnapshot {
   readonly networks: ReadonlySet<NetworkId>;
   readonly volumes: ReadonlySet<VolumeName>;
   readonly mountPermission: MountPermission;
+  /** The container recorded as the agent's Docker builder, or `null`. */
+  readonly dockerBuilder: ContainerId | null;
 }
 
 /** The saved contents of the file that keeps one agent's Docker objects. */
@@ -206,6 +208,7 @@ function snapshotObjects(objects: MutableObjects): AgentDockerObjectsSnapshot {
     networks: new Set(objects.networks),
     volumes: new Set(objects.volumes),
     mountPermission: objects.mountPermission,
+    dockerBuilder: objects.dockerBuilder,
   };
 }
 

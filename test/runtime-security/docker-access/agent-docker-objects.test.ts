@@ -153,6 +153,17 @@ test("a snapshot does not change when the agent's objects change afterwards", as
   assert.deepEqual(objects.networks(), []);
 });
 
+test("a snapshot reports the recorded Docker builder container ID", async () => {
+  const { objects } = createAggregate();
+  await objects.recordDockerBuilder(CONTAINER_ID);
+  assert.equal(objects.snapshot().dockerBuilder, CONTAINER_ID);
+});
+
+test("a snapshot reports no Docker builder when the agent has none recorded", () => {
+  const { objects } = createAggregate();
+  assert.equal(objects.snapshot().dockerBuilder, null);
+});
+
 test("a recorded Docker builder is one of the agent's containers and is saved with its state", async () => {
   const { objects, saves } = createAggregate();
   await objects.recordDockerBuilder(CONTAINER_ID);

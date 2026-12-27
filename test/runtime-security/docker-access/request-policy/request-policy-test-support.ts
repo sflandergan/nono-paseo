@@ -97,6 +97,7 @@ export interface SnapshotOptions {
   readonly networks?: readonly NetworkId[];
   readonly volumes?: readonly VolumeName[];
   readonly mountPermission?: MountPermission;
+  readonly dockerBuilder?: ContainerId | null;
 }
 
 /** The agent's objects: one container, the "agent-net" network, and the "agent-data" volume. */
@@ -107,6 +108,7 @@ export function snapshot(options: SnapshotOptions = {}): AgentDockerObjectsSnaps
     networks: new Set(options.networks ?? [AGENT_NETWORK_ID]),
     volumes: new Set(options.volumes ?? [AGENT_VOLUME_NAME]),
     mountPermission: options.mountPermission ?? { allowed: false, reason: "not granted" },
+    dockerBuilder: options.dockerBuilder ?? null,
   };
 }
 
