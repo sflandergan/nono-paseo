@@ -37,19 +37,26 @@ async function createBuilder(client: DockerDaemonClient): Promise<ContainerId> {
   return creation.id;
 }
 
-test("the Docker builder container is created under the agent's Docker builder name as rootless BuildKit behind its Docker image mirror with only seccomp and apparmor unconfined widened", async (t) => {
+test("the Docker builder container request uses the pinned image, sh -c entrypoint, owner label, and only seccomp and apparmor unconfined", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const id = await createBuilder(client);
   const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
   assert.equal(created?.path, `/containers/create?name=${BUILDER_NAME}`);
-  const body = JSON.parse(created?.body ?? "") as { Cmd?: readonly string[] };
-  assert.deepEqual(body, {
+  assert.deepEqual(JSON.parse(created?.body ?? ""), {
     Image: DOCKER_BUILDER_IMAGE,
     Entrypoint: ["sh", "-c"],
     Cmd: [DOCKER_BUILDER_START_COMMAND[2]],
     Labels: { "nono-paseo.agent": "agent-1" },
     HostConfig: { SecurityOpt: ["seccomp=unconfined", "apparmor=unconfined"] },
   });
+  assert.equal(daemon.container(BUILDER_NAME)?.id, id);
+});
+
+test("the Docker builder start script serves its Docker image mirror on loopback and runs rootless BuildKit using the mirror's configuration", async (t) => {
+  const { daemon, client } = await startDaemon(t);
+  await createBuilder(client);
+  const created = daemon.received.find((entry) => entry.path.startsWith("/containers/create"));
+  const body = JSON.parse(created?.body ?? "") as { Cmd?: readonly string[] };
   const script = body.Cmd?.[0] ?? "";
   assert.match(script, /^export MIRROR_HOST="127\.0\.0\.1"$/m);
   assert.match(
@@ -63,7 +70,6 @@ test("the Docker builder container is created under the agent's Docker builder n
         'exec rootlesskit buildkitd --oci-worker-no-process-sandbox --config "$MIRROR_DIRECTORY/buildkitd.toml"',
       ),
   );
-  assert.equal(daemon.container(BUILDER_NAME)?.id, id);
 });
 
 test("creating the Docker builder container under a taken name reports a name conflict", async (t) => {
