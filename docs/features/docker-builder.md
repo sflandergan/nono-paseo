@@ -69,7 +69,7 @@ Limits:
   stay refused. The Docker builder runs with `seccomp=unconfined` and `apparmor=unconfined`
   (rootless BuildKit needs a user namespace) and nothing else widened; only the plugin sets those
   options, and agents still cannot request them. The legacy `POST /build` route is unchanged.
-  There is no per-project enablement switch (#19).
+  There is no per-project enablement switch.
 - [ADR 0006](../adr/0006-provision-docker-builder-on-container-list.md) — provision the Docker
   builder on the first container list as well as the first inspect, so `docker ps` shows it (and
   reduced listing rows carry `Created`).
