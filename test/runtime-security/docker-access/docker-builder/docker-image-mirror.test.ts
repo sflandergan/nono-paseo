@@ -38,6 +38,8 @@ interface Fixture {
   ensureReady(): Promise<void>;
   exports(): number;
   restarts(): number;
+  /** How many times the mirror has asked for its daemon client; its provider asks for it first. */
+  daemonCalls(): number;
 }
 
 function imageId(copyName: string): DockerImageId {
@@ -53,9 +55,13 @@ async function createFixture(t: TestContext): Promise<Fixture> {
   assert.ok(containerId !== null);
   daemon.addContainer("builder", containerId);
   const warnings: string[] = [];
+  let daemonCalls = 0;
   const mirror = createDockerImageMirror({
     agentId: AGENT_ID,
-    daemon: async () => client,
+    daemon: async () => {
+      daemonCalls += 1;
+      return client;
+    },
     hasOpenConnection: () => fixture.buildRunning,
     logger: { warn: (message) => warnings.push(message) },
   });
@@ -73,6 +79,7 @@ async function createFixture(t: TestContext): Promise<Fixture> {
     ensureReady: () => mirror.ensureReady(containerId),
     exports: () => requestsMatching(/^\/images\/get/),
     restarts: () => requestsMatching(/\/restart$/),
+    daemonCalls: () => daemonCalls,
   };
   return fixture;
 }
@@ -124,15 +131,25 @@ test("an image that cannot be copied is answered as not found, logged, and copie
   assert.deepEqual([...daemon.mirror.copies], [OLD_COPY]);
 });
 
-test("malformed and overlong requests do not stop the mirror from serving app:dev", async (t) => {
-  const { daemon, ensureReady, exports } = await createFixture(t);
+test("an invalid or overlong image name is answered not found without asking the daemon", async (t) => {
+  const { daemon, ensureReady, daemonCalls } = await createFixture(t);
+  await ensureReady();
+  const receivedBefore = daemon.received.length;
+  const daemonCallsBefore = daemonCalls();
+  for (const name of ["../../etc/passwd", "docker.io/library/app:dev;id", "a".repeat(600)]) {
+    assert.equal(await daemon.mirror.ask(name), "not found");
+  }
+  assert.equal(daemonCalls(), daemonCallsBefore);
+  assert.equal(daemon.received.length, receivedBefore);
+});
+
+test("malformed request lines and a line longer than 1,024 characters are ignored while the next request is served", async (t) => {
+  const { daemon, ensureReady } = await createFixture(t);
   daemon.addImage(APP, imageId(OLD_COPY));
   await ensureReady();
   daemon.mirror.sendRaw(`no request number\n7\n12345678901 ${APP}\n8 ${"a".repeat(5_000)}\n`);
-  assert.equal(await daemon.mirror.ask("../../etc/passwd"), "not found");
-  assert.equal(await daemon.mirror.ask("docker.io/library/app:dev;id"), "not found");
-  assert.equal(exports(), 0);
   assert.equal(await daemon.mirror.ask(APP), `ready ${OLD_COPY}`);
+  assert.deepEqual([...daemon.mirror.copies], [OLD_COPY]);
 });
 
 test("a slow copy of app:dev does not delay the answer for tool:1", async (t) => {

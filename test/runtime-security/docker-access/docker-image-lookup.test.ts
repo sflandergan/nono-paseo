@@ -56,7 +56,7 @@ test("a daemon that answers an image lookup with status 500 makes the lookup fai
   await assert.rejects(lookUpDockerImageId(client, name), /status 500/);
 });
 
-test("listing the daemon's images returns every name of an image with 2 names and leaves out an image without a name", async (t) => {
+test("listing the daemon's images maps both tags of an image to its ID and omits an image with no tags", async (t) => {
   const { daemon, client } = await startDaemon(t);
   const first = imageName("app:dev");
   const second = imageName("ghcr.io/me/app:dev");
@@ -69,10 +69,13 @@ test("listing the daemon's images returns every name of an image with 2 names an
 
   const images = await lookUpDockerImageIds(client);
 
-  assert.equal(images.size, 2);
-  assert.equal(images.get(first), namedId);
-  assert.equal(images.get(second), namedId);
-  assert.equal(images.has(imageName("old:latest")), false);
+  assert.deepEqual(
+    images,
+    new Map([
+      [first, namedId],
+      [second, namedId],
+    ]),
+  );
 });
 
 test("an image list skips tags and rows that cannot be parsed", () => {
