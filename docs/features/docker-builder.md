@@ -1,4 +1,4 @@
-# Docker builder feature map
+# Docker builder feature
 
 The Docker builder runs an agent's BuildKit image builds in a per-agent rootless `moby/buildkit`
 container, including using images from the host's Docker daemon as build bases. This plugin owns
