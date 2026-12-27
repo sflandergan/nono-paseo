@@ -65,7 +65,7 @@ export function storeImageCopy(id: DockerImageId): DockerBuilderCommand {
 }
 
 /** Runs the remove-copies script: it deletes every image copy except those of these images. */
-export function keepOnlyImageCopies(ids: readonly DockerImageId[]): DockerBuilderCommand {
+export function deleteImageCopiesExcluding(ids: readonly DockerImageId[]): DockerBuilderCommand {
   return scriptCommand("remove-copies", ...ids.map(copyNameOf));
 }
 

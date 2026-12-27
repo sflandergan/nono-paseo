@@ -22,7 +22,7 @@ import {
 import {
   addDockerRegistryHosts,
   DOCKER_IMAGE_MIRROR_ADDRESS,
-  keepOnlyImageCopies,
+  deleteImageCopiesExcluding,
 } from "./docker-image-mirror-scripts.ts";
 
 /**
@@ -166,7 +166,7 @@ export function createDockerImageMirror(deps: DockerImageMirrorDependencies): Do
     const result = await runInDockerBuilder(
       await deps.daemon(),
       containerId,
-      keepOnlyImageCopies(sorted),
+      deleteImageCopiesExcluding(sorted),
       stepsSignal,
     );
     if (result !== "removed") throw new Error("the Docker builder sent an unexpected answer");
