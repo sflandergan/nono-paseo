@@ -3,7 +3,7 @@
 The Docker builder runs an agent's BuildKit image builds in a per-agent rootless `moby/buildkit`
 container, including using images from the host's Docker daemon as build bases. This plugin owns
 the Docker builder, its provisioning, and its Docker image mirror; agents reach it through the
-Docker daemon proxy described in the [Docker access feature map](docker-access.md).
+Docker daemon proxy described in the [Docker access feature description](docker-access.md).
 
 ## Docker builder (buildx)
 
