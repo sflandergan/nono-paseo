@@ -201,8 +201,9 @@ file access nono enforces:
   generated agent volumes (`nono-paseo-<hash>-anon-<n>`).
 - Refused with a `nono-paseo:` error: host bind mounts outside the workspace directory, including
   `/tmp` and the Docker socket, `--privileged`, added capabilities, devices, host namespaces
-  (`--network host`, `--pid host`, …), exec into containers the agent did not create, builds from a
-  remote context or with `--network host`, prune/commit/export/push operations, plugins,
+  (`--network host`, `--pid host`, …), exec into containers the agent did not create, exec
+  into the agent's Docker builder with `--user`/`-u`, builds from a remote context or with
+  `--network host`, prune/commit/export/push operations, plugins,
   swarm/services/secrets, and the daemon's own BuildKit (`/session`, `/grpc`; use `--builder
   nono-paseo`). A test suite that mounts the Docker socket or `/tmp` is therefore refused.
 

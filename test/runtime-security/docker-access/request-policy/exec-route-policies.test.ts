@@ -13,6 +13,7 @@ import {
   forwardedQuery,
   requestPolicyFor,
   resolvedObjects,
+  snapshot,
 } from "./request-policy-test-support.ts";
 
 /** The exec route policies, proved through the Docker request policy pipeline. */
@@ -39,6 +40,10 @@ const EXEC_OPERATION_ROUTES: readonly ExecOperationRoute[] = [
   { name: "exec-resize", methods: ["POST"], pathSuffix: "/resize", query: "h=24&w=80" },
   { name: "exec-inspect", methods: ["GET"], pathSuffix: "/json", query: "" },
 ];
+
+const BUILDER_AGENT = snapshot({ dockerBuilder: AGENT_CONTAINER_ID });
+const BUILDER_EXEC_USER_REASON =
+  "User must be empty when exec'ing into the Docker builder, which runs only as its default user; omit docker exec's --user/-u flag";
 
 for (const route of EXEC_OPERATION_ROUTES) {
   test(`[${route.name}] an exec instance in the agent's container is allowed`, () => {
@@ -182,5 +187,71 @@ test("[exec-create] an unknown container is rejected with not-found status", () 
       bodyText: '{"Cmd":["true"]}',
     }),
     { status: "not-found", reason: "no such container: missing-db" },
+  );
+});
+
+for (const user of ["0", "root", "0:0", "1000:0"]) {
+  test(`[exec-create] User "${user}" into the Docker builder is rejected with forbidden status`, () => {
+    assertDenies(
+      decide({
+        method: "POST",
+        path: "/containers/agent-db/exec",
+        bodyText: JSON.stringify({ Cmd: ["id"], User: user }),
+        agent: BUILDER_AGENT,
+      }),
+      { status: "forbidden", reason: BUILDER_EXEC_USER_REASON },
+    );
+  });
+}
+
+test("[exec-create] an exec with an empty-string User into the Docker builder is allowed and forwarded", () => {
+  const bodyText = JSON.stringify({ Cmd: ["id"], User: "" });
+  assertAllowsForwarding(
+    decide({
+      method: "POST",
+      path: "/containers/agent-db/exec",
+      bodyText,
+      agent: BUILDER_AGENT,
+    }),
+    {
+      path: `/v1.56/containers/${AGENT_CONTAINER_ID}/exec`,
+      body: JSON.parse(bodyText) as unknown,
+    },
+  );
+});
+
+test("[exec-create] an exec without a User into the Docker builder is allowed and forwarded", () => {
+  const bodyText = JSON.stringify({ Cmd: ["id"] });
+  assertAllowsForwarding(
+    decide({
+      method: "POST",
+      path: "/containers/agent-db/exec",
+      bodyText,
+      agent: BUILDER_AGENT,
+    }),
+    {
+      path: `/v1.56/containers/${AGENT_CONTAINER_ID}/exec`,
+      body: JSON.parse(bodyText) as unknown,
+    },
+  );
+});
+
+test("[exec-create] an explicit User into another container of the agent is allowed and forwarded", () => {
+  const bodyText = JSON.stringify({ Cmd: ["id"], User: "0" });
+  const agent = snapshot({
+    containers: [AGENT_CONTAINER_ID, OTHER_CONTAINER_ID],
+    dockerBuilder: AGENT_CONTAINER_ID,
+  });
+  assertAllowsForwarding(
+    decide({
+      method: "POST",
+      path: "/containers/other-db/exec",
+      bodyText,
+      agent,
+    }),
+    {
+      path: `/v1.56/containers/${OTHER_CONTAINER_ID}/exec`,
+      body: JSON.parse(bodyText) as unknown,
+    },
   );
 });

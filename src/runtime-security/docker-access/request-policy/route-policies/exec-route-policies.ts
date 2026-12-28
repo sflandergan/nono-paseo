@@ -5,7 +5,7 @@ import {
 } from "../agent-docker-object-checks.ts";
 import { mustBeEmpty, unrestricted } from "../docker-field-policy-expressions.ts";
 import type { DockerFieldPolicies } from "../docker-field-policy.ts";
-import { allow, type DockerPolicyDecision } from "../docker-policy-decision.ts";
+import { allow, deny, type DockerPolicyDecision } from "../docker-policy-decision.ts";
 import { targetContainerReference, targetExecId } from "../docker-route-path.ts";
 import type { DockerRoutePolicy, ReviewedDockerRequest } from "../docker-route-policy.ts";
 import type { ResolvedDockerObjects } from "../resolved-docker-objects.ts";
@@ -13,6 +13,9 @@ import type { ResolvedDockerObjects } from "../resolved-docker-objects.ts";
 /**
  * Route policies for exec instances.
  */
+
+const DOCKER_BUILDER_EXEC_USER_REASON =
+  "User must be empty when exec'ing into the Docker builder, which runs only as its default user; omit docker exec's --user/-u flag";
 
 const execCreateFields: DockerFieldPolicies = {
   AttachStdin: unrestricted,
@@ -62,18 +65,28 @@ export const execRoutePolicies: readonly DockerRoutePolicy[] = [
   },
 ];
 
-/** Allows an exec create in the agent's own container only. */
+/**
+ * Allows an exec create in the agent's own container only; an explicit `User` is refused when
+ * the target is the agent's Docker builder, which runs only as its default user.
+ */
 function decideExecCreate(
   request: ReviewedDockerRequest,
   agent: AgentDockerObjectsSnapshot,
   dockerObjects: ResolvedDockerObjects,
 ): DockerPolicyDecision {
-  const denial = denyUnlessAgentContainer(
-    targetContainerReference(request.routeMatch),
-    agent,
-    dockerObjects,
-  );
-  return denial ?? allow(request.forward);
+  const target = targetContainerReference(request.routeMatch);
+  const denial = denyUnlessAgentContainer(target, agent, dockerObjects);
+  if (denial !== null) return denial;
+  if (dockerObjects.containerId(target) === agent.dockerBuilder && hasExplicitUser(request.body)) {
+    return deny(DOCKER_BUILDER_EXEC_USER_REASON, "forbidden");
+  }
+  return allow(request.forward);
+}
+
+/** True when the reviewed body has a `User` field whose value is a non-empty string. */
+function hasExplicitUser(body: Readonly<Record<string, unknown>> | null): boolean {
+  const user = body?.["User"];
+  return typeof user === "string" && user !== "";
 }
 
 /** Allows start, resize, or inspect of an exec instance that runs in the agent's container. */
