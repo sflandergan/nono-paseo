@@ -5,6 +5,30 @@ A [Paseo](https://paseo.sh/) server plugin that runs Paseo's built-in OpenCode a
 the official `nolabs-ai/opencode` profile so Playwright's Chromium browsers can register their Mach
 services; agents on other platforms use the official profile unchanged.
 
+## Install
+
+```sh
+paseo plugin install npm:@sflandergan/nono-paseo
+```
+
+`npm` must be on the Paseo daemon's `PATH`. Update the plugin with `paseo plugin update`.
+
+Switching from a directory install: remove the directory-installed plugin first with
+`paseo plugin remove nono-paseo`, because both installs use the same plugin id, then run the npm
+install. Existing directory installs are not migrated automatically.
+
+Paseo's existing controls manage the plugin after installation:
+
+```sh
+paseo plugin disable nono-paseo
+paseo plugin enable nono-paseo
+```
+
+Enabling and disabling follow Paseo's reopen lifecycle: they affect agents opened after the change
+and do not resandbox processes already running. `paseo plugin ls` reports status. A missing,
+disabled, or failed-to-load plugin registers no enforcement hook, and `status: "running"` alone
+proves neither that prerequisites are usable nor that an agent launch stayed under nono.
+
 ## Prerequisites
 
 You install these host prerequisites; the plugin resolves and checks them:
@@ -24,16 +48,17 @@ Enabling the plugin therefore authorizes a trusted host operation: `nono pull` f
 pack, and its installation and preparation can run hooks and add OpenCode plugin/skill wiring in
 user configuration. Review the upstream pack before the first launch of a supported provider. The
 decision to bootstrap it automatically is recorded in
-[ADR 0001](docs/adr/0001-automatic-official-pack-bootstrap.md).
+[ADR 0001](https://github.com/sflandergan/nono-paseo/blob/main/docs/adr/0001-automatic-official-pack-bootstrap.md).
 
 A missing `nono` executable, a failed pull or recheck, or another unusable prerequisite refuses the
 launch and reports the failed check with a corrective action. The plugin never installs nono or
 OpenCode or retries unsandboxed.
 
-## Build and install
+## Building from source
 
-Node.js and pnpm are required. The repository's `pnpm-workspace.yaml` enables esbuild's install
-script (`allowBuilds.esbuild: true`), which the build requires.
+For contributors building from a checkout, Node.js and pnpm are required. The repository's
+`pnpm-workspace.yaml` enables esbuild's install script (`allowBuilds.esbuild: true`), which the
+build requires.
 
 ```sh
 pnpm install
@@ -44,23 +69,12 @@ paseo plugin ls
 ```
 
 `pnpm build` bundles `src/index.server.ts` into `dist/index.server.ts` and copies
-`dist/paseo-plugin.json`. `dist/` is generated, holds only those two files, and is the directory
-Paseo installs. Rebuild before installing; the integration suite refuses an artifact older than
-`src/`.
+`dist/paseo-plugin.json`. `dist/` is generated, holds only the seven files the package contains
+(entrypoint `index.server.ts`, manifest `paseo-plugin.json`, the generated `package.json`,
+`OVERVIEW.md`, `README.md`, `LICENSE`, and `THIRD-PARTY-NOTICES`), and is the directory Paseo
+installs. Rebuild before installing; the integration suite refuses an artifact older than `src/`.
 
 Add `--home <absolute-paseo-home>` to the `paseo plugin` commands for a non-default Paseo home.
-
-Paseo's existing controls manage the plugin after installation:
-
-```sh
-paseo plugin disable nono-paseo
-paseo plugin enable nono-paseo
-```
-
-Enabling and disabling follow Paseo's reopen lifecycle: they affect agents opened after the change
-and do not resandbox processes already running. `paseo plugin ls` reports status. A missing,
-disabled, or failed-to-load plugin registers no enforcement hook, and `status: "running"` alone
-proves neither that prerequisites are usable nor that an agent launch stayed under nono.
 
 ## Effective filesystem access
 
@@ -167,7 +181,7 @@ GitHub CLI (`gh`) in a sandboxed agent:
   by the grant.
 
 The decision is recorded in
-[ADR 0005](docs/adr/0005-read-only-github-cli-configuration.md).
+[ADR 0005](https://github.com/sflandergan/nono-paseo/blob/main/docs/adr/0005-read-only-github-cli-configuration.md).
 
 `/tmp` and the pack's temporary paths are shared, not private to an agent. The sandbox covers the
 OpenCode server process and its descendants; Paseo host tools, provider probes, and orchestration
@@ -226,7 +240,7 @@ Docker volume bound to the workspace directory, so Docker refuses a symlink that
   `MKNOD` capability. On Linux, a container running as root can still create root-owned and setuid
   files in the workspace.
 
-Accepted risks (see [ADR 0008](docs/adr/0008-docker-workspace-mounts-through-volume-subpaths.md)):
+Accepted risks (see [ADR 0008](https://github.com/sflandergan/nono-paseo/blob/main/docs/adr/0008-docker-workspace-mounts-through-volume-subpaths.md)):
 a hostile agent that swaps its workspace directory with precise timing can expose another
 directory; a swap left in place is not noticed when Docker restarts a container by itself; a swap
 timed against the creation of a missing source can leave empty directories outside the workspace;
@@ -253,7 +267,7 @@ stops after 15 minutes without a build, and removes when the agent is archived. 
 agent's Docker objects, so builds cannot reach another agent's builds or the daemon's own BuildKit.
 
 A Dockerfile can be `FROM` any image in the host's Docker daemon, under any name, without a
-registry. The [feature map](docs/features/docker-builder.md#local-images-as-build-bases) lists the
+registry. The [feature map](https://github.com/sflandergan/nono-paseo/blob/main/docs/features/docker-builder.md#local-images-as-build-bases) lists the
 limits.
 
 Containers, networks, and volumes an agent creates are its agent Docker objects: the Docker daemon
@@ -264,7 +278,7 @@ when the agent is archived. An exec instance belongs to whoever owns its contain
 daemon socket exists, or the Docker daemon proxy cannot start, the agent still opens — without
 Docker access — and the reason is logged.
 The decision is recorded in
-[ADR 0003](docs/adr/0003-docker-access-through-filtering-proxy.md).
+[ADR 0003](https://github.com/sflandergan/nono-paseo/blob/main/docs/adr/0003-docker-access-through-filtering-proxy.md).
 
 Limitations:
 
@@ -322,7 +336,7 @@ such a plugin, disable one of the two and reopen the agent.
 ## Verification
 
 For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`, `pnpm build`,
-and `pnpm test:integration` in that order. See [Testing and Verification](docs/TESTING.md) for the
+and `pnpm test:integration` in that order. See [Testing and Verification](https://github.com/sflandergan/nono-paseo/blob/main/docs/TESTING.md) for the
 gate and test layout.
 
 ## Issues
