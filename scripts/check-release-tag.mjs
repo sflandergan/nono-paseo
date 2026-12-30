@@ -1,6 +1,3 @@
-import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
 // Checks that a release tag names the version in the root package.json before a release stages.
 
 const releaseVersionPattern = /^\d+\.\d+\.\d+$/;
@@ -15,13 +12,8 @@ export function releaseTagMatchesVersion(tag, version) {
   return tag === `v${version}`;
 }
 
-if (isMainModule()) {
+if (import.meta.main) {
   process.exitCode = main(process.argv.slice(2));
-}
-
-function isMainModule() {
-  const entryPath = process.argv[1];
-  return entryPath !== undefined && resolve(entryPath) === fileURLToPath(import.meta.url);
 }
 
 function main(args) {
