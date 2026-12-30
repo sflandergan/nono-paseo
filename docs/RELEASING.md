@@ -23,8 +23,14 @@ nono-paseo is published on npm as `@sflandergan/nono-paseo`.
 
      This needs npm 11.15.0 or newer. Without `--json`, npm shortens the integrity.
    - Compare the printed integrity with the staging job's summary.
-   - Install the unpacked directory in a separate Paseo home and complete one sandboxed OpenCode
-     turn.
+   - After the integrity matches, unpack the downloaded tarball into a new directory and install it
+     in a separate Paseo home, then complete one sandboxed OpenCode turn:
+
+     ```sh
+     mkdir <new-directory>
+     tar -xzf <downloaded-tarball> -C <new-directory>
+     paseo plugin install <new-directory>/package --home <absolute-paseo-home>
+     ```
 5. The maintainer approves the staged version on npm with 2FA. Approval publishes it as `latest`,
    which is what `paseo plugin update` offers.
 6. The maintainer creates the GitHub release from the tag.
@@ -43,7 +49,14 @@ repository must be public first (#58).
 
 - The `sflandergan` account exists and needs 2FA for approvals.
 - Stage a version by hand once so npm creates the package with its public `0.0.0-stage` placeholder,
-  then reject that staged version.
+  then reject that staged version. Run from the repository root:
+
+  ```sh
+  pnpm build
+  npm stage publish ./dist
+  ```
+
+  The command must name `./dist`, because the root `package.json` is private.
 - Configure trusted publishing for `release.yml`, allowing only staging, with token publishing
   disallowed. Do this immediately, because npm drops unused trusted-publishing configuration after
   two days.
