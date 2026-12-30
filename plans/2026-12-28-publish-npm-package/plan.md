@@ -128,9 +128,9 @@ codes, reading `dist/THIRD-PARTY-NOTICES`) are listed per task.
 
 | Done | Task | Objective | File |
 |---|---|---|---|
-| [ ] | 01 Registry listing and README install path | `OVERVIEW.md` states purpose, prerequisites, access, and limits; README leads with the npm install | [tasks/01-registry-listing-and-readme.md](tasks/01-registry-listing-and-readme.md) |
-| [ ] | 02 Build the npm package into dist | The build writes the seven publishable files and refuses packages without license notices | [tasks/02-build-npm-package.md](tasks/02-build-npm-package.md) |
-| [ ] | 03 Integration suite verifies the unpacked tarball | The suite installs the unpacked tarball locally and in CI, and CI uploads it on release runs | [tasks/03-integration-tarball.md](tasks/03-integration-tarball.md) |
-| [ ] | 04 Stage tagged releases for npm approval | A `v*` tag builds, verifies, and stages the tested tarball; nothing publishes without 2FA approval | [tasks/04-release-workflow.md](tasks/04-release-workflow.md) |
-| [ ] | 05 Document releasing and CI behaviour | `docs/RELEASING.md` and the CI, testing, and architecture docs describe the implemented flow | [tasks/05-maintainer-docs.md](tasks/05-maintainer-docs.md) |
+| [x] | 01 Registry listing and README install path | `OVERVIEW.md` states purpose, prerequisites, access, and limits; README leads with the npm install | [tasks/01-registry-listing-and-readme.md](tasks/01-registry-listing-and-readme.md) |
+| [x] | 02 Build the npm package into dist | The build writes the seven publishable files and refuses packages without license notices | [tasks/02-build-npm-package.md](tasks/02-build-npm-package.md) |
+| [x] | 03 Integration suite verifies the unpacked tarball | The suite installs the unpacked tarball locally and in CI, and CI uploads it on release runs | [tasks/03-integration-tarball.md](tasks/03-integration-tarball.md) |
+| [x] | 04 Stage tagged releases for npm approval | A `v*` tag builds, verifies, and stages the tested tarball; nothing publishes without 2FA approval | [tasks/04-release-workflow.md](tasks/04-release-workflow.md) |
+| [x] | 05 Document releasing and CI behaviour | `docs/RELEASING.md` and the CI, testing, and architecture docs describe the implemented flow | [tasks/05-maintainer-docs.md](tasks/05-maintainer-docs.md) |
 | [ ] | 06 Release 0.1.0 and list the plugin | Manual rollout after merge and #58: npm setup, first staged release, registry submission | [tasks/06-first-release-rollout.md](tasks/06-first-release-rollout.md) |
