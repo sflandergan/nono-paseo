@@ -214,6 +214,45 @@ test("a bundled package with a scoped name is listed once under its full name", 
   }
 });
 
+test("two bundled packages are both listed with their license texts, sorted by name", async () => {
+  const fixture = await createFixture();
+  try {
+    const firstLicenseText = "Example first bundle license text.\n";
+    const secondLicenseText = "Example second bundle license text.\n";
+    await writePackage(join(fixture.root, "node_modules", "example-first-bundle"), {
+      name: "example-first-bundle",
+      version: "1.0.0",
+      licenseFileName: "LICENSE",
+      licenseText: firstLicenseText,
+      sourceFiles: ["index.js"],
+    });
+    await writePackage(join(fixture.root, "node_modules", "example-second-bundle"), {
+      name: "example-second-bundle",
+      version: "2.5.0",
+      licenseFileName: "LICENSE.md",
+      licenseText: secondLicenseText,
+      sourceFiles: ["index.js"],
+    });
+    const metafile = metafileWithInputs([
+      "node_modules/example-second-bundle/index.js",
+      "node_modules/example-first-bundle/index.js",
+    ]);
+
+    const notices = await collectThirdPartyNotices(metafile, fixture.root, {
+      name: "@example/widget-plugin",
+      version: "1.4.0",
+    });
+
+    const firstHeading = "example-first-bundle@1.0.0";
+    const secondHeading = "example-second-bundle@2.5.0";
+    assert.ok(notices.includes(`${firstHeading}\n\n${firstLicenseText}`));
+    assert.ok(notices.includes(`${secondHeading}\n\n${secondLicenseText}`));
+    assert.ok(notices.indexOf(firstHeading) < notices.indexOf(secondHeading));
+  } finally {
+    await fixture.cleanup();
+  }
+});
+
 test("a bundled package without a license file stops the build and is named in the error", async () => {
   const fixture = await createFixture();
   try {
