@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,6 +10,7 @@ import { promisify } from "node:util";
 
 const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const DIST_DIR = join(REPOSITORY_ROOT, "dist");
+const execFileAsync = promisify(execFile);
 
 /** Environment variable naming a directory with the plugin package already unpacked. */
 const PACKAGE_DIRECTORY_VARIABLE = "NONO_PASEO_PACKAGE_DIR";
@@ -75,8 +75,6 @@ export function assertBuiltArtifact(packageDirectory: string): void {
   assertArtifactIsNewerThanSources();
   assertPackagedEntrypointMatchesDist(packageDirectory);
 }
-
-const execFileAsync = promisify(execFile);
 
 function assertArtifactIsNewerThanSources(): void {
   const artifact = join(DIST_DIR, "index.server.ts");
