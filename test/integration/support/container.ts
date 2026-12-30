@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { execFile } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
 import { setTrustedContainerUser, stopModelServerQuietly } from "./commands.ts";
 import { uniqueName } from "./fixture-worktree.ts";
@@ -15,13 +18,29 @@ import {
   USER_HOME,
 } from "./paseo-daemon.ts";
 
-// Starts and stops the disposable integration container, sharing the Docker socket and a
-// workspace directory with it.
+// Starts the disposable integration container with the unpacked npm package, sharing the Docker
+// socket and a workspace directory with it.
 
 export const INTEGRATION_DIR = fileURLToPath(new URL("..", import.meta.url));
 export const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const FIXTURES_DIR = join(INTEGRATION_DIR, "fixtures");
 export const DIST_DIR = join(REPOSITORY_ROOT, "dist");
+
+/** Environment variable naming a directory with the plugin package already unpacked. */
+export const PACKAGE_DIRECTORY_VARIABLE = "NONO_PASEO_PACKAGE_DIR";
+
+/** Files the built npm package contains, matching the output of scripts/build.mjs. */
+export const PACKAGE_FILES: readonly string[] = [
+  "LICENSE",
+  "OVERVIEW.md",
+  "README.md",
+  "THIRD-PARTY-NOTICES",
+  "index.server.ts",
+  "package.json",
+  "paseo-plugin.json",
+];
+
+const execFileAsync = promisify(execFile);
 
 /**
  * The Docker builder's idle time for the integration suite, derived from the longest measured gap
@@ -83,7 +102,8 @@ async function dockerSocketGroup(socketPath: string): Promise<string> {
  * only through the mounted socket.
  */
 export async function startContainer(t: TestContext): Promise<ContainerHandle> {
-  assertBuiltArtifact();
+  const packageDirectory = await resolvePackageDirectory(t);
+  assertBuiltArtifact(packageDirectory);
   const logs: string[] = [];
   const image = await GenericContainer.fromDockerfile(INTEGRATION_DIR, "Dockerfile")
     .withCache(false)
@@ -98,6 +118,7 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
     socketPath,
     socketGroup,
     sharedMount,
+    packageDirectory,
   ).start();
   const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], {
     user: `paseo:${socketGroup}`,
@@ -115,12 +136,39 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   return { container, logs, mountsDirectory: sharedMount.directory };
 }
 
+/**
+ * The directory holding the unpacked plugin package: the one named by PACKAGE_DIRECTORY_VARIABLE,
+ * or dist/ packed and unpacked into a temporary directory removed after the test.
+ */
+async function resolvePackageDirectory(t: TestContext): Promise<string> {
+  const configured = process.env[PACKAGE_DIRECTORY_VARIABLE];
+  if (configured !== undefined) {
+    return configured;
+  }
+  const temporaryRoot = join(tmpdir(), "nono-paseo");
+  mkdirSync(temporaryRoot, { recursive: true, mode: 0o700 });
+  const workDirectory = mkdtempSync(join(temporaryRoot, "package-"));
+  t.after(() => {
+    rmSync(workDirectory, { recursive: true, force: true });
+  });
+  await execFileAsync("npm", ["pack", "--pack-destination", workDirectory], {
+    cwd: DIST_DIR,
+  });
+  const tarball = readdirSync(workDirectory).find((entry) => entry.endsWith(".tgz"));
+  if (tarball === undefined) {
+    throw new Error(`npm pack wrote no tarball into ${workDirectory}`);
+  }
+  await execFileAsync("tar", ["-xzf", join(workDirectory, tarball), "-C", workDirectory]);
+  return join(workDirectory, "package");
+}
+
 function configureContainer(
   image: GenericContainer,
   logs: string[],
   socketPath: string,
   socketGroup: string,
   sharedMount: SharedMount,
+  packageDirectory: string,
 ): GenericContainer {
   return image
     .withUser(`paseo:${socketGroup}`)
@@ -151,7 +199,7 @@ function configureContainer(
     ])
     .withDroppedCapabilities("ALL")
     .withSecurityOpt("no-new-privileges")
-    .withCopyFilesToContainer(fixtureCopies())
+    .withCopyFilesToContainer(fixtureCopies(packageDirectory))
     .withLogConsumer((stream) => {
       stream.on("data", (chunk: Buffer) => {
         logs.push(chunk.toString());
@@ -205,7 +253,7 @@ function materializeHomeCommand(): string {
   ].join(" && ");
 }
 
-function fixtureCopies() {
+function fixtureCopies(packageDirectory: string) {
   return [
     { source: join(FIXTURES_DIR, "setup.mjs"), target: "/fixtures/setup.mjs", mode: 0o644 },
     {
@@ -224,35 +272,46 @@ function fixtureCopies() {
       target: "/fixtures/inspect-runtime-directory.mjs",
       mode: 0o644,
     },
-    {
-      source: join(DIST_DIR, "index.server.ts"),
-      target: "/fixtures/plugin/index.server.ts",
+    ...PACKAGE_FILES.map((fileName) => ({
+      source: join(packageDirectory, fileName),
+      target: `/fixtures/plugin/${fileName}`,
       mode: 0o644,
-    },
-    {
-      source: join(DIST_DIR, "paseo-plugin.json"),
-      target: "/fixtures/plugin/paseo-plugin.json",
-      mode: 0o644,
-    },
+    })),
   ];
 }
 
-function assertBuiltArtifact(): void {
-  const entries = readdirSync(DIST_DIR).sort();
+function assertBuiltArtifact(packageDirectory: string): void {
+  const entries = readdirSync(packageDirectory).sort();
   if (
-    entries.length !== 2 ||
-    entries[0] !== "index.server.ts" ||
-    entries[1] !== "paseo-plugin.json"
+    entries.length !== PACKAGE_FILES.length ||
+    PACKAGE_FILES.some((fileName, index) => entries[index] !== fileName)
   ) {
-    throw new Error(`dist must contain only the installable artifact, got ${entries.join(", ")}`);
+    throw new Error(
+      `package directory ${packageDirectory} must contain only ${PACKAGE_FILES.join(", ")}, got ${entries.join(", ") || "nothing"}`,
+    );
   }
-  const manifest = JSON.parse(readFileSync(join(DIST_DIR, "paseo-plugin.json"), "utf8")) as {
+  const manifest = JSON.parse(
+    readFileSync(join(packageDirectory, "paseo-plugin.json"), "utf8"),
+  ) as {
     id?: unknown;
   };
   if (manifest.id !== "nono-paseo") {
-    throw new Error(`dist/paseo-plugin.json has unexpected id ${String(manifest.id)}`);
+    throw new Error(
+      `paseo-plugin.json in ${packageDirectory} has unexpected id ${String(manifest.id)}`,
+    );
   }
   assertArtifactIsNewerThanSources();
+  assertPackagedEntrypointMatchesDist(packageDirectory);
+}
+
+function assertPackagedEntrypointMatchesDist(packageDirectory: string): void {
+  const packagedEntrypoint = join(packageDirectory, "index.server.ts");
+  const builtEntrypoint = join(DIST_DIR, "index.server.ts");
+  if (!readFileSync(packagedEntrypoint).equals(readFileSync(builtEntrypoint))) {
+    throw new Error(
+      `the packaged index.server.ts in ${packageDirectory} does not match ${builtEntrypoint}; rebuild the package`,
+    );
+  }
 }
 
 function assertArtifactIsNewerThanSources(): void {
