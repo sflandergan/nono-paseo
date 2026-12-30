@@ -5,11 +5,11 @@ list it in the Paseo plugin registry, starting with `0.1.0`.
 
 **Approach:** `pnpm build` turns `dist/` into the npm package itself (generated `package.json`,
 copied listing files, generated third-party notices). The integration suite installs the unpacked
-tarball instead of loose files from `dist/`, and a tag-triggered release workflow stages that tested
-tarball on npm with trusted publishing; the maintainer's 2FA approval publishes it. No production
-code under `src/` changes, so runtime behaviour and the automatic pack pull (ADR 0001) stay as they
-are. UI-design preflight: the spec's `## UI Design` marker is `ui-design: not-required`, which
-matches the content (no screen or user interface changes); the standard path applies.
+npm tarball, and a tag-triggered release workflow stages that tested tarball on npm with trusted
+publishing; the maintainer's 2FA approval publishes it. No production code under `src/` changes, so
+runtime behaviour and the automatic pack pull (ADR 0001) stay as they are. UI-design preflight: the
+spec's `## UI Design` marker is `ui-design: not-required`, which matches the content (no screen or
+user interface changes); the standard path applies.
 
 **File tree:**
 
@@ -43,14 +43,16 @@ AGENTS.md (modified)
 ```text
 pnpm build
 └─► build script (modified)
-    ├─► bundledPackageRoots (new)
-    ├─► thirdPartyNotices (new)
-    └─► publishedPackageJson (new)
+    ├─► createPublishedManifest (new)
+    └─► collectThirdPartyNotices (new)
+
+pnpm test:integration
+└─► startContainer (modified) ─▷ [Docker]
 
 push of a v* tag
-└─► releaseTagMatchesVersion (new)
-    └─► CI gate through workflow_call (modified)
-        └─► npm stage publish ─▷ [npm registry]
+├─► releaseTagMatchesVersion (new)
+├─► CI gate (modified)
+└─► staging job (new) ─▷ [npm registry]
 ```
 
 **Domain model:** This plan changes no production code, so it implements no glossary term and
@@ -66,18 +68,19 @@ build tooling and tests, named after the concrete effect (see `docs/CODING_GUIDE
   local `pnpm build && pnpm test:integration` keeps working (user-confirmed); CI packs once, sets
   `NONO_PASEO_PACKAGE_DIR` to the unpacked copy, and uploads that same tarball, so the staged
   artifact is byte-identical to the tested one.
-- The tarball is uploaded as a workflow artifact named `npm-package` only when `ci.yml` runs
-  through `workflow_call` (user-confirmed); PR and `main` runs pack, unpack, and test the tarball
-  without uploading. The name is the contract between the gate and the staging job.
-- The shared description is exactly: "Applies the official nono OpenCode profile to Paseo's
-  built-in OpenCode agents and mediates their Docker access." — minimal extension of today's
-  sentence that covers Docker access, as the spec requires.
+- The tarball is uploaded as a workflow artifact named `npm-package` only on release runs
+  (user-confirmed); PR and `main` runs pack, unpack, and test the tarball without uploading. The
+  name is the contract between the gate and the staging job. `release.yml` requests the upload
+  through the `workflow_call` input `upload-package`, because the `github` context in a called
+  workflow is the caller's, so `github.event_name` cannot identify the call.
+- The suite checks the age of `dist/index.server.ts` and requires the packaged entrypoint to be
+  byte-identical to it, because `npm pack` sets every file's modification time to 1985.
+- The shared description is exactly: "Runs Paseo's built-in OpenCode agents in a nono sandbox, with
+  filtered Docker access per agent and Playwright Chromium support on macOS."
 - Generated `package.json` key order is name, version, description, license, repository, type,
   publishConfig — deterministic bytes keep reviews and tests stable.
-- `THIRD-PARTY-NOTICES` format: a header naming the package and version, then one entry per bundled
-  package (`<name>@<version>`, blank line, license text verbatim), sorted by name then version;
-  multiple files of one package produce one entry. License file candidates, first alphabetical
-  match wins: `LICEN[CS]E*`, then `COPYING*` (any extension, case-insensitive).
+- `THIRD-PARTY-NOTICES` is generated from the packages esbuild bundled (user-confirmed), so its
+  license texts follow dependency upgrades. Task 02 defines the format.
 - Links from `OVERVIEW.md` and `README.md` to repository documents are absolute
   `https://github.com/sflandergan/nono-paseo/blob/main/...` URLs, because the same files render on
   the npm package page and in the registry, where relative `docs/` links break.
@@ -86,11 +89,9 @@ build tooling and tests, named after the concrete effect (see `docs/CODING_GUIDE
 - The staging job installs exactly `npm@11.15.0` (the spec's minimum) so the stage command's
   behaviour is pinned; `NODE_AUTH_TOKEN` is never set, because trusted publishing uses the job's
   OIDC identity.
-- The SHA-512 integrity written to the job summary uses npm's own `sha512-<base64>` form, so the
-  maintainer can compare it character-for-character with `npm stage download` output.
-- If the implementation-time dry run shows `npm stage publish` refuses a tarball file, the staging
-  job stages the unpacked `package/` directory instead (same contents; integrity still computed on
-  the tarball before unpacking).
+- The SHA-512 integrity written to the job summary uses npm's own `sha512-<base64>` form. The
+  maintainer compares it with the output of `npm stage download <stage-id> --json`; without
+  `--json`, npm shortens the value.
 - `AGENTS.md` links to `docs/RELEASING.md` at the end of its Verification Baseline section, the
   one place every session already reads.
 - New build-tooling tests live in `test/packaging/` and run through an extended `pnpm test`
@@ -104,7 +105,7 @@ build tooling and tests, named after the concrete effect (see `docs/CODING_GUIDE
 - The plugin id stays `nono-paseo`; the root `package.json` stays `private: true`; the version is
   set only in the root `package.json`.
 - Published versions are never replaced and tags are never moved; a broken release is fixed by a
-  new patch version and deprecating the broken one on npm.
+  new minor version and deprecating the broken one on npm.
 - Only the staging job in `release.yml` holds `id-token: write`; it checks out nothing, installs no
   dependencies, and carries no npm token (`docs/adr/0012-staged-npm-releases.md`).
 - Every GitHub Action is pinned to a full commit SHA with the version tag in a trailing comment

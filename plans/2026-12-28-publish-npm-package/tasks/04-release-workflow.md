@@ -4,7 +4,7 @@
 version reaches users only when the maintainer approves it with 2FA.
 
 **Depends on:** Task 03 (`ci.yml` callable through `workflow_call`, uploading the `npm-package`
-artifact on such runs)
+artifact when its `upload-package` input is true)
 
 **Files:**
 - Create: `.github/workflows/release.yml` — tag check, verification gate, staging job
@@ -26,30 +26,32 @@ export function releaseTagMatchesVersion(tag, version)
 
 ```text
 push of tag v<version>
-└─► releaseTagMatchesVersion(tag, version) → boolean (new)
-    └─► CI gate through workflow_call (modified in Task 03)
-        └─► staging job downloads the npm-package artifact
-            ├─▷ [job summary] sha512-<base64> integrity of the tarball
-            └─▷ [npm registry] npm stage publish <tarball>
+├─► tag check job (new)
+│   └─► releaseTagMatchesVersion(tag, version) → boolean (new)
+├─► gate job: ci.yml(upload-package: true) → npm-package artifact (new)
+└─► staging job(npm-package artifact) (new)
+    ├─▷ [GitHub Actions] write the job summary (sha512-<base64> integrity)
+    └─▷ [npm registry] npm stage publish (tarball) → staged version
 ```
 
 1. Tag check job: checks out with `fetch-depth: 0`, reads the version from the root `package.json`,
    and runs `check-release-tag.mjs` with the tag name. It also fails unless the tagged commit is an
    ancestor of `origin/main` (`git merge-base --is-ancestor`). A malformed or mismatched tag
    stages nothing.
-2. Gate job: `uses: ./.github/workflows/ci.yml`, needed by nothing else; the called workflow's
-   integration job packs the tarball, tests its unpacked copy, and uploads it only on this
-   `workflow_call` run.
-3. Staging job: the only job with `id-token: write` (top-level permissions stay `contents: read`
-   for the other jobs). It downloads the `npm-package` artifact with a SHA-pinned
-   `actions/download-artifact`, never checks out the repository, never installs project
+2. Gate job: needs the tag check job and calls `./.github/workflows/ci.yml` with
+   `upload-package: true`. The called workflow's integration job packs the tarball, tests its
+   unpacked copy, and uploads it.
+3. Staging job: needs the gate job and is the only job with `id-token: write` (top-level permissions
+   stay `contents: read` for the other jobs). It downloads the `npm-package` artifact with a
+   SHA-pinned `actions/download-artifact`, never checks out the repository, never installs project
    dependencies, and sets no `NODE_AUTH_TOKEN`.
 4. Staging job integrity: computes the tarball's SHA-512 and writes `sha512-<base64>` to the job
-   summary, so the maintainer can compare it with `npm stage download` output on a Mac.
+   summary, so the maintainer can compare it with the output of
+   `npm stage download <stage-id> --json` on a Mac.
 5. Staging job publish: sets up Node on the npm registry, installs exactly `npm@11.15.0`, and runs
-   `npm stage publish` on the artifact's single `.tgz` file — trusted publishing ties the stage to
-   this workflow in this repository, for staging only, and npm adds provenance automatically
-   because the repository and package are public.
+   `npm stage publish` on the artifact's single `.tgz` file, given as a `./` path — trusted
+   publishing ties the stage to this workflow in this repository, for staging only, and npm adds
+   provenance automatically because the repository and package are public.
 6. Failure behaviour: a failed tag check or gate stages nothing, and the fix ships as a new version
    (tags are never moved); a failed staging job is simply rerun against the same artifact tarball.
 
@@ -62,11 +64,6 @@ Grouped by `test/packaging/release-tag.test.mjs`:
 - tags 0.1.0, v0.1, and v0.1.0-rc1 are refused for version 0.1.0
 
 **Constraints:**
-- Before wiring the staging step, confirm with a dry run against a locally built tarball that
-  `npm stage publish` accepts a tarball file as its package spec (the spec leaves this to
-  implementation time). If it refuses the file, stage the unpacked `package/` directory from the
-  same tarball instead — integrity is still computed on the tarball first, and the fallback is
-  recorded in the commit message.
 - New actions (`actions/download-artifact`) are pinned to full commit SHAs with version comments;
   `actions/setup-node` reuses the SHA already pinned in `ci.yml`. No action is added at job level
   beyond the pinned checkout/setup/download steps.
@@ -75,10 +72,10 @@ Grouped by `test/packaging/release-tag.test.mjs`:
 - The workflow file must remain readable as the security boundary it is: permissions are declared
   at the top level and overridden only in the staging job.
 
-**Verify:** `pnpm test test/packaging/release-tag.test.mjs` passes;
-`node scripts/check-release-tag.mjs v0.1.0 0.1.0` exits 0 and
-`node scripts/check-release-tag.mjs v0.2.0 0.1.0` exits 1 naming `v0.1.0`;
-`npm stage publish --dry-run` against a locally packed tarball confirms the package spec form.
-`release.yml` itself runs only on a tag push, so its first real execution is Task 06.
+**Verify:** `node --test test/packaging/release-tag.test.mjs` passes; `node
+scripts/check-release-tag.mjs v0.1.0 0.1.0` exits 0 and `node scripts/check-release-tag.mjs v0.2.0
+0.1.0` exits 1 naming `v0.1.0`; `npx npm@11.15.0 stage publish ./<tarball> --dry-run` on a locally
+packed tarball lists the seven files. `release.yml` itself runs only on a tag push, so its first
+real execution is Task 06.
 
 **Commit:** `ci: stage tagged releases on npm for manual approval (#56)`

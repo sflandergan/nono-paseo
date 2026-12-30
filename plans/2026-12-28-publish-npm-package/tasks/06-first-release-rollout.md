@@ -13,12 +13,10 @@ npm package, the GitHub release, the registry submission, and one follow-up issu
 
 **Flow:**
 
-1. **npm account:** confirm the username `sflandergan` is available (or already the maintainer's);
-   create the account with 2FA and a separate email alias, because npm can show the account's
-   address publicly. If the name is taken, stop: the scope must be decided again before any
-   release.
-2. **Placeholder stage:** stage a version by hand once so npm creates the package with its public
-   `0.0.0-stage` placeholder, then reject that staged version.
+1. **npm account:** done; the account `sflandergan` exists. Approving a version needs 2FA on it.
+2. **Placeholder stage:** run `pnpm build` and stage `./dist` by hand once with `npm stage publish
+   ./dist`, so npm creates the package with its public `0.0.0-stage` placeholder, then reject that
+   staged version.
 3. **Trusted publishing:** configure it for `release.yml`, allowing only staging, and disallow
    publishing with tokens. Do this immediately after step 2 — npm drops the configuration unless
    it is used successfully within two days.
@@ -26,10 +24,11 @@ npm package, the GitHub release, the registry submission, and one follow-up issu
 5. **Workflow:** watch `release.yml` pass the tag check, run the CI gate against the packed
    tarball, and stage in the `id-token: write` job; copy the `sha512-<base64>` integrity from the
    staging job summary.
-6. **macOS check:** on a Mac, download the staged tarball with `npm stage download`, confirm its
-   integrity matches the job summary character-for-character, install the unpacked directory in a
-   separate Paseo home, and complete one sandboxed OpenCode turn. On failure: reject the staged
-   version, fix on `main`, and release the next version — never move the tag.
+6. **macOS check:** on a Mac, download the staged tarball with `npm stage download <stage-id>
+   --json`, confirm that the printed integrity equals the one in the job summary, install the
+   unpacked directory in a separate Paseo home, and complete one sandboxed OpenCode turn. On
+   failure: reject the staged version, fix on `main`, and release the next version — never move the
+   tag.
 7. **Approve:** approve `0.1.0` on npm with 2FA, which publishes it as `latest`. If `latest` still
    points at the `0.0.0-stage` placeholder afterwards, set the `latest` tag by hand (documented
    in `docs/RELEASING.md`). Then create the GitHub release from the tag.
@@ -48,8 +47,8 @@ By hand, for `0.1.0` only:
 
 - installing through `npm:` into a fresh Paseo home reports `running` and completes a sandboxed
   OpenCode turn
-- the integrity printed by `npm stage download` on a Mac matches the staging job summary, and the
-  staged tarball's unpacked directory installs and runs before approval
+- the integrity printed by `npm stage download <stage-id> --json` on a Mac matches the staging job
+  summary, and the staged tarball's unpacked directory installs and runs before approval
 
 **Constraints:**
 - Do not start before #58: the placeholder stage, trusted publishing, and provenance all presume

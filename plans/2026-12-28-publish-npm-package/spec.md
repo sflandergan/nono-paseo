@@ -6,8 +6,8 @@ move to a public repository.
 
 ## Goal
 
-Paseo users install a reviewed version of the plugin with one command, without a local build, and get
-fixes through `paseo plugin update`. The first release is `0.1.0`.
+Paseo users install a reviewed version of the plugin with one command, without a local build, and
+get fixes through `paseo plugin update`. The first release is `0.1.0`.
 
 ## Non-goals
 
@@ -38,8 +38,9 @@ entrypoint, and overview from the package root. `pnpm build` writes exactly thes
 | `README.md`, `LICENSE` | copied from the repository root |
 | `THIRD-PARTY-NOTICES` | generated: name, version, and license text of every npm package that esbuild's metafile lists as bundled |
 
-The build fails when a bundled npm package has no license file, so a new dependency cannot ship
-without its notice.
+The notices are needed because the bundled entrypoint contains `lossless-json`, whose MIT license
+requires its copyright and license text in every copy. The build fails when a bundled npm package
+has no license file, so a new dependency cannot ship without its notice.
 
 The root `package.json` is the only place where the version is set. It changes as follows:
 
@@ -52,8 +53,9 @@ The generated `package.json` contains the root's `name`, `version`, `description
 `repository`, and `type`, plus `publishConfig.access: "public"`. It has no `private` field, scripts,
 dependencies, or development dependencies. Without runtime dependencies the package needs no lock.
 
-The plugin id stays `nono-paseo`. The manifest's `description` is updated to cover Docker access and
-is identical to the one in `package.json`, because the registry uses the npm description.
+The plugin id stays `nono-paseo`. The manifest's `description` is updated to cover filtered
+Docker access and Playwright support on macOS. It is identical to the one in `package.json`, because
+the registry uses the npm description.
 
 ### Release workflow
 
@@ -61,15 +63,16 @@ is identical to the one in `package.json`, because the registry uses the npm des
 
 1. **Tag check:** fails unless the tag is `v` followed by the version in `package.json`, and the
    tagged commit is on `main`.
-2. **Verification gate:** calls `ci.yml` through `workflow_call`. The `integration` job packs `dist/`,
-   runs the integration suite against the unpacked tarball, and uploads that same tarball as a
-   workflow artifact.
-3. **Staging:** a separate job downloads the tarball, writes its SHA-512 integrity to the job summary,
-   and runs `npm stage publish` on it.
+2. **Verification gate:** calls `ci.yml` through `workflow_call`. The `integration` job packs
+   `dist/`, runs the integration suite against the unpacked tarball, and uploads that same tarball
+   as a workflow artifact.
+3. **Staging:** a separate job downloads the tarball, writes its SHA-512 integrity to the job
+   summary, and runs `npm stage publish` on it.
 
 Only the staging job has `id-token: write`. It neither checks out the repository nor installs
-dependencies, so no repository or dependency code runs with publishing rights. It requires npm 11.15.0
-or newer. There is no npm token: npm trusts `release.yml` in this repository, and only for staging.
+dependencies, so no repository or dependency code runs with publishing rights. It requires npm
+11.15.0 or newer. There is no npm token: npm trusts `release.yml` in this repository, and only for
+staging.
 
 npm adds provenance automatically, because the repository and package are public.
 
@@ -85,23 +88,23 @@ the decision.
    prerequisites, or limitations changed.
 2. After the merge, the maintainer pushes the tag `v<version>` on `main`.
 3. The release workflow verifies and stages the package.
-4. On a Mac, the maintainer downloads the staged tarball with `npm stage download`, compares its
-   integrity with the job summary, installs the unpacked directory in a separate Paseo home, and
-   completes one sandboxed OpenCode turn.
+4. On a Mac, the maintainer downloads the staged tarball with `npm stage download <stage-id>
+   --json`, compares the printed integrity with the job summary, installs the unpacked directory in
+   a separate Paseo home, and completes one sandboxed OpenCode turn.
 5. The maintainer approves the version, then creates the GitHub release from the tag.
 
-Versioning before `1.0`:
-
-- **Patch:** fixes.
-- **Minor:** breaking changes, a higher minimum Paseo version, or wider sandbox access.
+Before `1.0`, every release increments the minor version, including fixes, as the [SemVer
+FAQ](https://semver.org/#how-should-i-deal-with-revisions-in-the-0yz-initial-development-phase)
+recommends. The GitHub release notes name breaking changes, a higher minimum Paseo version, and
+wider sandbox access.
 
 ## Error handling
 
-- **Tag check or gate fails:** nothing is staged. Fix it on `main` and release a new version; tags are
-  not moved.
+- **Tag check or gate fails:** nothing is staged. Fix it on `main` and release a new version; tags
+  are not moved.
 - **Staging fails:** rerun the job; it uses the same tarball.
 - **macOS check fails:** reject the staged version, fix the problem, and release a new version.
-- **A published version is broken:** publish a fixed patch version, and deprecate the broken one on
+- **A published version is broken:** publish a fixed minor version, and deprecate the broken one on
   npm. Published versions are never replaced.
 - **The registry reviewer objects to the automatic pack pull:** the npm package stays available.
   Requiring users to run `nono pull` themselves becomes a follow-up issue that revisits ADR 0001.
@@ -115,19 +118,22 @@ Versioning before `1.0`:
   - the automatic `nono pull nolabs-ai/opencode` on the first launch without the pack: what it
     downloads, that it can run pack hooks and change the user's OpenCode configuration, and that
     running the command beforehand avoids the automatic pull;
-  - what an agent can read and write, including shared git configuration in linked worktrees;
+  - the profile an agent runs under: the official OpenCode profile, or on macOS the OpenCode
+    Playwright profile, with its accepted risk;
+  - what an agent can read and write, including shared git history and shared git configuration in
+    linked worktrees, the shared `/tmp`, its Docker directories, and host Docker images;
   - limitations: the Linux raw Docker socket gap (#21), readable credentials (#6, #33), and that
     Paseo's own host tools run outside the sandbox.
 
   It must not suggest stronger isolation than the plugin provides.
-- **`README.md`** leads with `paseo plugin install npm:@sflandergan/nono-paseo`, states that this needs
-  `npm` on the daemon's `PATH`, and explains updates. The source build moves to a contributor section.
-  It explains switching from a directory install: remove that plugin first, because both use the same
-  plugin id. Relative links must also work on the npm package page.
+- **`README.md`** leads with `paseo plugin install npm:@sflandergan/nono-paseo`, states that this
+  needs `npm` on the daemon's `PATH`, and explains updates. The source build moves to a contributor
+  section. It explains switching from a directory install: remove that plugin first, because both
+  use the same plugin id. Relative links must also work on the npm package page.
 - **`docs/RELEASING.md`** is new: the release flow, versioning, first-time npm setup, and what to do
   when a step fails. `AGENTS.md` links to it.
-- **`docs/CI.md`, `docs/TESTING.md`, and `docs/ARCHITECTURE.md`** are updated for the release workflow,
-  the tested tarball, and the contents of `dist/`.
+- **`docs/CI.md`, `docs/TESTING.md`, and `docs/ARCHITECTURE.md`** are updated for the release
+  workflow, the tested tarball, and the contents of `dist/`.
 
 ## Testing
 
@@ -144,10 +150,10 @@ Versioning before `1.0`:
 ## Rollout
 
 1. Merge the implementation. It publishes nothing by itself.
-2. Complete #58. Trusted publishing is tied to a specific repository, so it cannot be set up earlier.
+2. Complete #58. Trusted publishing is tied to a specific repository, so it cannot be set up
+   earlier.
 3. Set up npm:
-   - Create the account `sflandergan` with 2FA and a separate email alias, because npm can show the
-     account's address publicly.
+   - The account `sflandergan` already exists. Approving a version needs 2FA on it.
    - Stage a version once by hand. npm then creates the package with a public `0.0.0-stage`
      placeholder; trusted publishing needs an existing package. Reject the staged version.
    - Configure trusted publishing for `release.yml`, allowing only staging, and disallow tokens for
@@ -166,11 +172,7 @@ ui-design: not-required
 
 ## To confirm
 
-These do not change the design, but have not been tried:
+This does not change the design, but has not been tried:
 
-- **During implementation:** `npm stage publish` accepts a prebuilt tarball. Its usage text takes a
-  package spec, as `npm publish` does.
-- **During npm setup:** the npm username `sflandergan` is available or already the maintainer's.
-  Otherwise the scope has to be decided again before the first release.
-- **At the first release:** approving `0.1.0` moves `latest` away from the `0.0.0-stage` placeholder.
-  If it does not, set the tag by hand.
+- **At the first release:** approving `0.1.0` moves `latest` away from the `0.0.0-stage`
+  placeholder. If it does not, set the tag by hand.

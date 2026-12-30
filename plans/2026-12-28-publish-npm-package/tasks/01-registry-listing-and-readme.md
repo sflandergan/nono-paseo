@@ -16,19 +16,29 @@ screen.
 
 `OVERVIEW.md` covers, in this order, and nothing else:
 
-1. **Purpose:** runs Paseo's built-in OpenCode provider under nono; only that provider is supported.
+1. **Purpose:** runs Paseo's built-in OpenCode provider under nono, with filtered Docker access per
+   agent and Playwright Chromium support on macOS; only that provider is supported.
 2. **Prerequisites:** nono and OpenCode on the daemon host; Docker optional (without a usable
    socket an agent still opens, without Docker access).
 3. **Automatic pack pull:** on the first launch of a supported provider without the
    `nolabs-ai/opencode` pack, the plugin runs `nono pull nolabs-ai/opencode`; say what it downloads
    (the signed official pack), that installing and preparing it can run pack hooks and change the
    user's OpenCode configuration, and that running the command beforehand avoids the automatic pull.
-4. **Effective access:** the workspace directory and `/tmp` read-write; the official pack's own
-   grants; the OpenCode runtime directory read-only; for a linked worktree, write access to the
-   shared git configuration in the git common directory (so later host git runs what the agent
-   wrote); the host's GitHub CLI configuration directory read-only (the agent can read the `gh`
-   credential and act within its scopes); Docker only through the per-agent Docker daemon proxy,
-   confined to the agent's own Docker objects and workspace bind mounts.
+4. **Effective access**, as a list:
+   - **Profile:** the official OpenCode profile with its own grants. On macOS, the plugin's OpenCode
+     Playwright profile extends it so that Playwright's Chromium browsers can start; an agent can
+     claim one of their service names and disrupt a Playwright browser outside the sandbox. WebKit
+     and other browsers are not covered.
+   - **Files:** the workspace directory and `/tmp` read-write, where `/tmp` is shared between
+     agents; the OpenCode runtime directory read-only.
+   - **Linked worktrees:** write access to the git common directory. The agent can change or damage
+     shared git history, and later host git runs the shared git configuration and hooks it wrote.
+   - **GitHub:** the host's GitHub CLI configuration directory read-only; the agent can read the
+     `gh` credential and act within its scopes.
+   - **Docker:** access through the per-agent Docker daemon proxy, confined to the agent's own
+     Docker objects and Docker workspace mounts; read-write access to the agent's Docker client
+     configuration directory and buildx directory; image builds can read any image in the host's
+     Docker daemon whose name they know.
 5. **Limitations:** on Linux a sandbox whose user can reach the raw Docker socket can bypass the
    proxy (#21); credentials reachable through the workspace, `/tmp`, pack grants, or the process
    environment stay readable (#6, #33); Paseo's own host tools run outside the sandbox.
