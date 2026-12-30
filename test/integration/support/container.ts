@@ -1,15 +1,12 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { GenericContainer, Wait, type StartedTestContainer } from "testcontainers";
 import { setTrustedContainerUser, stopModelServerQuietly } from "./commands.ts";
 import { uniqueName } from "./fixture-worktree.ts";
 import { hostDocker } from "./host-docker.ts";
+import { assertBuiltArtifact, PACKAGE_FILES, resolvePackageDirectory } from "./npm-package.ts";
 import {
   DAEMON_CONFIG,
   DAEMON_PORT,
@@ -21,26 +18,15 @@ import {
 // Starts the disposable integration container with the unpacked npm package, sharing the Docker
 // socket and a workspace directory with it.
 
+export interface ContainerHandle {
+  readonly container: StartedTestContainer;
+  readonly logs: string[];
+  /** A directory at the same path on the Docker host and in the Paseo container. */
+  readonly mountsDirectory: string;
+}
+
 export const INTEGRATION_DIR = fileURLToPath(new URL("..", import.meta.url));
-export const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const FIXTURES_DIR = join(INTEGRATION_DIR, "fixtures");
-export const DIST_DIR = join(REPOSITORY_ROOT, "dist");
-
-/** Environment variable naming a directory with the plugin package already unpacked. */
-export const PACKAGE_DIRECTORY_VARIABLE = "NONO_PASEO_PACKAGE_DIR";
-
-/** Files the built npm package contains, matching the output of scripts/build.mjs. */
-export const PACKAGE_FILES: readonly string[] = [
-  "LICENSE",
-  "OVERVIEW.md",
-  "README.md",
-  "THIRD-PARTY-NOTICES",
-  "index.server.ts",
-  "package.json",
-  "paseo-plugin.json",
-];
-
-const execFileAsync = promisify(execFile);
 
 /**
  * The Docker builder's idle time for the integration suite, derived from the longest measured gap
@@ -49,51 +35,6 @@ const execFileAsync = promisify(execFile);
  * CI multiplier because even a 10x slower runner gaps ~870 ms, well under 5 s.
  */
 export const DOCKER_BUILDER_IDLE_MS = 5_000;
-
-export interface ContainerHandle {
-  readonly container: StartedTestContainer;
-  readonly logs: string[];
-  /** A directory at the same path on the Docker host and in the Paseo container. */
-  readonly mountsDirectory: string;
-}
-
-/** A Docker volume mounted at its daemon mountpoint path inside the Paseo container. */
-interface SharedMount {
-  readonly volumeName: string;
-  /** The volume's daemon mountpoint, which is also its path in the container. */
-  readonly directory: string;
-}
-
-/** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
-function hostDockerSocket(): string {
-  const dockerHost = process.env["DOCKER_HOST"];
-  return dockerHost?.startsWith("unix://")
-    ? dockerHost.slice("unix://".length)
-    : "/var/run/docker.sock";
-}
-
-/**
- * Reads the mounted socket's group and mode as a container sees them, using a short-lived helper
- * container. Fails when the group cannot write, because no unprivileged user could then connect.
- */
-async function dockerSocketGroup(socketPath: string): Promise<string> {
-  const helper = await new GenericContainer("alpine:3.20")
-    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
-    .withCommand(["sleep", "120"])
-    .start();
-  try {
-    const result = await helper.exec(["stat", "-c", "%g %a", "/var/run/docker.sock"]);
-    const [group = "", mode = "0"] = result.output.trim().split(" ");
-    if ((Number.parseInt(mode, 8) & 0o020) === 0) {
-      throw new Error(
-        `the Docker socket ${socketPath} has mode ${mode} inside containers; the Docker access step needs a socket its group can write`,
-      );
-    }
-    return group;
-  } finally {
-    await helper.stop();
-  }
-}
 
 /**
  * Builds the disposable image, starts the daemon as the unprivileged fixture user with the Docker
@@ -136,30 +77,42 @@ export async function startContainer(t: TestContext): Promise<ContainerHandle> {
   return { container, logs, mountsDirectory: sharedMount.directory };
 }
 
+/** A Docker volume mounted at its daemon mountpoint path inside the Paseo container. */
+interface SharedMount {
+  readonly volumeName: string;
+  /** The volume's daemon mountpoint, which is also its path in the container. */
+  readonly directory: string;
+}
+
+/** The daemon socket to mount; Docker Desktop maps `/var/run/docker.sock` to its own daemon. */
+function hostDockerSocket(): string {
+  const dockerHost = process.env["DOCKER_HOST"];
+  return dockerHost?.startsWith("unix://")
+    ? dockerHost.slice("unix://".length)
+    : "/var/run/docker.sock";
+}
+
 /**
- * The directory holding the unpacked plugin package: the one named by PACKAGE_DIRECTORY_VARIABLE,
- * or dist/ packed and unpacked into a temporary directory removed after the test.
+ * Reads the mounted socket's group and mode as a container sees them, using a short-lived helper
+ * container. Fails when the group cannot write, because no unprivileged user could then connect.
  */
-async function resolvePackageDirectory(t: TestContext): Promise<string> {
-  const configured = process.env[PACKAGE_DIRECTORY_VARIABLE];
-  if (configured !== undefined) {
-    return configured;
+async function dockerSocketGroup(socketPath: string): Promise<string> {
+  const helper = await new GenericContainer("alpine:3.20")
+    .withBindMounts([{ source: socketPath, target: "/var/run/docker.sock", mode: "rw" }])
+    .withCommand(["sleep", "120"])
+    .start();
+  try {
+    const result = await helper.exec(["stat", "-c", "%g %a", "/var/run/docker.sock"]);
+    const [group = "", mode = "0"] = result.output.trim().split(" ");
+    if ((Number.parseInt(mode, 8) & 0o020) === 0) {
+      throw new Error(
+        `the Docker socket ${socketPath} has mode ${mode} inside containers; the Docker access step needs a socket its group can write`,
+      );
+    }
+    return group;
+  } finally {
+    await helper.stop();
   }
-  const temporaryRoot = join(tmpdir(), "nono-paseo");
-  mkdirSync(temporaryRoot, { recursive: true, mode: 0o700 });
-  const workDirectory = mkdtempSync(join(temporaryRoot, "package-"));
-  t.after(() => {
-    rmSync(workDirectory, { recursive: true, force: true });
-  });
-  await execFileAsync("npm", ["pack", "--pack-destination", workDirectory], {
-    cwd: DIST_DIR,
-  });
-  const tarball = readdirSync(workDirectory).find((entry) => entry.endsWith(".tgz"));
-  if (tarball === undefined) {
-    throw new Error(`npm pack wrote no tarball into ${workDirectory}`);
-  }
-  await execFileAsync("tar", ["-xzf", join(workDirectory, tarball), "-C", workDirectory]);
-  return join(workDirectory, "package");
 }
 
 function configureContainer(
@@ -278,69 +231,4 @@ function fixtureCopies(packageDirectory: string) {
       mode: 0o644,
     })),
   ];
-}
-
-function assertBuiltArtifact(packageDirectory: string): void {
-  const entries = readdirSync(packageDirectory).sort();
-  if (
-    entries.length !== PACKAGE_FILES.length ||
-    PACKAGE_FILES.some((fileName, index) => entries[index] !== fileName)
-  ) {
-    throw new Error(
-      `package directory ${packageDirectory} must contain only ${PACKAGE_FILES.join(", ")}, got ${entries.join(", ") || "nothing"}`,
-    );
-  }
-  const manifest = JSON.parse(
-    readFileSync(join(packageDirectory, "paseo-plugin.json"), "utf8"),
-  ) as {
-    id?: unknown;
-  };
-  if (manifest.id !== "nono-paseo") {
-    throw new Error(
-      `paseo-plugin.json in ${packageDirectory} has unexpected id ${String(manifest.id)}`,
-    );
-  }
-  assertArtifactIsNewerThanSources();
-  assertPackagedEntrypointMatchesDist(packageDirectory);
-}
-
-function assertPackagedEntrypointMatchesDist(packageDirectory: string): void {
-  const packagedEntrypoint = join(packageDirectory, "index.server.ts");
-  const builtEntrypoint = join(DIST_DIR, "index.server.ts");
-  if (!readFileSync(packagedEntrypoint).equals(readFileSync(builtEntrypoint))) {
-    throw new Error(
-      `the packaged index.server.ts in ${packageDirectory} does not match ${builtEntrypoint}; rebuild the package`,
-    );
-  }
-}
-
-function assertArtifactIsNewerThanSources(): void {
-  const artifact = join(DIST_DIR, "index.server.ts");
-  const artifactMtime = statSync(artifact).mtimeMs;
-  const newestSource = findNewestSourceFile();
-  if (artifactMtime < newestSource.mtimeMs) {
-    throw new Error(
-      `dist/index.server.ts is older than ${newestSource.path}; rebuild with "pnpm run build" before installing`,
-    );
-  }
-}
-
-function findNewestSourceFile(): { readonly path: string; readonly mtimeMs: number } {
-  let newest = { path: join(REPOSITORY_ROOT, "src"), mtimeMs: 0 };
-  const pending = [newest.path];
-  while (pending.length > 0) {
-    const directory = pending.pop() as string;
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        pending.push(path);
-        continue;
-      }
-      const mtimeMs = statSync(path).mtimeMs;
-      if (mtimeMs > newest.mtimeMs) {
-        newest = { path, mtimeMs };
-      }
-    }
-  }
-  return newest;
 }
