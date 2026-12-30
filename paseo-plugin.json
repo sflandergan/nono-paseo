@@ -1,7 +1,7 @@
 {
   "id": "nono-paseo",
   "name": "nono",
-  "description": "Applies the official nono OpenCode profile to Paseo's built-in OpenCode agents.",
+  "description": "Runs Paseo's built-in OpenCode agents in a nono sandbox, with filtered Docker access per agent and Playwright Chromium support on macOS.",
   "requirements": {
     "paseo": ">=0.21.1"
   }
