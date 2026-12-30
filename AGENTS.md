@@ -36,7 +36,8 @@ Code changes require `pnpm run typecheck`, `pnpm test`, and `pnpm run format:che
 reload/status and a real sandboxed agent turn are verified by the Docker integration suite; see
 `docs/TESTING.md`.
 Documentation-only changes need no verification. If the user explicitly requests narrower
-verification, follow that request and state what was not run.
+verification, follow that request and state what was not run. Releases follow
+[docs/RELEASING.md](docs/RELEASING.md).
 
 ## Permissions
 

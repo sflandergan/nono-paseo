@@ -12,11 +12,17 @@ For code changes, run these package scripts in order:
 
 Documentation-only changes need no application checks.
 
-`pnpm test:integration` runs the built `dist/`, so build first. It also rejects a `dist/` with
-unexpected files or an entrypoint older than `src/`. The suite builds a disposable image, installs
-the artifact into a disposable daemon, requires the exact plugin to reach `running` after reload and
-in the listing, and drives a real sandboxed OpenCode turn against that daemon. Keep plugin
-reload/status, real turns, and daemon cleanup on that disposable daemon.
+`pnpm test:integration` installs the unpacked npm tarball, so build first: `pnpm build &&
+pnpm test:integration` packs `dist/` locally when `NONO_PASEO_PACKAGE_DIR` is unset. The suite
+requires the package to contain only the seven expected files and rejects unexpected files, a
+stale `dist/`, and an entrypoint that differs from `dist/`. The suite builds a disposable image,
+installs the artifact into a disposable daemon, requires the exact plugin to reach `running` after
+reload and in the listing, and drives a real sandboxed OpenCode turn against that daemon. Keep
+plugin reload/status, real turns, and daemon cleanup on that disposable daemon. CI packs the
+package once, points the suite at the unpacked copy, and uploads that tarball on release runs.
+
+Installing through `npm:` and the macOS staged-tarball check stay outside the gate and are done by
+hand.
 
 Running one unit test file whose code imports a shell file as text needs
 `node --experimental-import-text --test <file>`; `pnpm test` sets that flag.
@@ -46,6 +52,7 @@ it is never a skip or a substitute run.
 ## Where tests live
 
 - Unit tests: `test/runtime-security/`
+- Build and release tooling tests: `test/packaging/`
 - Integration suite, scenarios, and fixtures: `test/integration/`
 
 ## Rules
