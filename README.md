@@ -13,10 +13,6 @@ paseo plugin install npm:@sflandergan/nono-paseo
 
 `npm` must be on the Paseo daemon's `PATH`. Update the plugin with `paseo plugin update`.
 
-Switching from a directory install: remove the directory-installed plugin first with
-`paseo plugin remove nono-paseo`, because both installs use the same plugin id, then run the npm
-install. Existing directory installs are not migrated automatically.
-
 Paseo's existing controls manage the plugin after installation:
 
 ```sh
