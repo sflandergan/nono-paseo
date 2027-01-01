@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -7,6 +6,7 @@ import { GenericContainer, Wait, type StartedTestContainer } from "testcontainer
 import { setTrustedContainerUser, stopModelServerQuietly } from "./commands.ts";
 import { uniqueName } from "./fixture-worktree.ts";
 import { hostDocker } from "./host-docker.ts";
+import { assertBuiltArtifact, PACKAGE_FILES, resolvePackageDirectory } from "./npm-package.ts";
 import {
   DAEMON_CONFIG,
   DAEMON_PORT,
@@ -15,13 +15,18 @@ import {
   USER_HOME,
 } from "./paseo-daemon.ts";
 
-// Starts and stops the disposable integration container, sharing the Docker socket and a
-// workspace directory with it.
+// Starts the disposable integration container with the unpacked npm package, sharing the Docker
+// socket and a workspace directory with it.
+
+export interface ContainerHandle {
+  readonly container: StartedTestContainer;
+  readonly logs: string[];
+  /** A directory at the same path on the Docker host and in the Paseo container. */
+  readonly mountsDirectory: string;
+}
 
 export const INTEGRATION_DIR = fileURLToPath(new URL("..", import.meta.url));
-export const REPOSITORY_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const FIXTURES_DIR = join(INTEGRATION_DIR, "fixtures");
-export const DIST_DIR = join(REPOSITORY_ROOT, "dist");
 
 /**
  * The Docker builder's idle time for the integration suite, derived from the longest measured gap
@@ -31,11 +36,45 @@ export const DIST_DIR = join(REPOSITORY_ROOT, "dist");
  */
 export const DOCKER_BUILDER_IDLE_MS = 5_000;
 
-export interface ContainerHandle {
-  readonly container: StartedTestContainer;
-  readonly logs: string[];
-  /** A directory at the same path on the Docker host and in the Paseo container. */
-  readonly mountsDirectory: string;
+/**
+ * Builds the disposable image, starts the daemon as the unprivileged fixture user with the Docker
+ * socket's group, and registers cleanup. The image itself also defaults to that user; the explicit
+ * user keeps the test independent of image metadata changes. The daemon talks to the host daemon
+ * only through the mounted socket.
+ */
+export async function startContainer(t: TestContext): Promise<ContainerHandle> {
+  const packageDirectory = await resolvePackageDirectory(t);
+  assertBuiltArtifact(packageDirectory);
+  const logs: string[] = [];
+  const image = await GenericContainer.fromDockerfile(INTEGRATION_DIR, "Dockerfile")
+    .withCache(false)
+    .build();
+  const socketPath = hostDockerSocket();
+  const socketGroup = await dockerSocketGroup(socketPath);
+  setTrustedContainerUser(`paseo:${socketGroup}`);
+  const sharedMount = await createSharedMount();
+  const container = await configureContainer(
+    image,
+    logs,
+    socketPath,
+    socketGroup,
+    sharedMount,
+    packageDirectory,
+  ).start();
+  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], {
+    user: `paseo:${socketGroup}`,
+  });
+  assert.equal(
+    probe.exitCode,
+    0,
+    "the Paseo daemon's user cannot write to the mounted Docker socket",
+  );
+  t.after(async () => {
+    await stopModelServerQuietly(container);
+    await container.stop();
+    await removeSharedMount(sharedMount);
+  });
+  return { container, logs, mountsDirectory: sharedMount.directory };
 }
 
 /** A Docker volume mounted at its daemon mountpoint path inside the Paseo container. */
@@ -76,51 +115,13 @@ async function dockerSocketGroup(socketPath: string): Promise<string> {
   }
 }
 
-/**
- * Builds the disposable image, starts the daemon as the unprivileged fixture user with the Docker
- * socket's group, and registers cleanup. The image itself also defaults to that user; the explicit
- * user keeps the test independent of image metadata changes. The daemon talks to the host daemon
- * only through the mounted socket.
- */
-export async function startContainer(t: TestContext): Promise<ContainerHandle> {
-  assertBuiltArtifact();
-  const logs: string[] = [];
-  const image = await GenericContainer.fromDockerfile(INTEGRATION_DIR, "Dockerfile")
-    .withCache(false)
-    .build();
-  const socketPath = hostDockerSocket();
-  const socketGroup = await dockerSocketGroup(socketPath);
-  setTrustedContainerUser(`paseo:${socketGroup}`);
-  const sharedMount = await createSharedMount();
-  const container = await configureContainer(
-    image,
-    logs,
-    socketPath,
-    socketGroup,
-    sharedMount,
-  ).start();
-  const probe = await container.exec(["test", "-w", "/var/run/docker.sock"], {
-    user: `paseo:${socketGroup}`,
-  });
-  assert.equal(
-    probe.exitCode,
-    0,
-    "the Paseo daemon's user cannot write to the mounted Docker socket",
-  );
-  t.after(async () => {
-    await stopModelServerQuietly(container);
-    await container.stop();
-    await removeSharedMount(sharedMount);
-  });
-  return { container, logs, mountsDirectory: sharedMount.directory };
-}
-
 function configureContainer(
   image: GenericContainer,
   logs: string[],
   socketPath: string,
   socketGroup: string,
   sharedMount: SharedMount,
+  packageDirectory: string,
 ): GenericContainer {
   return image
     .withUser(`paseo:${socketGroup}`)
@@ -151,7 +152,7 @@ function configureContainer(
     ])
     .withDroppedCapabilities("ALL")
     .withSecurityOpt("no-new-privileges")
-    .withCopyFilesToContainer(fixtureCopies())
+    .withCopyFilesToContainer(fixtureCopies(packageDirectory))
     .withLogConsumer((stream) => {
       stream.on("data", (chunk: Buffer) => {
         logs.push(chunk.toString());
@@ -205,7 +206,7 @@ function materializeHomeCommand(): string {
   ].join(" && ");
 }
 
-function fixtureCopies() {
+function fixtureCopies(packageDirectory: string) {
   return [
     { source: join(FIXTURES_DIR, "setup.mjs"), target: "/fixtures/setup.mjs", mode: 0o644 },
     {
@@ -224,64 +225,10 @@ function fixtureCopies() {
       target: "/fixtures/inspect-runtime-directory.mjs",
       mode: 0o644,
     },
-    {
-      source: join(DIST_DIR, "index.server.ts"),
-      target: "/fixtures/plugin/index.server.ts",
+    ...PACKAGE_FILES.map((fileName) => ({
+      source: join(packageDirectory, fileName),
+      target: `/fixtures/plugin/${fileName}`,
       mode: 0o644,
-    },
-    {
-      source: join(DIST_DIR, "paseo-plugin.json"),
-      target: "/fixtures/plugin/paseo-plugin.json",
-      mode: 0o644,
-    },
+    })),
   ];
-}
-
-function assertBuiltArtifact(): void {
-  const entries = readdirSync(DIST_DIR).sort();
-  if (
-    entries.length !== 2 ||
-    entries[0] !== "index.server.ts" ||
-    entries[1] !== "paseo-plugin.json"
-  ) {
-    throw new Error(`dist must contain only the installable artifact, got ${entries.join(", ")}`);
-  }
-  const manifest = JSON.parse(readFileSync(join(DIST_DIR, "paseo-plugin.json"), "utf8")) as {
-    id?: unknown;
-  };
-  if (manifest.id !== "nono-paseo") {
-    throw new Error(`dist/paseo-plugin.json has unexpected id ${String(manifest.id)}`);
-  }
-  assertArtifactIsNewerThanSources();
-}
-
-function assertArtifactIsNewerThanSources(): void {
-  const artifact = join(DIST_DIR, "index.server.ts");
-  const artifactMtime = statSync(artifact).mtimeMs;
-  const newestSource = findNewestSourceFile();
-  if (artifactMtime < newestSource.mtimeMs) {
-    throw new Error(
-      `dist/index.server.ts is older than ${newestSource.path}; rebuild with "pnpm run build" before installing`,
-    );
-  }
-}
-
-function findNewestSourceFile(): { readonly path: string; readonly mtimeMs: number } {
-  let newest = { path: join(REPOSITORY_ROOT, "src"), mtimeMs: 0 };
-  const pending = [newest.path];
-  while (pending.length > 0) {
-    const directory = pending.pop() as string;
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = join(directory, entry.name);
-      if (entry.isDirectory()) {
-        pending.push(path);
-        continue;
-      }
-      const mtimeMs = statSync(path).mtimeMs;
-      if (mtimeMs > newest.mtimeMs) {
-        newest = { path, mtimeMs };
-      }
-    }
-  }
-  return newest;
 }
