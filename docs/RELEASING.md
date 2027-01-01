@@ -67,6 +67,12 @@ repository must be public first (#58).
   npm dist-tag add @sflandergan/nono-paseo@<version> latest
   ```
 
+- In a fresh Paseo home, install the published package with
+  `paseo plugin install npm:@sflandergan/nono-paseo`. Check that `paseo plugin ls` reports
+  `running`, then complete one sandboxed OpenCode turn. No automated test covers the `npm:` install.
+- Submit `@sflandergan/nono-paseo` to the Paseo plugin registry. The listing is `OVERVIEW.md`, which
+  ships in the package.
+
 ## When a step fails
 
 - **The tag check or gate fails:** nothing is staged. Fix the problem on `main`, release a new
