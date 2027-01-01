@@ -51,7 +51,7 @@ function metafileWithInputs(inputs) {
   };
 }
 
-test("a private package with scripts and dependencies is published as a public package without them", () => {
+test("a private package's scripts and dependencies are excluded from its published manifest", () => {
   const rootManifest = {
     name: "@example/widget-plugin",
     version: "1.4.0",
@@ -146,7 +146,7 @@ test("a bundled package is listed with its name, version, and full license text"
   }
 });
 
-test("a package with two bundled files is listed once", async () => {
+test("two bundled files from one package produce a single notice, not one per file", async () => {
   const fixture = await createFixture();
   try {
     const licenseText = "Example two-files license text.\n";
@@ -174,7 +174,7 @@ test("a package with two bundled files is listed once", async () => {
   }
 });
 
-test("a bundled package with a scoped name is listed once under its full name", async () => {
+test("a scoped bundled package is listed under its full scoped name, not truncated", async () => {
   const fixture = await createFixture();
   try {
     const licenseText = "Example scoped tool license text.\n";

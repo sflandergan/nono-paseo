@@ -54,7 +54,7 @@ function findBundledPackages(metafile, repositoryRoot) {
   const packageDirectories = new Set();
   for (const inputPath of Object.keys(metafile.inputs)) {
     const absolutePath = resolve(repositoryRoot, inputPath);
-    const packageDirectory = packageDirectoryFor(absolutePath);
+    const packageDirectory = bundledPackageDirectoryForInputPath(absolutePath);
     if (packageDirectory !== null) {
       packageDirectories.add(packageDirectory);
     }
@@ -62,7 +62,9 @@ function findBundledPackages(metafile, repositoryRoot) {
   return [...packageDirectories].sort();
 }
 
-function packageDirectoryFor(absolutePath) {
+// Returns the node_modules package directory that owns a bundled input's absolute path, handling
+// @scope/name packages, or null when the path is not under a node_modules directory.
+function bundledPackageDirectoryForInputPath(absolutePath) {
   const segments = absolutePath.split(sep);
   const nodeModulesIndex = segments.lastIndexOf("node_modules");
   if (nodeModulesIndex === -1) {
