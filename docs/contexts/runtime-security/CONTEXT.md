@@ -121,6 +121,16 @@ The host, with an optional port, of the registry a Docker image name belongs to,
 `localhost:5000`; `docker.io` when the name has none.
 _Avoid_: Registry, registry URL
 
+**Docker image name**:
+The full name of an image in the host's Docker daemon: Docker registry host, repository path, and
+tag, such as `docker.io/library/app:latest`. A name can be moved to a different image.
+_Avoid_: Image tag, when the full name is meant
+
+**Writable image prefix**:
+The beginning of a Docker image name under which a project's agents may build, tag, load, or delete
+images. It does not limit which images they may run or read.
+_Avoid_: Allowed image prefix, image allowlist
+
 **Docker CLI plugin**:
 A host binary, such as `docker-compose` or `docker-buildx`, that the Docker CLI runs as a
 subcommand.
