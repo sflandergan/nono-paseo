@@ -52,8 +52,15 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
-      - name: Install npm 11.15.0
-        run: npm install --global npm@11.15.0
+      - name: Check the bundled npm can stage packages
+        run: |
+          version="$(npm --version)"
+          major="${version%%.*}"
+          minor="$(printf '%s' "$version" | cut -d. -f2)"
+          if [ "$major" -lt 11 ] || { [ "$major" -eq 11 ] && [ "$minor" -lt 15 ]; }; then
+            echo "Bundled npm $version cannot stage packages; npm 11.15.0 or newer is required" >&2
+            exit 1
+          fi
       - name: Write the npm package integrity to the job summary
         run: |
           tarballs=(./*.tgz)
