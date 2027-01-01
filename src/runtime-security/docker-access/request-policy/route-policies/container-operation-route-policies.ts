@@ -34,6 +34,7 @@ const VISIBLE_FIELDS_OF_OTHER_CONTAINERS = [
   "State",
   "Status",
   "Ports",
+  "Labels",
 ] as const;
 
 export const containerOperationRoutePolicies: readonly DockerRoutePolicy[] = [

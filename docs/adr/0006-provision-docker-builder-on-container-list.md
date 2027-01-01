@@ -62,3 +62,6 @@ This adds a provisioning trigger to the per-agent Docker builder introduced by A
 - Rollback is reverting the container-list branch of the provisioning step and the `Created`
   field. Builders already created are ordinary Agent Docker objects and are removed on archive as
   today.
+
+Note added 2027-01-01 (#63): reduced rows for other containers also carry `Labels`, because clients
+such as testcontainers read labels from every row.

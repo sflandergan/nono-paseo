@@ -141,7 +141,7 @@ test("a daemon error reply without a message is relayed with the status and look
   assert.equal(messageOf(reply), "Docker daemon answered 500 to /containers/web/json");
 });
 
-test("a container listing shows other containers reduced to their visible fields", async (t) => {
+test("a container listing shows other containers with their labels but without their mounts", async (t) => {
   const fixture = await startFixture(t);
   const id = await createAgentContainer(fixture, "web");
   const rows = (await send(fixture, "GET", "/v1.56/containers/json?all=1")).json as Array<
@@ -152,6 +152,7 @@ test("a container listing shows other containers reduced to their visible fields
     "Created",
     "Id",
     "Image",
+    "Labels",
     "Names",
     "Ports",
     "State",
