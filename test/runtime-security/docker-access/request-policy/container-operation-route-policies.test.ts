@@ -277,7 +277,7 @@ const OTHER_ROW = {
   Command: "postgres --password=x",
 };
 
-test("[container-list] the agent's containers are listed in full and others only by Id, Names, Image, Created, State, Status, and Ports", () => {
+test("[container-list] the agent's containers are listed in full and other containers with their labels but without their mounts or command", () => {
   const request = read({
     path: "/containers/json",
     query: "all=1&limit=10&size=1&filters=%7B%7D",
@@ -294,6 +294,7 @@ test("[container-list] the agent's containers are listed in full and others only
     State: "running",
     Status: "Up 2 minutes",
     Ports: [],
+    Labels: { secret: "value" },
   });
   assert.deepEqual(Object.keys(filtered[1] as object), [
     "Id",
@@ -303,7 +304,9 @@ test("[container-list] the agent's containers are listed in full and others only
     "State",
     "Status",
     "Ports",
+    "Labels",
   ]);
+  assert.deepEqual((filtered[1] as Record<string, unknown>)["Labels"], OTHER_ROW.Labels);
   assert.deepEqual(daemonBody, [AGENT_ROW, OTHER_ROW]);
 });
 

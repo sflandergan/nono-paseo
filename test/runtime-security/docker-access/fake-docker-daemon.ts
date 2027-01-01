@@ -761,6 +761,7 @@ function listRow(container: FakeContainer): Record<string, unknown> {
     State: "running",
     Status: "Up",
     Ports: [],
+    Labels: { ...container.labels },
     Mounts: mountPoints(container).length === 0 ? [{ Source: "/secret" }] : mountPoints(container),
   };
 }
