@@ -58,4 +58,4 @@ exact command and exit code (`docs/TESTING.md`).
 
 | | Task | Objective | File |
 |---|---|---|---|
-| [ ] | 01 Keep labels on other containers | Other containers' rows in the container list carry their labels | [tasks/01-keep-labels-on-other-containers.md](tasks/01-keep-labels-on-other-containers.md) |
+| [x] | 01 Keep labels on other containers | Other containers' rows in the container list carry their labels | [tasks/01-keep-labels-on-other-containers.md](tasks/01-keep-labels-on-other-containers.md) |
