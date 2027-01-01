@@ -335,6 +335,11 @@ For code changes, run `pnpm run typecheck`, `pnpm test`, `pnpm run format:check`
 and `pnpm test:integration` in that order. See [Testing and Verification](https://github.com/sflandergan/nono-paseo/blob/main/docs/TESTING.md) for the
 gate and test layout.
 
+## Contributing
+
+Pull requests start with a spec and a plan, which the maintainer approves before any implementation.
+See [CONTRIBUTING.md](https://github.com/sflandergan/nono-paseo/blob/main/CONTRIBUTING.md).
+
 ## Issues
 
 Report bugs and request features at https://github.com/sflandergan/nono-paseo/issues.
