@@ -35,12 +35,13 @@ point to ADR 0013; the version is set to 0.2.0.
    remaining text may claim the plugin pulls the pack.
 3. `docs/ARCHITECTURE.md`: ownership bullet changes from "pulling the missing official pack
    once" to checking that the official OpenCode pack is installed; the process-boundary
-   sentence presenting the automatic pack pull as trusted plugin execution is removed or
-   rewritten so the manual, user-run pull is the trusted operation that can run pack hooks
-   and change OpenCode configuration.
-4. `docs/features/profile-application.md`: the Official pack bullet states the pack is always
-   checked and a missing pack refuses the opening; the Failures bullet drops "or pulled"; the
-   entry-point descriptions say `prepare-opencode-profile.ts` checks the pack (not ensures)
+   sentence about the automatic pack pull is rewritten to say that the user's manual pull of
+   the official OpenCode pack is trusted host execution outside the sandbox, which can run pack
+   hooks and change OpenCode configuration, and links ADR 0013
+   (`adr/0013-manual-official-pack-pull.md`).
+4. `docs/features/profile-application.md`: the "Official pack" bullet is relabelled "Official
+   OpenCode pack" and states the pack is always checked and a missing pack
+   refuses the opening; the Failures bullet drops "or pulled"; the entry-point descriptions say `prepare-opencode-profile.ts` checks the pack (not ensures)
    and `opencode-pack.ts` checks it and refuses when missing; the ADR 0001 decision entry is
    replaced by ADR 0013 (`../adr/0013-manual-official-pack-pull.md`) summarising the manual
    pull decision.
@@ -55,10 +56,12 @@ point to ADR 0013; the version is set to 0.2.0.
 
 **Constraints:**
 - No remaining automatic-pull claims or ADR 0001 links in the touched files.
+- Write "official OpenCode pack" instead of "official pack" in the text this task rewrites
+  (`docs/contexts/runtime-security/CONTEXT.md`).
 - Documentation and the version field only — no `src/` or `test/` changes in this task.
 - Post-merge release steps (tag, staged release, registry comment) stay out of scope.
 
 **Verify:** `pnpm build` succeeds and the generated `dist/package.json` reports version
-0.2.0; `grep -rn "0001\|automatic pull" OVERVIEW.md README.md docs/ARCHITECTURE.md docs/features/profile-application.md docs/features/index.md docs/RELEASING.md` returns no matches
+0.2.0; `grep -niE '0001|automatic (pack )?pull|bootstrap|recheck|pulled once|pulling the|and pulls|or pulled|failed pull|plugin runs' OVERVIEW.md README.md docs/ARCHITECTURE.md docs/features/profile-application.md docs/features/index.md docs/RELEASING.md` returns no matches
 
 **Commit:** `docs: require a manual official OpenCode pack pull (#75)`

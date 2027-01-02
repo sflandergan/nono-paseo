@@ -13,6 +13,8 @@ restored even when a step fails.
   scenario as refusal-then-manual-pull; reuses the existing support helpers in
   `test/integration/support/` (`agents.ts`, `commands.ts`,
   `opencode-server-processes.ts`) unchanged
+- Modify: `test/integration/profile-application.test.ts` — renames the subtest that runs this
+  scenario; its position in the suite stays
 
 **Declarations:**
 
@@ -41,10 +43,11 @@ scenarioMissingNonoPack(t, environment, agent)
    (existing setup), then reads the installed pack version and removes the pack, asserting
    `profile show` now fails — all as today.
 2. Refused opening: attempts to create an agent with marker `missing-pack` and asserts the
-   creation rejects and the rejection message contains the exact missing-pack message from
-   Task 01 — the quoted pack name, `is not installed`, the `nono pull nolabs-ai/opencode`
-   command, and the daemon's-host instruction. (A refused creation returns no handle, so
-   nothing is added to the environment's tracked agents and nothing needs archiving.)
+   creation rejects and the rejection message contains this full text:
+   `The official OpenCode pack "nolabs-ai/opencode" is not installed. Run "nono pull nolabs-ai/opencode" on the Paseo daemon's host as the user that runs the daemon, then open the agent again. The pull can run pack hooks and change your OpenCode configuration.`
+   Assert that it is contained, not equal, because Paseo prefixes the plugin's error.
+   (A refused creation returns no handle, so nothing is added to the environment's tracked
+   agents and nothing needs archiving.)
 3. Still missing, nothing started: asserts `profile show` still fails; waits for no nono
    servers, then asserts no inspected server carries the `missing-pack` marker.
 4. Manual pull: runs `nono pull nolabs-ai/opencode@<packVersion> --force` in the container
@@ -58,8 +61,12 @@ scenarioMissingNonoPack(t, environment, agent)
 
 **Test scenarios:**
 
-`test/integration/scenarios/missing-nono-pack.ts` (run by
-`test/integration/profile-application.test.ts`):
+`test/integration/profile-application.test.ts` — one subtest, replacing "a missing nono pack is
+pulled before the OpenCode launch":
+
+- a missing official OpenCode pack refuses the opening until the user pulls it
+
+The subtest runs `scenarioMissingNonoPack`, which proves both outcomes:
 
 - with the official OpenCode pack removed, opening an agent is refused with the manual pull
   command, the pack is still missing, and no OpenCode server starts for the refused agent
@@ -70,7 +77,7 @@ scenarioMissingNonoPack(t, environment, agent)
 - Reuse existing support helpers; add no new support files and change no other scenario.
 - The pack is restored in `finally` even when a step fails, at the version recorded before
   removal.
-- Assert the message text appears in the rejection — not merely that creation throws — and
+- Assert the full message text appears in the rejection — not merely that creation throws — and
   assert no server for the refused marker, not merely that no nono server is running.
 - Follow `docs/TESTING.md`: an unavailable Docker, daemon, or artifact is reported as
   unavailable or failed with the exact command and exit code, never as a skip.

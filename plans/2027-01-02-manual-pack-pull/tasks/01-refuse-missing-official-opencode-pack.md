@@ -67,8 +67,10 @@ agent.open.before
 
 `test/runtime-security/profile-application/opencode-pack.test.ts`:
 
-- checking the official OpenCode profile runs nono profile show — an installed usable pack
-  resolves, with that inspection as the only nono call
+- an installed official OpenCode pack passes the check without any other nono command —
+  `profile show nolabs-ai/opencode --json` is the only nono call; replaces "checking the
+  official OpenCode profile runs nono profile show" and "an installed official pack is not
+  pulled"
 - a missing official OpenCode pack is refused with the manual pull command — rejects with the
   exact message above, and `profile show` is the only nono call (no pull)
 - after a missing official OpenCode pack is refused, the check passes once the pack is
@@ -77,8 +79,10 @@ agent.open.before
 - an unparsable profile description prevents an OpenCode launch
 - an unresolved profile description prevents an OpenCode launch
 - cancelling an OpenCode launch stops the prerequisite check
+- an opening that is out of time is refused before nono runs — with a deadline in the past,
+  rejects with today's hook-budget message and makes no nono call
 - an installed but unusable official OpenCode profile is refused and no other nono command
-  runs
+  runs — replaces "an installed but unusable profile is not pulled"
 
 Removed with the automatic pull: the pull-and-recheck, failed-pull, shared-pull, and
 cancel-during-pull tests, and the fake nono's `pull` handling (a marker the test flips itself
@@ -93,10 +97,12 @@ may remain so the no-caching scenario can install the pack between calls).
   OpenCode profile
 - an opening on macOS checks that the official OpenCode pack is installed
 - an opening on macOS with a missing official OpenCode pack is refused with the manual pull
-  command and writes no profile file — fake nono no longer handles `pull`; asserts the exact
-  message, no warnings, and no profile file
+  command and writes no profile file — replaces "an opening on macOS that cannot pull the
+  missing official OpenCode pack is refused"; fake nono no longer handles `pull`; asserts the
+  exact message, no warnings, and no profile file
 
-All other existing scenarios in both files stay, adapted only to the renamed function.
+Existing scenarios listed above without a replacement note stay, adapted only to the renamed
+function.
 
 **Constraints:**
 - The missing-pack message is verbatim as in Flow step 1 (build it from `OPENCODE_PACK` so
@@ -106,8 +112,10 @@ All other existing scenarios in both files stay, adapted only to the renamed fun
 - Unusable, unreadable, cancelled, and out-of-time behavior and message texts are unchanged
   from today.
 - Update the file-purpose/JSDoc comments in both source files (no "ensures the pack" or
-  automatic-pull wording); follow `docs/CODING_GUIDELINES.md` file organisation, and include
-  the changed-code audit in the handoff report.
+  automatic-pull wording), and write "official OpenCode pack" instead of "official pack" in the
+  comments this task rewrites (`docs/contexts/runtime-security/CONTEXT.md`).
+- Follow `docs/CODING_GUIDELINES.md` file organisation, and include the changed-code audit in
+  the handoff report.
 
 **Verify:** `pnpm run typecheck && node --experimental-import-text --test test/runtime-security/profile-application/opencode-pack.test.ts test/runtime-security/profile-application/prepare-opencode-profile.test.ts && pnpm run format:check` — all scenarios pass
 

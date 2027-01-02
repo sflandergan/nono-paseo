@@ -18,8 +18,10 @@ src/runtime-security/profile-application/
 test/runtime-security/profile-application/
 ├─ opencode-pack.test.ts (modified)
 └─ prepare-opencode-profile.test.ts (modified)
-test/integration/scenarios/
-└─ missing-nono-pack.ts (modified)
+test/integration/
+├─ profile-application.test.ts (modified)
+└─ scenarios/
+   └─ missing-nono-pack.ts (modified)
 docs/
 ├─ ARCHITECTURE.md (modified)
 ├─ RELEASING.md (modified)
@@ -61,6 +63,12 @@ ADR 0013 already landed with the spec.
   rejection and proves no server started by finding no server with the refused attempt's
   marker after waiting for no nono servers — the spec states the observable outcomes, not the
   assertion mechanics; the distinct marker makes the refusal unambiguous.
+- Task 01 adds a unit test for an opening that is out of time — the spec keeps that behavior
+  unchanged, and no existing test covers it.
+- One unit test for an installed usable pack replaces two existing ones that assert the same
+  single nono call.
+- `docs/ARCHITECTURE.md` keeps a trust-boundary sentence, now about the user's manual pull and
+  linking ADR 0013 — the spec asks only for a check instead of a pull.
 - The `package.json` 0.2.0 bump lands in the documentation task — `docs/RELEASING.md` groups
   the version change with the `OVERVIEW.md`/README updates in one release step.
 
