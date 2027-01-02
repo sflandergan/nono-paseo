@@ -230,6 +230,7 @@ test("a failing nono profile check prevents an OpenCode launch", async () => {
       (error: unknown) => {
         assert.ok(error instanceof Error);
         assert.match(error.message, /nolabs-ai\/opencode/i);
+        assert.match(error.message, /is unavailable: profile not found/);
         assert.match(error.message, /nono pull nolabs-ai\/opencode/i);
         return true;
       },
