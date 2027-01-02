@@ -14,21 +14,28 @@ context](contexts/runtime-security/CONTEXT.md).
 - **Paseo:** Workspaces and agent identity, provider selection, the hook, server and process
   lifecycle, plugin enable/disable.
 - **nono:** Pack download and installation, profile resolution, pack preparation, OS enforcement.
-- **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
-  OpenCode runtime directory, git access for linked worktrees (git common directory read-write),
-  and read-only access to the GitHub CLI configuration directory; checking prerequisites;
-  checking that the official OpenCode pack is installed; writing the OpenCode Playwright profile on
-  macOS; running the per-agent Docker daemon proxy and its Docker request policy; determining and
-  serving each agent's Docker workspace mounts; creating, starting, idling, and removing each
-  agent's Docker builder, writing its buildx builder definition, preparing its Docker client
-  configuration directory, and serving the host Docker daemon's images as build bases through the
-  Docker builder's Docker image mirror.
+- **nono-paseo:**
+  - **Openings and grants:** selecting the openings of supported providers; the workspace scope, the
+    OpenCode runtime directory, git access for linked worktrees (git common directory read-write),
+    and read-only access to the GitHub CLI configuration directory.
+  - **Prerequisites and profile:** checking prerequisites, including that the official OpenCode pack
+    is installed; writing the OpenCode Playwright profile on macOS.
+  - **Docker daemon proxy and mounts:** running the per-agent Docker daemon proxy and its Docker
+    request policy; determining and serving each agent's Docker workspace mounts.
+  - **Docker builder:** creating, starting, idling, and removing each agent's Docker builder;
+    writing its buildx builder definition; preparing the agent's Docker client configuration
+    directory; serving the host Docker daemon's images as build bases through the Docker image
+    mirror.
 
 ## Hook boundary
 
-The entrypoint registers `agent.open.before` (profile preparation with the official OpenCode pack
-check, then Docker access, then profile application) and `agent.archive.after` (Docker access), and
-its cleanup closes every Docker daemon proxy listener.
+The entrypoint registers:
+
+- `agent.open.before` checks that the official OpenCode pack exists and prepares the profile, then
+  opens Docker access, then applies the profile.
+- `agent.archive.after` handles Docker access.
+
+The entrypoint's cleanup closes every Docker daemon proxy listener.
 
 ## Process and trust boundary
 
