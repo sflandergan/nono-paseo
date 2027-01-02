@@ -26,12 +26,16 @@ const USABLE_PACK = JSON.stringify({
   workdir: {},
 });
 
-/** Reports the official pack as installed while `pack-installed` exists; every pull fails. */
+const MISSING_PACK_MESSAGE =
+  `The official OpenCode pack "nolabs-ai/opencode" is not installed. Run ` +
+  `"nono pull nolabs-ai/opencode" on the Paseo daemon's host as the user that runs the daemon, ` +
+  `then open the agent again. The pull can run pack hooks and change your OpenCode configuration.`;
+
+/** Reports the official OpenCode pack as installed while `pack-installed` exists. */
 const FAKE_NONO = `#!/bin/sh
 PATH=/usr/bin:/bin
 directory=$(dirname "$0")
 printf '%s\\n' "$*" >> "$directory/commands"
-if [ "$1" = "pull" ]; then echo 'registry unreachable' >&2; exit 1; fi
 if [ -f "$directory/pack-installed" ]; then printf '%s' '${USABLE_PACK}'; exit 0; fi
 echo 'nono: Profile not found: nolabs-ai/opencode' >&2
 exit 1
@@ -124,10 +128,14 @@ test("an opening on macOS checks that the official OpenCode pack is installed", 
   );
 });
 
-test("an opening on macOS that cannot pull the missing official OpenCode pack is refused", async (t) => {
+test("an opening on macOS with a missing official OpenCode pack is refused with the manual pull command", async (t) => {
   const fixture = await createFixture(t, { packInstalled: false });
 
-  await assert.rejects(prepareOn("darwin", fixture), /automatic pull.*registry unreachable/s);
+  await assert.rejects(prepareOn("darwin", fixture), (error: unknown) => {
+    assert.ok(error instanceof Error);
+    assert.equal(error.message, MISSING_PACK_MESSAGE);
+    return true;
+  });
 
   assert.deepEqual(fixture.warnings, []);
   await assert.rejects(stat(openCodePlaywrightProfilePath(fixture.paseoHome)), { code: "ENOENT" });
