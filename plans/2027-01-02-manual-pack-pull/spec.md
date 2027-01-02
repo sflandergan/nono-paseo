@@ -33,8 +33,18 @@ The message for a missing pack:
 The result is not cached. After the user pulls the pack, the next launch works without reloading the
 plugin.
 
-A launch never continues without nono. If the pack disappears between the check and the launch,
-`nono run` fails with "Profile not found" and does not pull (tested with nono 0.84.0).
+Every platform behaves the same. On macOS, the launch applies the OpenCode Playwright profile, a
+file the plugin writes that extends the official OpenCode profile. It is not a pack of its own, so
+the official OpenCode pack is the only one the user pulls. The check covers that pack directly and
+runs before the profile file is written, so a refused launch writes no file.
+
+The check must stay on `nono profile show`, before any other nono command that uses the profile. With
+nono 0.84.0, `profile show` only reports a missing pack, but `nono why` and `nono run` offer to
+install it, for both profiles. Without a terminal they fail, unless `NONO_AUTO_MIGRATE=1` is set,
+which nono documents as installing without asking. The plugin never sets that variable. These
+commands run only after the check has passed, so this matters only if the pack disappears in between
+and the user has set the variable; the plugin adds no safeguard for that case. A launch never
+continues without nono.
 
 ## Architecture
 
@@ -60,7 +70,7 @@ Unit tests in `opencode-pack.test.ts`:
 - The tests for the automatic pull are removed.
 
 `prepare-opencode-profile.test.ts`: the macOS case for a failed pull becomes a refusal for a missing
-pack, and its fake nono no longer handles `pull`.
+pack, and its fake nono no longer handles `pull`. It still proves that no profile file is written.
 
 The integration scenario `missing-nono-pack.ts`:
 
