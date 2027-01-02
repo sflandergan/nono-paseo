@@ -29,7 +29,10 @@ export interface ApplyProfileOptions {
   readonly docker: AgentLaunchDockerAccess | null;
   /** The time by which the launch must be ready, in epoch milliseconds; Paseo's hook budget. */
   readonly deadline: number;
-  /** Receives the single warning when macOS profile-file preparation falls back to the official pack. */
+  /**
+   * Receives the single warning when macOS profile-file preparation falls back to the official
+   * OpenCode pack.
+   */
   readonly logger: PluginLogger;
   /** Overrides the host platform in tests. */
   readonly platform?: NodeJS.Platform;
