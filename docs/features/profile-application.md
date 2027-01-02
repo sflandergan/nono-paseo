@@ -55,10 +55,10 @@ Browser tests on macOS have two requirements:
   official OpenCode profile when that write fails.
 - `src/runtime-security/profile-application/opencode-pack.ts` — checks the official OpenCode pack
   and refuses the opening when it is missing.
-- `src/runtime-security/profile-application/opencode-profile.ts` — the official pack name and the
-  profiles a launch can apply.
+- `src/runtime-security/profile-application/opencode-profile.ts` — the official OpenCode pack
+  name and the profiles a launch can apply.
 - `src/runtime-security/profile-application/opencode-playwright-profile.ts` — the OpenCode
-  Playwright profile's content: the official pack plus the one Mach-registration rule for
+  Playwright profile's content: the official OpenCode pack plus the one Mach-registration rule for
   Playwright's Chromium browsers.
 - `src/runtime-security/profile-application/opencode-playwright-profile-file.ts` — the profile
   file's location and writing.

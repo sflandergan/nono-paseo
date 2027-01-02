@@ -103,6 +103,6 @@ ADR 0013 already landed with the spec.
 
 | Checkbox | Task | Objective | Link |
 |---|---|---|---|
-| ☐ | 01 Refuse a missing official OpenCode pack instead of pulling it | Replace the automatic pull with a single check that refuses a missing pack with the manual-pull message; unit tests prove refusal, single nono call, and no caching | [tasks/01-refuse-missing-official-opencode-pack.md](tasks/01-refuse-missing-official-opencode-pack.md) |
-| ☐ | 02 Rewrite the missing-pack integration scenario for a manual pull | Scenario proves a missing pack refuses the opening with the message and starts no server, then a manual pull in the container lets the next opening run under nono | [tasks/02-rewrite-missing-pack-integration-scenario.md](tasks/02-rewrite-missing-pack-integration-scenario.md) |
-| ☐ | 03 Document the manual official OpenCode pack pull | Docs describe a check instead of a pull and link ADR 0013; version set to 0.2.0 | [tasks/03-document-manual-pack-pull.md](tasks/03-document-manual-pack-pull.md) |
+| ☑ | 01 Refuse a missing official OpenCode pack instead of pulling it | Replace the automatic pull with a single check that refuses a missing pack with the manual-pull message; unit tests prove refusal, single nono call, and no caching | [tasks/01-refuse-missing-official-opencode-pack.md](tasks/01-refuse-missing-official-opencode-pack.md) |
+| ☑ | 02 Rewrite the missing-pack integration scenario for a manual pull | Scenario proves a missing pack refuses the opening with the message and starts no server, then a manual pull in the container lets the next opening run under nono | [tasks/02-rewrite-missing-pack-integration-scenario.md](tasks/02-rewrite-missing-pack-integration-scenario.md) |
+| ☑ | 03 Document the manual official OpenCode pack pull | Docs describe a check instead of a pull and link ADR 0013; version set to 0.2.0 | [tasks/03-document-manual-pack-pull.md](tasks/03-document-manual-pack-pull.md) |
