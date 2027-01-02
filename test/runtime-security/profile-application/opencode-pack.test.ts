@@ -6,6 +6,7 @@ import test from "node:test";
 import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
 import { resolveFilePath } from "../../../src/runtime-security/profile-application/file-path.ts";
 import { checkOpenCodePack } from "../../../src/runtime-security/profile-application/opencode-pack.ts";
+import { MISSING_PACK_MESSAGE } from "./missing-pack-message.ts";
 
 /** The official OpenCode pack check before a launch. */
 
@@ -18,10 +19,6 @@ const usableProfileDescription = JSON.stringify({
   network: {},
   workdir: {},
 });
-const MISSING_PACK_MESSAGE =
-  `The official OpenCode pack "nolabs-ai/opencode" is not installed. Run ` +
-  `"nono pull nolabs-ai/opencode" on the Paseo daemon's host as the user that runs the daemon, ` +
-  `then open the agent again. The pull can run pack hooks and change your OpenCode configuration.`;
 
 interface NonoFixture {
   readonly executable: string;

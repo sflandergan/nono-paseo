@@ -22,6 +22,7 @@ import { resolvePaseoHomeDirectory } from "../../src/runtime-security/paseo-home
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
 import { findNonoExecutable } from "../../src/runtime-security/profile-application/nono-executable.ts";
 import { prepareOpenCodeProfile } from "../../src/runtime-security/profile-application/prepare-opencode-profile.ts";
+import { MISSING_PACK_MESSAGE } from "./profile-application/missing-pack-message.ts";
 import {
   noGitHubCliConfiguration,
   withPluginEnvironment,
@@ -39,11 +40,6 @@ const PROFILE_DESCRIPTION = JSON.stringify({
   network: {},
   workdir: {},
 });
-
-const MISSING_PACK_MESSAGE =
-  `The official OpenCode pack "nolabs-ai/opencode" is not installed. Run ` +
-  `"nono pull nolabs-ai/opencode" on the Paseo daemon's host as the user that runs the daemon, ` +
-  `then open the agent again. The pull can run pack hooks and change your OpenCode configuration.`;
 
 const FAKE_NONO = `#!/bin/sh
 PATH=/usr/bin:/bin
