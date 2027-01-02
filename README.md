@@ -32,9 +32,10 @@ You install these host prerequisites; the plugin resolves and checks them:
 - A Paseo installation that satisfies the bundled manifest's requirements.
 - A `nono` executable on the Paseo daemon's `PATH`; the plugin resolves it there.
 - The official OpenCode pack (`nolabs-ai/opencode`), installed with `nono pull nolabs-ai/opencode`
-  on the Paseo daemon's host as the user that runs the daemon. The pull downloads the signed pack;
-  its installation and preparation can run pack hooks and add OpenCode plugin/skill wiring in user
-  configuration.
+  on the Paseo daemon's host as the user that runs the daemon.
+  `nono pull nolabs-ai/opencode@<version>` installs a specific version, and the plugin accepts any
+  installed version whose profile is usable. The pull downloads the signed pack; its installation
+  and preparation can run pack hooks and add OpenCode plugin/skill wiring in user configuration.
 - An OpenCode binary available to Paseo's built-in OpenCode provider.
 - A Docker daemon reachable at a unix socket (`DOCKER_HOST=unix://…` or `/var/run/docker.sock`).
   Optional: without a usable socket the agent still opens, just without Docker access.
