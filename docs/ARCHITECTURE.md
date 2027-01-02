@@ -17,10 +17,10 @@ context](contexts/runtime-security/CONTEXT.md).
 - **nono-paseo:** Selecting the openings of supported providers; supplying the workspace scope, the
   OpenCode runtime directory, git access for linked worktrees (git common directory read-write),
   and read-only access to the GitHub CLI configuration directory; checking prerequisites;
-  pulling the missing official pack once; writing the OpenCode Playwright profile on macOS; running
-  the per-agent Docker daemon proxy and its Docker request policy; determining and serving each
-  agent's Docker workspace mounts; creating, starting, idling, and removing each agent's Docker
-  builder, writing its buildx builder definition, preparing its Docker client configuration
+  checking that the official OpenCode pack is installed; writing the OpenCode Playwright profile on
+  macOS; running the per-agent Docker daemon proxy and its Docker request policy; determining and
+  serving each agent's Docker workspace mounts; creating, starting, idling, and removing each
+  agent's Docker builder, writing its buildx builder definition, preparing its Docker client
   directory, and serving the host Docker daemon's images as build bases through the Docker
   builder's Docker image mirror.
 
@@ -33,8 +33,9 @@ The entrypoint registers `agent.open.before` (Docker access, then profile applic
 
 The plugin is trusted code on the daemon host; the sandbox covers only the OpenCode server launched
 through the returned prefix and its descendants. Paseo host tools, plugin-defined host operations,
-and the rest of Paseo's orchestration are outside it. The automatic pack pull is also trusted host
-execution: it can run pack hooks and change OpenCode plugin/skill configuration. The launch never
+and the rest of Paseo's orchestration are outside it. The user's manual pull of the official
+OpenCode pack is trusted host execution outside the sandbox: it can run pack hooks and change
+OpenCode configuration (see [ADR 0013](adr/0013-manual-official-pack-pull.md)). The launch never
 retries unsandboxed, and beyond the workspace scope and `/tmp` its write grants are the git common
 directory of a linked worktree — which lets the agent write the shared git configuration and
 hooks that git later runs on the host (an accepted wide permission, see
