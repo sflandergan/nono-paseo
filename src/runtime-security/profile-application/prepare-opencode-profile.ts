@@ -2,7 +2,7 @@ import { describeError } from "../error-description.ts";
 import type { PluginLogger } from "../plugin-logger.ts";
 import type { DirectoryPath } from "./directory-path.ts";
 import type { FilePath } from "./file-path.ts";
-import { ensureOpenCodePack, type EnsureOpenCodePackOptions } from "./opencode-pack.ts";
+import { checkOpenCodePack, type CheckOpenCodePackOptions } from "./opencode-pack.ts";
 import { OPENCODE_PACK, type OpenCodeProfile } from "./opencode-profile.ts";
 import {
   openCodePlaywrightProfilePath,
@@ -11,7 +11,7 @@ import {
 
 /** Prepares the profile an opening's launch applies on the current platform. */
 
-export interface PrepareOpenCodeProfileOptions extends EnsureOpenCodePackOptions {
+export interface PrepareOpenCodeProfileOptions extends CheckOpenCodePackOptions {
   readonly nonoExecutable: FilePath;
   readonly paseoHome: DirectoryPath;
   readonly logger: PluginLogger;
@@ -20,17 +20,18 @@ export interface PrepareOpenCodeProfileOptions extends EnsureOpenCodePackOptions
 }
 
 /**
- * Ensures the official pack on every platform, because the OpenCode Playwright profile extends it;
- * a pack that cannot be made usable refuses the opening. On macOS, then rewrites the OpenCode
- * Playwright profile's file, because nono reads the profile from disk, and returns its path. If
- * only that write fails, warns once with the path and cause and returns the official pack, so the
- * launch stays sandboxed. Other platforms use the official pack and write nothing.
+ * Checks the official OpenCode pack on every platform, because the OpenCode Playwright profile
+ * extends it; a missing or unusable official OpenCode pack refuses the opening. On macOS, then
+ * rewrites the OpenCode Playwright profile's file, because nono reads the profile from disk, and
+ * returns its path. If only that write fails, warns once with the path and cause and returns the
+ * official OpenCode profile, so the launch stays sandboxed. Other platforms use the official
+ * OpenCode profile and write nothing.
  */
 export async function prepareOpenCodeProfile(
   options: PrepareOpenCodeProfileOptions,
 ): Promise<OpenCodeProfile> {
   const { nonoExecutable, paseoHome, logger, signal, deadline } = options;
-  await ensureOpenCodePack(nonoExecutable, { signal, deadline });
+  await checkOpenCodePack(nonoExecutable, { signal, deadline });
   if ((options.platform ?? process.platform) !== "darwin") return OPENCODE_PACK;
   const path = openCodePlaywrightProfilePath(paseoHome);
   try {

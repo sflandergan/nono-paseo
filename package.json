@@ -1,6 +1,6 @@
 {
   "name": "@sflandergan/nono-paseo",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "Runs Paseo's built-in OpenCode agents in a nono sandbox, with filtered Docker access per agent and Playwright Chromium support on macOS.",
   "license": "Apache-2.0",

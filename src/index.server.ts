@@ -3,8 +3,11 @@ import { agentIdFrom } from "./runtime-security/agent-id.ts";
 import { hookDeadlineFrom } from "./runtime-security/hook-budget.ts";
 import { isSupportedProvider } from "./runtime-security/supported-provider.ts";
 import { createDockerAccess } from "./runtime-security/docker-access/docker-access.ts";
+import { resolvePaseoHomeDirectory } from "./runtime-security/paseo-home.ts";
 import type { PluginLogger } from "./runtime-security/plugin-logger.ts";
 import { applyProfile } from "./runtime-security/profile-application/apply-profile.ts";
+import { findNonoExecutable } from "./runtime-security/profile-application/nono-executable.ts";
+import { prepareOpenCodeProfile } from "./runtime-security/profile-application/prepare-opencode-profile.ts";
 import { resolveProfileScope } from "./runtime-security/profile-application/profile-scope.ts";
 
 /**
@@ -29,12 +32,21 @@ const contribution: PluginServerContribution = (server) => {
       const deadline = hookDeadlineFrom();
       const agentId = agentIdFrom(request.agentId);
       const scope = await resolveProfileScope(request, context);
+      const paseoHome = await resolvePaseoHomeDirectory();
+      const nonoExecutable = await findNonoExecutable();
+      const profile = await prepareOpenCodeProfile({
+        nonoExecutable,
+        paseoHome,
+        signal: context.signal,
+        deadline,
+        logger: consoleLogger,
+      });
       const docker = await dockerAccess.openAgent(agentId, context, deadline);
       const opening = await applyProfile(request, context, {
         docker,
-        deadline,
         scope,
-        logger: consoleLogger,
+        nonoExecutable,
+        profile,
       });
       if (docker !== null && opening.wrap !== undefined) {
         await dockerAccess.prepareMounts(agentId, scope, opening.wrap, {

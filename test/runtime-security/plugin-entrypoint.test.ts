@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -18,7 +18,11 @@ import {
   resolveDirectoryPath,
 } from "../../src/runtime-security/profile-application/directory-path.ts";
 import { hookDeadlineFrom } from "../../src/runtime-security/hook-budget.ts";
+import { resolvePaseoHomeDirectory } from "../../src/runtime-security/paseo-home.ts";
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
+import { findNonoExecutable } from "../../src/runtime-security/profile-application/nono-executable.ts";
+import { prepareOpenCodeProfile } from "../../src/runtime-security/profile-application/prepare-opencode-profile.ts";
+import { MISSING_PACK_MESSAGE } from "./profile-application/missing-pack-message.ts";
 import {
   noGitHubCliConfiguration,
   withPluginEnvironment,
@@ -36,6 +40,23 @@ const PROFILE_DESCRIPTION = JSON.stringify({
   network: {},
   workdir: {},
 });
+
+const FAKE_NONO = `#!/bin/sh
+PATH=/usr/bin:/bin
+directory=$(dirname "$0")
+printf '%s\\n' "$*" >> "$directory/calls"
+if [ "$1" = "profile" ] && [ "$2" = "show" ] && [ "$3" = "nolabs-ai/opencode" ] && [ "$4" = "--json" ]; then
+  if [ ! -f "$directory/pack-installed" ]; then
+    echo 'nono: Profile not found: nolabs-ai/opencode' >&2
+    exit 1
+  fi
+fi
+case "$*" in
+  why*) printf '{"status":"allowed","access":"read+write"}' ;;
+  *"--format manifest"*) printf '{"filesystem":{"deny":[]}}' ;;
+  *) printf '%s' '${PROFILE_DESCRIPTION}' ;;
+esac
+`;
 
 const RECORDING_DOCKER = `#!/bin/sh
 PATH=/usr/bin:/bin
@@ -65,25 +86,18 @@ interface Fixture {
  * under /tmp rather than the platform temporary directory because macOS temporary paths are long
  * enough to push the agent's socket path past the unix socket path limit.
  */
-async function createFixture(t: TestContext): Promise<Fixture> {
+async function createFixture(
+  t: TestContext,
+  { packInstalled = true }: { readonly packInstalled?: boolean } = {},
+): Promise<Fixture> {
   const parent = join("/tmp", "nono-paseo");
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const root = await mkdtemp(join(parent, "entry-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binDirectory = join(root, "bin");
   await mkdir(binDirectory);
-  await writeFile(
-    join(binDirectory, "nono"),
-    `#!/bin/sh
-PATH=/usr/bin:/bin
-case "$*" in
-  why*) printf '{"status":"allowed","access":"read+write"}' ;;
-  *"--format manifest"*) printf '{"filesystem":{"deny":[]}}' ;;
-  *) printf '%s' '${PROFILE_DESCRIPTION}' ;;
-esac
-`,
-    { mode: 0o755 },
-  );
+  await writeFile(join(binDirectory, "nono"), FAKE_NONO, { mode: 0o755 });
+  if (packInstalled) await writeFile(join(binDirectory, "pack-installed"), "");
   await installDocker(binDirectory, RECORDING_DOCKER);
   await writeFile(join(binDirectory, "docker-compose"), "#!/bin/sh\n", { mode: 0o755 });
   await writeFile(join(binDirectory, "docker-buildx"), "#!/bin/sh\n", { mode: 0o755 });
@@ -321,10 +335,19 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
       },
       async () => {
         const request = openRequest(fixture);
-        const withoutDocker = await applyProfile(request, hookContext(), {
-          docker: null,
-          deadline: hookDeadlineFrom(),
+        const context = hookContext();
+        const nonoExecutable = await findNonoExecutable();
+        const profile = await prepareOpenCodeProfile({
+          nonoExecutable,
+          paseoHome: await resolvePaseoHomeDirectory(),
           logger: { warn: () => {} },
+          signal: context.signal,
+          deadline: hookDeadlineFrom(),
+        });
+        const withoutDocker = await applyProfile(request, context, {
+          docker: null,
+          nonoExecutable,
+          profile,
         });
         const first = await installed.open({ request }, hookContext());
         const second = await installed.open(
@@ -339,6 +362,36 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
   assert.deepEqual(result.second.wrap, result.withoutDocker.wrap);
   assert.deepEqual(result.second.env, result.withoutDocker.env);
   assert.equal(warnings.filter((message) => message.includes("DOCKER_HOST uses tcp://")).length, 1);
+  await installed.cleanup();
+});
+
+test("an opening with a missing official OpenCode pack is refused before any Docker access is set up", async (t) => {
+  const fixture = await createFixture(t, { packInstalled: false });
+  const installed = installContribution(t);
+  await assert.rejects(
+    openThroughContribution(fixture, installed, openRequest(fixture), {
+      DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, MISSING_PACK_MESSAGE);
+      return true;
+    },
+  );
+  await assert.rejects(stat(join(fixture.paseoHome, "nono-paseo")), { code: "ENOENT" });
+  await installed.cleanup();
+});
+
+test("an opening of a supported provider checks the official OpenCode pack once", async (t) => {
+  const fixture = await createFixture(t);
+  const installed = installContribution(t);
+  await openThroughContribution(fixture, installed, openRequest(fixture), {
+    DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+  });
+  const calls = (await readFile(join(fixture.binDirectory, "calls"), "utf8"))
+    .split("\n")
+    .filter((call) => call !== "");
+  assert.equal(calls.filter((call) => call === "profile show nolabs-ai/opencode --json").length, 1);
   await installed.cleanup();
 });
 

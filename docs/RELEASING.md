@@ -92,9 +92,6 @@ repository must be public first (#58).
 - **The macOS check fails:** reject the staged version, fix the problem, and release a new version.
 - **A published version is broken:** publish a fixed minor version and deprecate the broken one.
   Published versions are never replaced.
-- **The registry reviewer objects to the automatic pack pull:** the npm package stays available.
-  Requiring a manual `nono pull` becomes a follow-up issue that revisits
-  [ADR 0001](adr/0001-automatic-official-pack-bootstrap.md).
 
 ## Why it is built this way
 

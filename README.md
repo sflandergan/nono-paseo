@@ -31,22 +31,19 @@ You install these host prerequisites; the plugin resolves and checks them:
 
 - A Paseo installation that satisfies the bundled manifest's requirements.
 - A `nono` executable on the Paseo daemon's `PATH`; the plugin resolves it there.
+- The official OpenCode pack (`nolabs-ai/opencode`), installed with `nono pull nolabs-ai/opencode`
+  on the Paseo daemon's host as the user that runs the daemon.
+  `nono pull nolabs-ai/opencode@<version>` installs a specific version, and the plugin accepts any
+  installed version whose profile is usable. The pull downloads the signed pack; its installation
+  and preparation can run pack hooks and add OpenCode plugin/skill wiring in user configuration.
 - An OpenCode binary available to Paseo's built-in OpenCode provider.
 - A Docker daemon reachable at a unix socket (`DOCKER_HOST=unix://…` or `/var/run/docker.sock`).
   Optional: without a usable socket the agent still opens, just without Docker access.
 
-The official `nolabs-ai/opencode` pack does not need a separate setup step. On the first launch of
-a supported provider where the profile is missing, the plugin runs a full
-`nono pull nolabs-ai/opencode` and rechecks before starting the agent. It does not update an
-already installed pack.
+The plugin never pulls or updates the official OpenCode pack; before starting an agent it checks
+that the pack is installed. Review the upstream pack before installing it with `nono pull`.
 
-Enabling the plugin therefore authorizes a trusted host operation: `nono pull` fetches the signed
-pack, and its installation and preparation can run hooks and add OpenCode plugin/skill wiring in
-user configuration. Review the upstream pack before the first launch of a supported provider. The
-decision to bootstrap it automatically is recorded in
-[ADR 0001](https://github.com/sflandergan/nono-paseo/blob/main/docs/adr/0001-automatic-official-pack-bootstrap.md).
-
-A missing `nono` executable, a failed pull or recheck, or another unusable prerequisite refuses the
+A missing official OpenCode pack, a missing `nono` executable, or another failed check refuses the
 launch and reports the failed check with a corrective action. The plugin never installs nono or
 OpenCode or retries unsandboxed.
 

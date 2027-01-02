@@ -5,11 +5,13 @@ import { join } from "node:path";
 import test from "node:test";
 import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { unixSocketPath } from "../../../src/runtime-security/docker-access/unix-socket-path.ts";
-import { hookDeadlineFrom } from "../../../src/runtime-security/hook-budget.ts";
-import type { PluginLogger } from "../../../src/runtime-security/plugin-logger.ts";
-import { applyProfile } from "../../../src/runtime-security/profile-application/apply-profile.ts";
+import {
+  applyProfile,
+  type ApplyProfileOptions,
+} from "../../../src/runtime-security/profile-application/apply-profile.ts";
 import { resolveDirectoryPath } from "../../../src/runtime-security/profile-application/directory-path.ts";
 import { resolveFilePath } from "../../../src/runtime-security/profile-application/file-path.ts";
+import { OPENCODE_PACK } from "../../../src/runtime-security/profile-application/opencode-profile.ts";
 import { noGitHubCliConfiguration, withPluginEnvironment } from "./plugin-environment.ts";
 
 /** Applies the nono OpenCode profile to opening requests with scope, git, and Docker grants. */
@@ -23,7 +25,6 @@ const usableProfileDescription = JSON.stringify({
   network: {},
   workdir: {},
 });
-const silentLogger: PluginLogger = { warn: () => {} };
 
 interface LaunchFixture {
   readonly root: string;
@@ -34,7 +35,7 @@ interface LaunchFixture {
   cleanup(): Promise<void>;
 }
 
-async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
+async function createLaunchFixture(): Promise<LaunchFixture> {
   await mkdir(fixtureParent, { recursive: true, mode: 0o700 });
   await chmod(fixtureParent, 0o700);
   const root = await mkdtemp(join(fixtureParent, "apply-"));
@@ -46,18 +47,16 @@ async function createLaunchFixture(includeNono = true): Promise<LaunchFixture> {
   await mkdir(runtimeDirectory, { recursive: true });
   const openCodeRuntimeDirectory = await realpath(runtimeDirectory);
 
-  if (includeNono) {
-    const argumentLog = join(root, "arguments.log");
-    const script = [
-      "#!/bin/sh",
-      "PATH=/usr/bin:/bin",
-      `printf '%s\\n' "$@" > '${argumentLog}'`,
-      `printf '%s' '${usableProfileDescription}'`,
-      "exit 0",
-    ].join("\n");
-    await writeFile(executable, script, { mode: 0o755 });
-    await chmod(executable, 0o755);
-  }
+  const argumentLog = join(root, "arguments.log");
+  const script = [
+    "#!/bin/sh",
+    "PATH=/usr/bin:/bin",
+    `printf '%s\\n' "$@" > '${argumentLog}'`,
+    `printf '%s' '${usableProfileDescription}'`,
+    "exit 0",
+  ].join("\n");
+  await writeFile(executable, script, { mode: 0o755 });
+  await chmod(executable, 0o755);
 
   return {
     root,
@@ -86,6 +85,22 @@ function withFixtureEnvironment<T>(
     },
     operation,
   );
+}
+
+type FixtureLaunchOptions = Partial<Pick<ApplyProfileOptions, "docker" | "profile">>;
+
+/** Applies a profile with the fixture's nono executable and the official OpenCode profile by default. */
+async function applyProfileWithFixture(
+  fixture: LaunchFixture,
+  request: PluginSessionOpenRequest,
+  context: PluginHookContext,
+  options: FixtureLaunchOptions = {},
+): Promise<PluginSessionOpenRequest> {
+  return applyProfile(request, context, {
+    docker: options.docker ?? null,
+    nonoExecutable: await resolveFilePath(fixture.executable, "nono executable"),
+    profile: options.profile ?? OPENCODE_PACK,
+  });
 }
 
 function isMissingPathError(error: unknown): boolean {
@@ -226,25 +241,35 @@ function assertUnrelatedFieldsPreserved(
 }
 
 test("an agent whose provider is not OpenCode opens unmodified", async () => {
-  const request = createRequest({ provider: "claude-code" });
-  const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
-    docker: null,
-    deadline: hookDeadlineFrom(),
-    logger: silentLogger,
-  });
+  const fixture = await createLaunchFixture();
+  try {
+    const request = createRequest({ provider: "claude-code" });
+    const result = await applyProfileWithFixture(
+      fixture,
+      request,
+      createContext({ failOnWorkspaceAccess: true }),
+    );
 
-  assert.deepEqual(result, request);
+    assert.deepEqual(result, request);
+  } finally {
+    await fixture.cleanup();
+  }
 });
 
 test("a provider id that only resembles opencode opens unmodified", async () => {
-  const request = createRequest({ provider: "opencode-custom" });
-  const result = await applyProfile(request, createContext({ failOnWorkspaceAccess: true }), {
-    docker: null,
-    deadline: hookDeadlineFrom(),
-    logger: silentLogger,
-  });
+  const fixture = await createLaunchFixture();
+  try {
+    const request = createRequest({ provider: "opencode-custom" });
+    const result = await applyProfileWithFixture(
+      fixture,
+      request,
+      createContext({ failOnWorkspaceAccess: true }),
+    );
 
-  assert.deepEqual(result, request);
+    assert.deepEqual(result, request);
+  } finally {
+    await fixture.cleanup();
+  }
 });
 
 test("a missing Paseo home prevents an OpenCode launch", async () => {
@@ -252,11 +277,11 @@ test("a missing Paseo home prevents an OpenCode launch", async () => {
   try {
     await withPluginEnvironment({ PATH: fixture.binDirectory, PASEO_HOME: undefined }, async () => {
       await assert.rejects(
-        applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
-          docker: null,
-          deadline: hookDeadlineFrom(),
-          logger: silentLogger,
-        }),
+        applyProfileWithFixture(
+          fixture,
+          createRequest(),
+          createContext({ failOnWorkspaceAccess: true }),
+        ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
           assert.match(error.message, /PASEO_HOME/);
@@ -279,11 +304,11 @@ test("an invalid Paseo home prevents an OpenCode launch", async () => {
       { PATH: fixture.binDirectory, PASEO_HOME: missingHome },
       async () => {
         await assert.rejects(
-          applyProfile(createRequest(), createContext({ failOnWorkspaceAccess: true }), {
-            docker: null,
-            deadline: hookDeadlineFrom(),
-            logger: silentLogger,
-          }),
+          applyProfileWithFixture(
+            fixture,
+            createRequest(),
+            createContext({ failOnWorkspaceAccess: true }),
+          ),
           (error: unknown) => {
             assert.ok(error instanceof Error);
             assert.match(error.message, /Paseo home directory/i);
@@ -308,14 +333,14 @@ test("an agent-supplied Paseo home cannot change the read-only launch grant", as
     await mkdir(requested, { recursive: true });
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({
           cwd: requested,
           env: { PASEO_HOME: agentPaseoHome },
           metadata: { PASEO_HOME: agentPaseoHome },
         }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -345,11 +370,11 @@ test("an OpenCode launch gets the profile for every opening reason and purpose",
             background: (reasonIndex + purposeIndex) % 2 === 0,
           });
 
-          const result = await applyProfile(request, createContext({ directory: workspace }), {
-            docker: null,
-            deadline: hookDeadlineFrom(),
-            logger: silentLogger,
-          });
+          const result = await applyProfileWithFixture(
+            fixture,
+            request,
+            createContext({ directory: workspace }),
+          );
 
           assert.ok(result.wrap, `${reason}/${purpose} should receive a launch wrap`);
           assert.equal(result.wrap[0], await realpath(fixture.executable));
@@ -363,38 +388,31 @@ test("an OpenCode launch gets the profile for every opening reason and purpose",
   }
 });
 
-test("an OpenCode agent opened on macOS launches with the OpenCode Playwright profile", async () => {
+test("a launch uses the supplied OpenCode Playwright profile", async () => {
   const fixture = await createLaunchFixture();
   try {
+    const profilePath = join(fixture.root, "opencode-playwright.json");
+    await writeFile(profilePath, "{}\n", "utf8");
+    const profile = await resolveFilePath(profilePath, "OpenCode Playwright profile");
+
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(createRequest({ cwd: fixture.root }), createContext(), {
-        docker: null,
-        deadline: hookDeadlineFrom(),
-        logger: silentLogger,
-        platform: "darwin",
+      applyProfileWithFixture(fixture, createRequest({ cwd: fixture.root }), createContext(), {
+        profile,
       }),
     );
 
     assert.ok(result.wrap);
-    assert.equal(
-      argumentAfter(result.wrap, "--profile"),
-      await realpath(join(fixture.paseoHome, "nono-paseo", "profiles", "opencode-playwright.json")),
-    );
+    assert.equal(argumentAfter(result.wrap, "--profile"), profile);
   } finally {
     await fixture.cleanup();
   }
 });
 
-test("an OpenCode agent opened on Linux launches with the official OpenCode profile", async () => {
+test("a launch uses the supplied official OpenCode profile", async () => {
   const fixture = await createLaunchFixture();
   try {
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(createRequest({ cwd: fixture.root }), createContext(), {
-        docker: null,
-        deadline: hookDeadlineFrom(),
-        logger: silentLogger,
-        platform: "linux",
-      }),
+      applyProfileWithFixture(fixture, createRequest({ cwd: fixture.root }), createContext()),
     );
 
     assert.ok(result.wrap);
@@ -413,10 +431,10 @@ test("an agent attached to a local workspace scopes the profile to the workspace
     const canonicalWorkspace = await realpath(workspace);
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ workspaceId: "workspace-1", cwd: requested }),
         createContext({ directory: workspace }),
-        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -440,10 +458,10 @@ test("an agent attached to a worktree workspace uses the worktree rather than th
     const canonicalWorktree = await realpath(worktree);
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ workspaceId: "workspace-1", cwd: worktree }),
         createContext({ directory: worktree }),
-        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -464,10 +482,10 @@ test("an OpenCode agent without a workspace scopes the profile to its requested 
     const canonicalRequested = await realpath(requested);
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ workspaceId: null, cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -480,14 +498,14 @@ test("an OpenCode agent without a workspace scopes the profile to its requested 
 });
 
 test("a missing requested directory prevents an OpenCode launch", async () => {
-  const fixture = await createLaunchFixture(false);
+  const fixture = await createLaunchFixture();
   try {
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(
+        applyProfileWithFixture(
+          fixture,
           createRequest({ workspaceId: null, cwd: join(fixture.root, "missing") }),
           createContext(),
-          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -503,14 +521,14 @@ test("a missing requested directory prevents an OpenCode launch", async () => {
 });
 
 test("unavailable workspace data prevents an OpenCode launch", async () => {
-  const fixture = await createLaunchFixture(false);
+  const fixture = await createLaunchFixture();
   try {
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(
+        applyProfileWithFixture(
+          fixture,
           createRequest({ workspaceId: "workspace-1", cwd: fixture.root }),
           createContext({ directory: null }),
-          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -526,7 +544,7 @@ test("unavailable workspace data prevents an OpenCode launch", async () => {
 });
 
 test("an agent directory outside its workspace prevents launch", async () => {
-  const fixture = await createLaunchFixture(false);
+  const fixture = await createLaunchFixture();
   try {
     const workspace = join(fixture.root, "workspace");
     const outside = join(fixture.root, "workspace-other");
@@ -535,10 +553,10 @@ test("an agent directory outside its workspace prevents launch", async () => {
 
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(
+        applyProfileWithFixture(
+          fixture,
           createRequest({ workspaceId: "workspace-1", cwd: outside }),
           createContext({ directory: workspace }),
-          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
         (error: unknown) => {
           assert.ok(error instanceof Error);
@@ -565,11 +583,7 @@ test("a different wrap set by an earlier hook prevents an OpenCode launch", asyn
 
     await withFixtureEnvironment(fixture, async () => {
       await assert.rejects(
-        applyProfile(request, createContext(), {
-          docker: null,
-          deadline: hookDeadlineFrom(),
-          logger: silentLogger,
-        }),
+        applyProfileWithFixture(fixture, request, createContext()),
         (error: unknown) => {
           assert.ok(error instanceof Error);
           assert.match(error.message, /different launch arguments/i);
@@ -591,18 +605,14 @@ test("re-applying the profile to an already-wrapped OpenCode request keeps the s
     await mkdir(requested, { recursive: true });
 
     await withFixtureEnvironment(fixture, async () => {
-      const first = await applyProfile(createRequest({ cwd: requested }), createContext(), {
-        docker: null,
-        deadline: hookDeadlineFrom(),
-        logger: silentLogger,
-      });
+      const first = await applyProfileWithFixture(
+        fixture,
+        createRequest({ cwd: requested }),
+        createContext(),
+      );
       assert.ok(first.wrap);
 
-      const second = await applyProfile(first, createContext(), {
-        docker: null,
-        deadline: hookDeadlineFrom(),
-        logger: silentLogger,
-      });
+      const second = await applyProfileWithFixture(fixture, first, createContext());
 
       assert.deepEqual(second.wrap, first.wrap);
     });
@@ -631,11 +641,7 @@ test("applying the profile preserves unrelated launch settings", async () => {
     });
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(request, createContext({ directory: workspace }), {
-        docker: null,
-        deadline: hookDeadlineFrom(),
-        logger: silentLogger,
-      }),
+      applyProfileWithFixture(fixture, request, createContext({ directory: workspace })),
     );
 
     assert.ok(result.wrap);
@@ -657,13 +663,12 @@ test("a supplied Docker daemon proxy socket adds its connect-only grant and envi
     );
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
         {
           docker: { socketPath, buildx: null, dockerClientConfigurationDirectory: null },
-          deadline: hookDeadlineFrom(),
-          logger: silentLogger,
         },
       ),
     );
@@ -706,7 +711,8 @@ test("a Docker client configuration is granted read-write and its plugins read-o
     );
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
         {
@@ -718,8 +724,6 @@ test("a Docker client configuration is granted read-write and its plugins read-o
               dockerCliPluginFiles: [composePluginPath, buildxPluginPath],
             },
           },
-          deadline: hookDeadlineFrom(),
-          logger: silentLogger,
         },
       ),
     );
@@ -757,7 +761,8 @@ test("a Docker client configuration directory sets DOCKER_CONFIG", async () => {
     );
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
         {
@@ -769,8 +774,6 @@ test("a Docker client configuration directory sets DOCKER_CONFIG", async () => {
               dockerCliPluginFiles: [],
             },
           },
-          deadline: hookDeadlineFrom(),
-          logger: silentLogger,
         },
       ),
     );
@@ -803,7 +806,8 @@ test("a launch whose Docker client configuration directory could not be created 
     );
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ cwd: requested }),
         createContext({ failOnWorkspaceAccess: true }),
         {
@@ -812,8 +816,6 @@ test("a launch whose Docker client configuration directory could not be created 
             buildx: { directory: buildxDirectory, builderName: "nono-paseo" },
             dockerClientConfigurationDirectory: null,
           },
-          deadline: hookDeadlineFrom(),
-          logger: silentLogger,
         },
       ),
     );
@@ -837,10 +839,10 @@ test("a linked worktree workspace launches with write access to its git common d
     const worktree = await createLinkedWorktreeScope(fixture.root);
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ workspaceId: "workspace-1", cwd: worktree.scopePath }),
         createContext({ directory: worktree.scopePath }),
-        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -863,10 +865,10 @@ test("a malformed git file launches without git grants", async () => {
     await writeFile(join(worktree.scopePath, ".git"), "broken pointer\n", "utf8");
 
     const result = await withFixtureEnvironment(fixture, () =>
-      applyProfile(
+      applyProfileWithFixture(
+        fixture,
         createRequest({ workspaceId: null, cwd: worktree.scopePath }),
         createContext({ failOnWorkspaceAccess: true }),
-        { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
       ),
     );
 
@@ -893,10 +895,10 @@ test("a host GitHub CLI configuration directory adds a read grant", async () => 
     const result = await withFixtureEnvironment(
       fixture,
       () =>
-        applyProfile(
+        applyProfileWithFixture(
+          fixture,
           createRequest({ cwd: requested }),
           createContext({ failOnWorkspaceAccess: true }),
-          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
       { GH_CONFIG_DIR: gitHubPath },
     );
@@ -921,10 +923,10 @@ test("a missing GitHub CLI configuration directory launches without a GitHub CLI
     const result = await withFixtureEnvironment(
       fixture,
       () =>
-        applyProfile(
+        applyProfileWithFixture(
+          fixture,
           createRequest({ cwd: requested }),
           createContext({ failOnWorkspaceAccess: true }),
-          { docker: null, deadline: hookDeadlineFrom(), logger: silentLogger },
         ),
       { GH_CONFIG_DIR: join(fixture.root, "missing-gh") },
     );

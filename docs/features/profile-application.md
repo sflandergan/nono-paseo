@@ -8,7 +8,7 @@ directory scope.
 - **macOS:** the OpenCode Playwright profile, rewritten on every opening at
   `<PASEO_HOME>/nono-paseo/profiles/opencode-playwright.json`.
 - **Other platforms:** the official OpenCode profile; no profile file is written.
-- **Official pack:** always checked, and pulled once when missing, because both profiles need it.
+- **Official OpenCode pack:** always checked, because both profiles need it.
 - **Docker workspace mounts:** judged by the denied paths of the profile the agent runs with.
 
 Browser tests on macOS have two requirements:
@@ -33,7 +33,8 @@ Browser tests on macOS have two requirements:
 - **The profile file cannot be written or resolved:** one warning, and the launch uses the official
   OpenCode profile.
 - **The Paseo home is missing or invalid:** the opening is refused.
-- **nono is missing, or the official pack cannot be checked or pulled:** the opening is refused.
+- **nono is missing, or the official OpenCode pack is missing, unusable, or cannot be checked:**
+  the opening is refused.
 - **nono rejects the profile:** the launch fails and is never retried unsandboxed.
 - **Git or GitHub CLI discovery fails:** nothing is granted and the launch continues.
 
@@ -49,24 +50,20 @@ Browser tests on macOS have two requirements:
 - `src/runtime-security/profile-application/` — profile application: provider and scope
   selection, OpenCode runtime directory resolution, git directory resolution, GitHub CLI
   configuration directory resolution, prerequisite checks, and nono launch construction.
-- `src/runtime-security/profile-application/prepare-opencode-profile.ts` — ensures the official
-  pack, chooses the profile for the platform, writes it on macOS, and falls back to the official
-  profile when that write fails.
-- `src/runtime-security/profile-application/opencode-pack.ts` — checks the official pack and pulls
-  it when missing.
-- `src/runtime-security/profile-application/opencode-profile.ts` — the official pack name and the
-  profiles a launch can apply.
+- `src/runtime-security/profile-application/prepare-opencode-profile.ts` — checks the official
+  OpenCode pack, chooses the profile for the platform, writes it on macOS, and falls back to the
+  official OpenCode profile when that write fails.
+- `src/runtime-security/profile-application/opencode-pack.ts` — checks the official OpenCode pack.
+- `src/runtime-security/profile-application/opencode-profile.ts` — the official OpenCode pack
+  name and the profiles a launch can apply.
 - `src/runtime-security/profile-application/opencode-playwright-profile.ts` — the OpenCode
-  Playwright profile's content: the official pack plus the one Mach-registration rule for
+  Playwright profile's content: the official OpenCode pack plus the one Mach-registration rule for
   Playwright's Chromium browsers.
 - `src/runtime-security/profile-application/opencode-playwright-profile-file.ts` — the profile
   file's location and writing.
 
 ## Non-obvious Decisions
 
-- [ADR 0001](../adr/0001-automatic-official-pack-bootstrap.md) — a missing official pack is
-  pulled once on the first launch of a supported provider and never updated when already
-  installed; a failed pull or recheck fails the launch closed.
 - [ADR 0002](../adr/0002-read-only-git-access-for-linked-worktrees.md) — a linked worktree's git
   common directory is granted read-write, only when the git directory links back to the
   workspace, accepting that the agent can rewrite the shared git configuration and plant hooks
@@ -78,3 +75,5 @@ Browser tests on macOS have two requirements:
 - [ADR 0009](../adr/0009-opencode-playwright-profile-on-macos.md) — macOS launches use a
   plugin-owned profile so Playwright's Chromium browsers can start; WebKit, other browsers, and GPU
   access are not covered.
+- [ADR 0013](../adr/0013-manual-official-pack-pull.md) — the plugin never pulls the official
+  OpenCode pack, because pulling can run pack hooks and change OpenCode configuration.

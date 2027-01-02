@@ -9,15 +9,11 @@ provider is supported.
 ## Prerequisites
 
 - `nono` on the Paseo daemon host, on the Paseo daemon's `PATH`; the plugin resolves it there.
+- The official OpenCode pack (`nolabs-ai/opencode`), installed with `nono pull nolabs-ai/opencode`
+  on the Paseo daemon's host as the user that runs the daemon. The pull can run pack hooks and
+  change the OpenCode configuration.
 - An OpenCode binary on the daemon host, available to Paseo's built-in OpenCode provider.
 - Docker is optional: without a usable socket the agent still opens, without Docker access.
-
-## Automatic pack pull
-
-On the first launch of a supported provider where the official `nolabs-ai/opencode` pack is
-missing, the plugin runs `nono pull nolabs-ai/opencode`. It downloads the signed official pack.
-Installing and preparing it can run pack hooks and change the user's OpenCode configuration.
-Running the command beforehand avoids the automatic pull.
 
 ## Effective access
 

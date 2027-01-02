@@ -8,13 +8,19 @@ import type { Environment } from "../support/environment.ts";
 import {
   findAgentServer,
   findNonoParent,
+  inspectServers,
   waitForNoNonoServers,
 } from "../support/opencode-server-processes.ts";
+import { MISSING_PACK_MESSAGE } from "../../runtime-security/profile-application/missing-pack-message.ts";
+
+const MISSING_PACK_MARKER = "missing-pack";
+const MANUALLY_PULLED_MARKER = "manually-pulled-pack";
 
 /**
- * Removes the official pack and proves the first launch of a supported provider pulls it
- * automatically and still starts the dedicated server under nono, then restores the pack version
- * installed before removal.
+ * Removes the official OpenCode pack and proves that opening an agent is refused with the manual
+ * pull command while the pack stays missing and no server starts, then pulls the previously
+ * installed pack version in the container without reloading the plugin and proves the next opening
+ * starts its server under nono. Restores the pack even when a step fails.
  */
 export async function scenarioMissingNonoPack(
   t: TestContext,
@@ -28,69 +34,137 @@ export async function scenarioMissingNonoPack(
   );
   const packVersion = await readInstalledPackVersion(environment.container, "nolabs-ai/opencode");
   try {
-    const removed = await execInContainer(environment.container, [
-      "nono",
-      "remove",
-      "nolabs-ai/opencode",
-    ]);
-    assert.equal(removed.exitCode, 0, `could not remove the pack: ${removed.stderr}`);
-    const beforePull = await execInContainer(environment.container, [
-      "nono",
-      "profile",
-      "show",
-      "nolabs-ai/opencode",
-      "--json",
-    ]);
-    assert.notEqual(
-      beforePull.exitCode,
-      0,
-      "the pack was not removed before the launch of a supported provider",
-    );
-
-    const bootstrapped = await withTimeout(
-      createAgent(environment, "auto-pulled-pack", "automatic pack pull"),
+    await removeOfficialOpenCodePack(environment);
+    await assertOpeningRefused(environment);
+    await assertPackStillMissingAndNoServerStarted(environment);
+    await pullOfficialOpenCodePack(environment.container, packVersion);
+    const recovered = await withTimeout(
+      createAgent(environment, MANUALLY_PULLED_MARKER, "manual pack pull"),
       60_000,
-      "automatic pack pull agent creation",
+      "manual pack pull agent creation",
     );
-    await assertAutomaticPullLaunch(t, environment, bootstrapped);
-    await archiveAgent(environment, bootstrapped.id);
+    await assertManuallyPulledLaunch(t, environment, recovered);
+    await archiveAgent(environment, recovered.id);
     await waitForNoNonoServers(
       environment.container,
-      "the bootstrapped runtime to release its nono server",
+      "the manually pulled runtime to release its nono server",
     );
   } finally {
     await restoreOpenCodePack(environment.container, packVersion);
   }
 }
 
-async function assertAutomaticPullLaunch(
+async function removeOfficialOpenCodePack(environment: Environment): Promise<void> {
+  const removed = await execInContainer(environment.container, [
+    "nono",
+    "remove",
+    "nolabs-ai/opencode",
+  ]);
+  assert.equal(
+    removed.exitCode,
+    0,
+    `could not remove the official OpenCode pack: ${removed.stderr}`,
+  );
+  const shown = await execInContainer(environment.container, [
+    "nono",
+    "profile",
+    "show",
+    "nolabs-ai/opencode",
+    "--json",
+  ]);
+  assert.notEqual(
+    shown.exitCode,
+    0,
+    "the official OpenCode pack was not removed before the opening",
+  );
+}
+
+async function assertOpeningRefused(environment: Environment): Promise<void> {
+  await assert.rejects(
+    withTimeout(
+      createAgent(environment, MISSING_PACK_MARKER, "missing official OpenCode pack"),
+      60_000,
+      "missing official OpenCode pack agent creation",
+    ),
+    (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      assert.ok(
+        message.includes(MISSING_PACK_MESSAGE),
+        `the refusal does not tell the user to pull the official OpenCode pack manually: ${message}`,
+      );
+      return true;
+    },
+    "opening an agent without the official OpenCode pack was not refused",
+  );
+}
+
+async function assertPackStillMissingAndNoServerStarted(environment: Environment): Promise<void> {
+  const shown = await execInContainer(environment.container, [
+    "nono",
+    "profile",
+    "show",
+    "nolabs-ai/opencode",
+    "--json",
+  ]);
+  assert.notEqual(
+    shown.exitCode,
+    0,
+    "the official OpenCode pack appeared after an opening was refused",
+  );
+  await waitForNoNonoServers(environment.container, "the refused opening to leave no nono server");
+  const servers = await inspectServers(environment.container);
+  assert.equal(
+    servers.some((server) => server.marker === MISSING_PACK_MARKER),
+    false,
+    "an OpenCode server started for the refused opening",
+  );
+}
+
+async function pullOfficialOpenCodePack(
+  container: StartedTestContainer,
+  version: string,
+): Promise<void> {
+  const pulled = await execInContainer(container, [
+    "nono",
+    "pull",
+    `nolabs-ai/opencode@${version}`,
+    "--force",
+  ]);
+  assert.equal(
+    pulled.exitCode,
+    0,
+    `could not pull the official OpenCode pack manually: ${pulled.stderr}`,
+  );
+}
+
+async function assertManuallyPulledLaunch(
   t: TestContext,
   environment: Environment,
-  bootstrapped: PaseoAgentHandle,
+  recovered: PaseoAgentHandle,
 ): Promise<void> {
-  await waitFor("the OpenCode server started after the automatic pack pull", async () => {
+  await waitFor("the OpenCode server started after the manual pack pull", async () => {
     try {
       const server = await findAgentServer(
         environment.container,
-        "auto-pulled-pack",
-        bootstrapped.id,
+        MANUALLY_PULLED_MARKER,
+        recovered.id,
       );
       return server.hasNonoAncestor;
     } catch {
       return false;
     }
   });
-  const server = await findAgentServer(environment.container, "auto-pulled-pack", bootstrapped.id);
+  const server = await findAgentServer(environment.container, MANUALLY_PULLED_MARKER, recovered.id);
   const nono = findNonoParent(server);
-  assert.ok(nono, "the bootstrapped server has no nono parent");
+  assert.ok(nono, "the server started after the manual pack pull has no nono parent");
   assert.match(nono.cmd, /--profile nolabs-ai\/opencode/);
   assert.ok(
     await isPackInstalled(environment.container),
-    "a launch of a supported provider succeeded without restoring the official pack",
+    "a launch of a supported provider succeeded without the official OpenCode pack",
   );
   t.diagnostic(
-    `automatic pack pull: ${JSON.stringify({
-      restoredVersion: await readInstalledPackVersion(environment.container, "nolabs-ai/opencode"),
+    `manual pack pull: ${JSON.stringify({
+      pulledVersion: await readInstalledPackVersion(environment.container, "nolabs-ai/opencode"),
       serverPid: server.pid,
       nonoCommand: nono.cmd,
     })}`,
