@@ -18,7 +18,10 @@ import {
   resolveDirectoryPath,
 } from "../../src/runtime-security/profile-application/directory-path.ts";
 import { hookDeadlineFrom } from "../../src/runtime-security/hook-budget.ts";
+import { resolvePaseoHomeDirectory } from "../../src/runtime-security/paseo-home.ts";
 import { applyProfile } from "../../src/runtime-security/profile-application/apply-profile.ts";
+import { findNonoExecutable } from "../../src/runtime-security/profile-application/nono-executable.ts";
+import { prepareOpenCodeProfile } from "../../src/runtime-security/profile-application/prepare-opencode-profile.ts";
 import {
   noGitHubCliConfiguration,
   withPluginEnvironment,
@@ -336,10 +339,19 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
       },
       async () => {
         const request = openRequest(fixture);
-        const withoutDocker = await applyProfile(request, hookContext(), {
-          docker: null,
-          deadline: hookDeadlineFrom(),
+        const context = hookContext();
+        const nonoExecutable = await findNonoExecutable();
+        const profile = await prepareOpenCodeProfile({
+          nonoExecutable,
+          paseoHome: await resolvePaseoHomeDirectory(),
           logger: { warn: () => {} },
+          signal: context.signal,
+          deadline: hookDeadlineFrom(),
+        });
+        const withoutDocker = await applyProfile(request, context, {
+          docker: null,
+          nonoExecutable,
+          profile,
         });
         const first = await installed.open({ request }, hookContext());
         const second = await installed.open(
