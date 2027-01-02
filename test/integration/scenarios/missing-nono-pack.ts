@@ -20,10 +20,10 @@ const MISSING_PACK_MARKER = "missing-pack";
 const MANUALLY_PULLED_MARKER = "manually-pulled-pack";
 
 /**
- * Removes the official pack and proves that opening an agent is refused with the manual pull
- * command while the pack stays missing and no server starts, then pulls the previously installed
- * pack version in the container without reloading the plugin and proves the next opening starts its
- * server under nono. Restores the pack even when a step fails.
+ * Removes the official OpenCode pack and proves that opening an agent is refused with the manual
+ * pull command while the pack stays missing and no server starts, then pulls the previously
+ * installed pack version in the container without reloading the plugin and proves the next opening
+ * starts its server under nono. Restores the pack even when a step fails.
  */
 export async function scenarioMissingNonoPack(
   t: TestContext,
@@ -37,10 +37,10 @@ export async function scenarioMissingNonoPack(
   );
   const packVersion = await readInstalledPackVersion(environment.container, "nolabs-ai/opencode");
   try {
-    await removeOfficialPack(environment);
+    await removeOfficialOpenCodePack(environment);
     await assertOpeningRefused(environment);
     await assertPackStillMissingAndNoServerStarted(environment);
-    await pullOfficialPack(environment.container, packVersion);
+    await pullOfficialOpenCodePack(environment.container, packVersion);
     const recovered = await withTimeout(
       createAgent(environment, MANUALLY_PULLED_MARKER, "manual pack pull"),
       60_000,
@@ -57,13 +57,17 @@ export async function scenarioMissingNonoPack(
   }
 }
 
-async function removeOfficialPack(environment: Environment): Promise<void> {
+async function removeOfficialOpenCodePack(environment: Environment): Promise<void> {
   const removed = await execInContainer(environment.container, [
     "nono",
     "remove",
     "nolabs-ai/opencode",
   ]);
-  assert.equal(removed.exitCode, 0, `could not remove the official pack: ${removed.stderr}`);
+  assert.equal(
+    removed.exitCode,
+    0,
+    `could not remove the official OpenCode pack: ${removed.stderr}`,
+  );
   const shown = await execInContainer(environment.container, [
     "nono",
     "profile",
@@ -83,7 +87,7 @@ async function assertOpeningRefused(environment: Environment): Promise<void> {
     withTimeout(
       createAgent(environment, MISSING_PACK_MARKER, "missing official OpenCode pack"),
       60_000,
-      "missing official pack agent creation",
+      "missing official OpenCode pack agent creation",
     ),
     (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
@@ -119,14 +123,21 @@ async function assertPackStillMissingAndNoServerStarted(environment: Environment
   );
 }
 
-async function pullOfficialPack(container: StartedTestContainer, version: string): Promise<void> {
+async function pullOfficialOpenCodePack(
+  container: StartedTestContainer,
+  version: string,
+): Promise<void> {
   const pulled = await execInContainer(container, [
     "nono",
     "pull",
     `nolabs-ai/opencode@${version}`,
     "--force",
   ]);
-  assert.equal(pulled.exitCode, 0, `could not pull the official pack manually: ${pulled.stderr}`);
+  assert.equal(
+    pulled.exitCode,
+    0,
+    `could not pull the official OpenCode pack manually: ${pulled.stderr}`,
+  );
 }
 
 async function assertManuallyPulledLaunch(
