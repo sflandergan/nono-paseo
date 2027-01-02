@@ -21,8 +21,8 @@ context](contexts/runtime-security/CONTEXT.md).
   macOS; running the per-agent Docker daemon proxy and its Docker request policy; determining and
   serving each agent's Docker workspace mounts; creating, starting, idling, and removing each
   agent's Docker builder, writing its buildx builder definition, preparing its Docker client
-  directory, and serving the host Docker daemon's images as build bases through the Docker
-  builder's Docker image mirror.
+  configuration directory, and serving the host Docker daemon's images as build bases through the
+  Docker builder's Docker image mirror.
 
 ## Hook boundary
 
