@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { dirname, join } from "node:path";
 import test, { type TestContext } from "node:test";
@@ -37,6 +37,28 @@ const PROFILE_DESCRIPTION = JSON.stringify({
   workdir: {},
 });
 
+const MISSING_PACK_MESSAGE =
+  `The official OpenCode pack "nolabs-ai/opencode" is not installed. Run ` +
+  `"nono pull nolabs-ai/opencode" on the Paseo daemon's host as the user that runs the daemon, ` +
+  `then open the agent again. The pull can run pack hooks and change your OpenCode configuration.`;
+
+const FAKE_NONO = `#!/bin/sh
+PATH=/usr/bin:/bin
+directory=$(dirname "$0")
+printf '%s\\n' "$*" >> "$directory/calls"
+if [ "$1" = "profile" ] && [ "$2" = "show" ] && [ "$3" = "nolabs-ai/opencode" ] && [ "$4" = "--json" ]; then
+  if [ ! -f "$directory/pack-installed" ]; then
+    echo 'nono: Profile not found: nolabs-ai/opencode' >&2
+    exit 1
+  fi
+fi
+case "$*" in
+  why*) printf '{"status":"allowed","access":"read+write"}' ;;
+  *"--format manifest"*) printf '{"filesystem":{"deny":[]}}' ;;
+  *) printf '%s' '${PROFILE_DESCRIPTION}' ;;
+esac
+`;
+
 const RECORDING_DOCKER = `#!/bin/sh
 PATH=/usr/bin:/bin
 if [ "$1" = "info" ]; then
@@ -65,25 +87,18 @@ interface Fixture {
  * under /tmp rather than the platform temporary directory because macOS temporary paths are long
  * enough to push the agent's socket path past the unix socket path limit.
  */
-async function createFixture(t: TestContext): Promise<Fixture> {
+async function createFixture(
+  t: TestContext,
+  { packInstalled = true }: { readonly packInstalled?: boolean } = {},
+): Promise<Fixture> {
   const parent = join("/tmp", "nono-paseo");
   await mkdir(parent, { recursive: true, mode: 0o700 });
   const root = await mkdtemp(join(parent, "entry-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const binDirectory = join(root, "bin");
   await mkdir(binDirectory);
-  await writeFile(
-    join(binDirectory, "nono"),
-    `#!/bin/sh
-PATH=/usr/bin:/bin
-case "$*" in
-  why*) printf '{"status":"allowed","access":"read+write"}' ;;
-  *"--format manifest"*) printf '{"filesystem":{"deny":[]}}' ;;
-  *) printf '%s' '${PROFILE_DESCRIPTION}' ;;
-esac
-`,
-    { mode: 0o755 },
-  );
+  await writeFile(join(binDirectory, "nono"), FAKE_NONO, { mode: 0o755 });
+  if (packInstalled) await writeFile(join(binDirectory, "pack-installed"), "");
   await installDocker(binDirectory, RECORDING_DOCKER);
   await writeFile(join(binDirectory, "docker-compose"), "#!/bin/sh\n", { mode: 0o755 });
   await writeFile(join(binDirectory, "docker-buildx"), "#!/bin/sh\n", { mode: 0o755 });
@@ -339,6 +354,36 @@ test("a launch of a supported provider without a usable Docker daemon is unchang
   assert.deepEqual(result.second.wrap, result.withoutDocker.wrap);
   assert.deepEqual(result.second.env, result.withoutDocker.env);
   assert.equal(warnings.filter((message) => message.includes("DOCKER_HOST uses tcp://")).length, 1);
+  await installed.cleanup();
+});
+
+test("an opening with a missing official OpenCode pack is refused before any Docker access is set up", async (t) => {
+  const fixture = await createFixture(t, { packInstalled: false });
+  const installed = installContribution(t);
+  await assert.rejects(
+    openThroughContribution(fixture, installed, openRequest(fixture), {
+      DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof Error);
+      assert.equal(error.message, MISSING_PACK_MESSAGE);
+      return true;
+    },
+  );
+  await assert.rejects(stat(join(fixture.paseoHome, "nono-paseo")), { code: "ENOENT" });
+  await installed.cleanup();
+});
+
+test("an opening of a supported provider checks the official OpenCode pack once", async (t) => {
+  const fixture = await createFixture(t);
+  const installed = installContribution(t);
+  await openThroughContribution(fixture, installed, openRequest(fixture), {
+    DOCKER_HOST: `unix://${fixture.daemon.socketPath}`,
+  });
+  const calls = (await readFile(join(fixture.binDirectory, "calls"), "utf8"))
+    .split("\n")
+    .filter((call) => call !== "");
+  assert.equal(calls.filter((call) => call === "profile show nolabs-ai/opencode --json").length, 1);
   await installed.cleanup();
 });
 

@@ -26,8 +26,9 @@ context](contexts/runtime-security/CONTEXT.md).
 
 ## Hook boundary
 
-The entrypoint registers `agent.open.before` (Docker access, then profile application) and
-`agent.archive.after` (Docker access), and its cleanup closes every Docker daemon proxy listener.
+The entrypoint registers `agent.open.before` (profile preparation with the official OpenCode pack
+check, then Docker access, then profile application) and `agent.archive.after` (Docker access), and
+its cleanup closes every Docker daemon proxy listener.
 
 ## Process and trust boundary
 

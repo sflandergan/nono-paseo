@@ -2,14 +2,12 @@ import type { PluginHookContext, PluginSessionOpenRequest } from "@getpaseo/plug
 import { isSupportedProvider } from "../supported-provider.ts";
 import type { AgentLaunchDockerAccess } from "../docker-access/agent-launch-docker-access.ts";
 import type { PluginLogger } from "../plugin-logger.ts";
-import { resolvePaseoHomeDirectory } from "../paseo-home.ts";
 import { resolveOpenCodeRuntimeDirectory } from "./opencode-runtime-directory.ts";
 import { type GitDirectories, resolveGitDirectories } from "./git-directory.ts";
 import { resolveGitHubCliConfigurationDirectory } from "./github-cli-configuration-directory.ts";
 import type { DirectoryPath } from "./directory-path.ts";
-import { findNonoExecutable } from "./nono-executable.ts";
 import { buildNonoLaunchCommand } from "./nono.ts";
-import { prepareOpenCodeProfile } from "./prepare-opencode-profile.ts";
+import { checkPackAndPrepareProfile, type PreparedProfile } from "./prepared-profile.ts";
 import { resolveProfileScope } from "./profile-scope.ts";
 
 /**
@@ -41,15 +39,19 @@ export interface ApplyProfileOptions {
    * the request when omitted.
    */
   readonly scope?: DirectoryPath;
+  /** The profile prepared for this opening; prepared from the other options when omitted. */
+  readonly preparedProfile?: PreparedProfile;
 }
 
 /**
  * Applies nono's profile for the current platform to an `agent.open.before` request: the OpenCode
  * Playwright profile on macOS and the official OpenCode profile elsewhere, falling back to the
- * official pack after a warned profile-file preparation failure.
+ * official OpenCode pack after a warned profile-file preparation failure.
  *
  * Only openings of a supported provider are changed. The workspace attached to the request supplies
  * the filesystem scope, or the requested directory does when the agent has no workspace. The
+ * profile prepared for this opening supplies the nono executable and profile; when omitted, they
+ * are prepared here, checking the official OpenCode pack before the launch is built. The
  * OpenCode runtime directory is resolved beneath the trusted Paseo home directory and added as a
  * read-only launch grant. A linked worktree's git common directory is added as one read-write
  * grant when discovery finds it outside that scope; a git directory without a `commondir` file
@@ -78,16 +80,14 @@ export async function applyProfile(
   }
 
   const scope = options.scope ?? (await resolveProfileScope(request, context));
-  const paseoHome = await resolvePaseoHomeDirectory();
-  const nonoExecutable = await findNonoExecutable();
-  const profile = await prepareOpenCodeProfile({
-    nonoExecutable,
-    paseoHome,
-    logger: options.logger,
-    signal: context.signal,
-    deadline: options.deadline,
-    platform: options.platform,
-  });
+  const { nonoExecutable, profile } =
+    options.preparedProfile ??
+    (await checkPackAndPrepareProfile({
+      logger: options.logger,
+      signal: context.signal,
+      deadline: options.deadline,
+      platform: options.platform,
+    }));
   const openCodeRuntimeDirectory = await resolveOpenCodeRuntimeDirectory();
   const gitDirectories = await findGitDirectories(scope);
   const gitHubCliConfigurationDirectory = await resolveGitHubCliConfigurationDirectory();
