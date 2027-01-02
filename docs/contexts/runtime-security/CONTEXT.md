@@ -58,8 +58,13 @@ _Avoid_: Workspace isolation when only harness execution is restricted
 A nono policy describing the capabilities available to sandboxed execution, including capabilities
 inherited from other policies.
 
+**Official OpenCode pack**:
+nono's signed `nolabs-ai/opencode` package, which the user installs and which provides the official
+OpenCode profile.
+_Avoid_: Official pack, nono pack, when this pack is meant
+
 **Official OpenCode profile**:
-The profile that nono's `nolabs-ai/opencode` pack provides for OpenCode.
+The profile that the official OpenCode pack provides.
 _Avoid_: Standard profile, default profile
 
 **OpenCode Playwright profile**:
