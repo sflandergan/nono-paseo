@@ -94,8 +94,10 @@ async function runSuite(t: TestContext, environment: Environment): Promise<void>
   await runStep(t, "a sandboxed agent mounts its workspace directory into containers", () =>
     scenarioDockerWorkspaceMounts(t, environment),
   );
-  await runStep(t, "a missing nono pack is pulled before the OpenCode launch", () =>
-    scenarioMissingNonoPack(t, environment, agent),
+  await runStep(
+    t,
+    "a missing official OpenCode pack refuses the opening until the user pulls it",
+    () => scenarioMissingNonoPack(t, environment, agent),
   );
   await runStep(
     t,
